@@ -20,6 +20,7 @@ pub struct Project {
     pub root: PathBuf,
     diagram_globs: Vec<String>,
     interface_globs: Vec<String>,
+    source_globs: Vec<String>,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -28,8 +29,16 @@ struct Paths {
     paths: Option<Vec<String>>,
 }
 
+#[derive(serde::Deserialize, Default)]
+struct Design {
+    #[serde(default)]
+    sources: Vec<String>,
+}
+
 #[derive(serde::Deserialize)]
 struct ManifestView {
+    #[serde(default)]
+    design: Design,
     #[serde(default)]
     diagrams: Paths,
     #[serde(default)]
@@ -47,12 +56,19 @@ impl Project {
             root,
             diagram_globs: view.diagrams.paths.unwrap_or_else(|| vec!["diagrams/*.drawio*".into()]),
             interface_globs: view.interfaces.paths.unwrap_or_default(),
+            source_globs: view.design.sources,
         })
     }
 
     /// Elaborates the design.
     pub fn graph(&self) -> Result<ImplGraph, String> {
         elaborate(&self.manifest)
+    }
+
+    /// True when `[design] sources` matches at least one file. `scaffold`
+    /// starts a new design without elaborating when it matches none.
+    pub fn has_sources(&self) -> Result<bool, String> {
+        Ok(!self.expand(&self.source_globs)?.is_empty())
     }
 
     fn expand(&self, globs: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
