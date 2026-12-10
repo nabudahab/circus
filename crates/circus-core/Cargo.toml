@@ -8,3 +8,9 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# draw.io loading, binding, checking, drafting, scaffolding (pure Rust, wasm-safe).
+quick-xml = "0.37"
+miniz_oxide = "0.8"
+base64 = "0.22"
+percent-encoding = "2"
+toml = { version = "0.8", default-features = false, features = ["parse"] }

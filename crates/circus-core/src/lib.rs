@@ -7,3 +7,4 @@
 //! - `view`: the view bundle type.
 
 pub mod graph;
+pub mod diagram;
