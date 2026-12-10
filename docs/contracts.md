@@ -124,9 +124,10 @@ the target shape's border, computed by the loader from draw.io geometry
 | `system` | `module`, `port`, `sync`, `omit` |
 | `register` | `reg`, `bar`, `mux`, `add`, `alu`, `logic`, `mem`, `port`, `sync`, `omit` |
 
-The shape library `library/circus-shapes.xml` has one shape per kind. Its
-styles use `shape=` names `mxgraph.circus.<kind>` drawn by draw.io as basic
-shapes (rectangles, trapezoids) so files open in a stock draw.io.
+The shape library `library/circus-shapes.xml` has one shape per kind, each
+with its `kind` data preset and an empty `rtl`. Its styles use stock draw.io
+shapes (rectangle, trapezoid, hexagon, note) so files open in any draw.io. The
+style never carries meaning: the viewer draws each block from its `kind`.
 
 ## Bound model and findings (`circus-check/1`)
 
@@ -167,6 +168,9 @@ by file, page, element, rule.
 ```
 
 plus the WebAssembly engine (base64) and the viewer script and styles inline.
+The engine is built with `wasm-bindgen` 0.2.100 (crate and CLI pinned to the
+same version) using `--target web`; the page instantiates it synchronously
+with `initSync` from the embedded bytes.
 `--wave FILE` additionally embeds that waveform (base64) so the page opens it
 on load. The page works from `file://` with no network access.
 
