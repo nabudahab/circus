@@ -7,6 +7,7 @@
 
 mod decode;
 mod route;
+pub mod styles;
 pub mod xml;
 
 pub use decode::{compress, decompress};

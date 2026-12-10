@@ -13,3 +13,6 @@ circus-core = { path = "../circus-core" }
 circus-elab = { path = "../circus-elab" }
 serde.workspace = true
 serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+glob = "0.3"
+toml = "0.8"

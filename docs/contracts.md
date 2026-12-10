@@ -129,6 +129,61 @@ with its `kind` data preset and an empty `rtl`. Its styles use stock draw.io
 shapes (rectangle, trapezoid, hexagon, note) so files open in any draw.io. The
 style never carries meaning: the viewer draws each block from its `kind`.
 
+## Interface type files
+
+TOML files listed in `circus.toml` under `[interfaces] paths` (globs relative
+to the manifest; default none). They declare interface types and port
+bundles once for `check`, `draft` and `scaffold`. Unknown keys are rejected.
+
+```toml
+[[interface]]
+name = "mem"             # interface type name; scaffold writes `interface mem`
+clock = "clk"            # clock role: an input on both sides
+reset = "rst_n"          # reset role: an input on both sides
+reset_active = "low"     # low | high
+signal = [
+  { name = "valid", role = "valid", dir = "out", width = 1 },
+  { name = "ready", role = "ready", dir = "in",  width = 1 },
+  { name = "addr",  role = "data",  dir = "out", width = 32 },
+  { name = "rdata", role = "data",  dir = "in",  width = 32 },
+]
+
+[[bundle]]
+module = "core"          # the module whose ports form the bundle
+name = "dmem"            # the name diagrams use: u_core.dmem
+interface = "mem"
+side = "initiator"       # initiator | target
+prefix = "dmem_"         # plain ports dmem_valid, dmem_addr, ...
+```
+
+- `dir` is seen from the initiator: `out` is driven by the initiator, `in`
+  by the target. A target-side bundle has every direction reversed.
+- `role` is `data`, `valid` or `ready`. The testbench template holds
+  `valid` low on the bundles it drives.
+- A bundle without `prefix` is a SystemVerilog interface port named `name`
+  of the declared interface type.
+- A name used in an edge's `rtl` that is not a declared bundle is a single
+  port of that module.
+
+## Binding names
+
+`rtl` data holds names separated by spaces (or commas). What a name means
+depends on the page level and the block kind.
+
+| Element | `system` level | `register` level |
+| --- | --- | --- |
+| `module` or `sync` block | One instance of the page module (`u_core`) | (`sync` only) signals, registers or instances |
+| `port` block | Bundles or ports of the page module (`dmem`, `irq`) | Ports of the page module |
+| Other blocks | (not legal) | Signals, registers or instances; `*` matches any characters (`ifid_*`) |
+| Edge | Two endpoints, source first: `u_core.dmem u_xbar.m0`; an endpoint on a `port` block is the bundle alone (`dmem`) | Two signals, source first: `pc_q imem_addr` |
+| `omit` block | Instances, ports, bundles (`u_core.dmem`) | Signals, registers, instances |
+
+When an edge's `rtl` is left out, the binder derives it if exactly one
+candidate pair connects: at register level a signal of the source block that
+reaches a signal of the target block; at system level a bundle or port of the
+source block wired to one of the target block. Otherwise the edge is
+`unbound`, and the finding lists the candidates.
+
 ## Bound model and findings (`circus-check/1`)
 
 ```json
