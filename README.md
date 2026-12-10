@@ -1,0 +1,52 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# Circus
+
+Circus shows an RTL design as functional block diagrams and plays a testbench
+run on them. When a wrong value appears at an output, you follow it backwards:
+across the system diagram to the module that produced it, through that module's
+register level diagram, and down to the combinational block, register load or
+reset condition in the RTL source that went wrong.
+
+Circus also reports where your diagrams and your RTL disagree, and can start
+RTL from a diagram or a diagram from RTL.
+
+**Status:** design stage. Nothing is implemented yet; the proposal is in
+[docs/foundation.md](docs/foundation.md).
+
+## Two levels
+
+- **System level:** modules, interfaces and the connections between them.
+  Circus checks that every drawn connection exists in the RTL and every RTL
+  connection is drawn, and shows values moving across interfaces.
+- **Register level:** registers and combinational blocks, matched 1:1 with the
+  RTL. Circus checks that every drawn wire is a real path within one clock
+  cycle, that each block sits in its pipeline stage, and shows which paths are
+  active each cycle.
+
+A system block drills down into the diagrams of the module it instantiates.
+
+## How it works (proposed)
+
+You draw diagrams in [draw.io](https://www.drawio.com) with the Circus shape
+library and keep the `.drawio` files in your repository beside the RTL. Circus
+extracts the structure of the elaborated RTL and binds each block and wire to
+it. It never changes either side to make them agree: a difference is a finding.
+
+```sh
+circus draft    circus.toml --module core --level register --out diagrams/core.drawio  # diagram from RTL
+circus scaffold circus.toml --diagram soc --out rtl/                                    # RTL and testbench from a diagram
+circus check    circus.toml                                                             # diagrams versus RTL
+circus view     circus.toml --out view.html                                             # play and trace a run
+```
+
+`view.html` opens from disk. Open your testbench's waveform (VCD, FST or GHW) in
+it, step through cycles, and trace any value back to its cause. Rerun the
+testbench and reopen the waveform without rebuilding the page.
+
+## Documentation
+
+| Topic | Document |
+| --- | --- |
+| Objectives, architecture, commands and plan | [docs/foundation.md](docs/foundation.md) |
+| Related tools and research | [docs/research.md](docs/research.md) |

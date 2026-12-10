@@ -1,0 +1,11 @@
+[package]
+name = "circus-elab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Native only: runs slang and converts its AST JSON to the implementation graph.
+[dependencies]
+circus-core = { path = "../circus-core" }
+serde.workspace = true
+serde_json.workspace = true

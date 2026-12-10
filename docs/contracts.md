@@ -1,0 +1,212 @@
+# Internal contracts
+
+The data exchanged between Circus components. Every JSON document carries a
+`schema` string; a change that removes or renames a field bumps its version.
+Rust types for these live in `crates/circus-core/src/` and are the source of
+truth once implemented; this file describes them for readers and reviewers.
+
+All names inside a module are module-local. A full name is
+`<instance path>.<signal>`, where the instance path starts at the design top
+(`soc.u_core.pc_q`). A waveform name is `<scope>.<instance path below top>.<signal>`.
+
+## Implementation graph (`circus-impl-graph/1`)
+
+Written by `circus-elab` (native only). Read by everything else.
+
+```json
+{
+  "schema": "circus-impl-graph/1",
+  "top": "soc",
+  "files": { "rtl/core.sv": "<full text>" },
+  "modules": {
+    "core": {
+      "source": { "file": "rtl/core.sv", "line": 1, "end_line": 120 },
+      "ports": [ { "name": "imem_addr", "dir": "out", "width": 32, "source": {...} } ],
+      "signals": [ { "name": "pc_q", "width": 32, "source": {...} } ],
+      "registers": [
+        {
+          "signal": "pc_q",
+          "clock": "clk", "edge": "pos",
+          "reset": { "signal": "rst_n", "active": "low", "kind": "async", "value": "32'h0" },
+          "source": {...}
+        }
+      ],
+      "assignments": [
+        {
+          "id": "core#12",
+          "target": "pc_q", "bits": null,
+          "kind": "seq",
+          "reset": false,
+          "sources": ["pc_plus4"],
+          "conditions": [ { "expr": <Expr>, "taken": true } ],
+          "rhs": <Expr>,
+          "source": { "file": "rtl/core.sv", "line": 40, "end_line": 40 },
+          "text": "pc_q <= pc_plus4;"
+        }
+      ],
+      "instances": [
+        {
+          "name": "u_alu", "module": "alu",
+          "connections": [ { "port": "a", "expr": <Expr>, "sources": ["rs1_val"] } ],
+          "source": {...}
+        }
+      ]
+    }
+  }
+}
+```
+
+- `kind` is `comb` (continuous assign or `always_comb`/`always @*`) or `seq`
+  (assigned in a clocked block). Every `seq` target appears in `registers`.
+- `conditions` lists, outermost first, every `if`/`case`/`?:` guard that must
+  hold for this assignment to apply; `taken: false` means the else side.
+  A `case` item becomes an `eq` condition between the case expression and the
+  item (several items → `or`). `reset: true` marks the reset branch of a
+  register.
+- `sources` lists every signal read by `rhs` and by `conditions`.
+- Later assignments to the same target in one block override earlier ones
+  (SystemVerilog semantics); order in the array is source order.
+- `files` holds every source file's text so the view can show lines.
+
+### `Expr`
+
+A small expression tree the tracer can evaluate on waveform values.
+
+```json
+{ "sig": "pc_q", "bits": [31, 2] }          // bits optional: [msb, lsb]
+{ "const": "32'h4" }                         // SystemVerilog literal text, sized or not
+{ "op": "add", "args": [<Expr>, <Expr>] }
+{ "op": "opaque", "text": "foo(a, b)", "sources": ["a", "b"] }
+```
+
+Ops: `not` (logical), `bnot`, `neg`, `and`, `or` (logical), `band`, `bor`,
+`bxor`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `shl`, `shr`,
+`ashr`, `concat`, `repl` (`args[0]` is the count), `cond` (`?:`, three args),
+`redand`, `redor`, `redxor`, `index` (`args[1]` is the index). Anything else
+is `opaque`; the tracer reports it as "not evaluated" and still lists its
+sources.
+
+## Diagram intent model (`circus-diagram/1`)
+
+Written by the draw.io loader in `circus-core`.
+
+```json
+{
+  "schema": "circus-diagram/1",
+  "pages": [
+    {
+      "file": "diagrams/core.drawio", "page": "fetch", "page_id": "x1",
+      "module": "core", "level": "register",
+      "width": 900, "height": 600,
+      "blocks": [
+        { "id": "pc", "kind": "reg", "label": "PC", "rtl": ["pc_q"], "module": null,
+          "x": 40, "y": 80, "w": 60, "h": 90, "parent": null, "style": { "shape": "..." } }
+      ],
+      "edges": [
+        { "id": "e1", "source": "pc", "target": "imem", "rtl": ["pc_q", "imem_addr"],
+          "points": [[100, 125], [180, 125]], "label": "" }
+      ],
+      "omissions": [ { "id": "n1", "rtl": ["u_debug"], "reason": "..." } ],
+      "decorations": [ { "id": "t1", "label": "Fetch", "x": 0, "y": 0, "w": 0, "h": 0, "style": {} } ]
+    }
+  ]
+}
+```
+
+`edges[].points` is the full routed polyline from the source shape's border to
+the target shape's border, computed by the loader from draw.io geometry
+(waypoints, exit/entry points, orthogonal style). The viewer draws it as given.
+
+### Kinds
+
+| Level | Kinds |
+| --- | --- |
+| `system` | `module`, `port`, `sync`, `omit` |
+| `register` | `reg`, `bar`, `mux`, `add`, `alu`, `logic`, `mem`, `port`, `sync`, `omit` |
+
+The shape library `library/circus-shapes.xml` has one shape per kind. Its
+styles use `shape=` names `mxgraph.circus.<kind>` drawn by draw.io as basic
+shapes (rectangles, trapezoids) so files open in a stock draw.io.
+
+## Bound model and findings (`circus-check/1`)
+
+```json
+{
+  "schema": "circus-check/1",
+  "bindings": {
+    "diagrams/core.drawio#fetch": {
+      "blocks": { "pc": { "signals": ["pc_q"] } },
+      "edges":  { "e1": { "from": "pc_q", "to": "imem_addr" } }
+    },
+    "diagrams/soc.drawio#soc": {
+      "blocks": { "core": { "instance": "u_core", "module": "core" } },
+      "edges":  { "e3": { "from": "u_core.dmem", "to": "u_xbar.m0" } }
+    }
+  },
+  "findings": [
+    { "rule": "unconnected", "file": "diagrams/core.drawio", "page": "fetch",
+      "element": "e1", "message": "pc_q does not reach imem_addr within one cycle",
+      "rtl": ["pc_q", "imem_addr"], "source": { "file": "rtl/core.sv", "line": 40 } }
+  ],
+  "not_checked": [ { "rule": "stage", "page": "fetch", "reason": "no blocks of kind bar" } ]
+}
+```
+
+Rules: `unbound`, `module`, `unconnected`, `undrawn`, `stage`, `direction`,
+`width`, `crossing` (see `docs/foundation.md` section 8). Findings are sorted
+by file, page, element, rule.
+
+## View bundle (`circus-view/1`)
+
+`circus view` writes one HTML file. It embeds, as JSON in a
+`<script type="application/json" id="circus-view">` element:
+
+```json
+{ "schema": "circus-view/1", "graph": <impl graph>, "diagrams": <intent model>,
+  "check": <bound model and findings>, "manifest": { "top": "soc" } }
+```
+
+plus the WebAssembly engine (base64) and the viewer script and styles inline.
+`--wave FILE` additionally embeds that waveform (base64) so the page opens it
+on load. The page works from `file://` with no network access.
+
+## WebAssembly API
+
+Exported by `crates/circus-wasm` with `wasm-bindgen`. Every method that
+returns structured data returns a JSON string.
+
+| Method | Returns |
+| --- | --- |
+| `Session.new(view_json)` | A session over the embedded bundle |
+| `open_waveform(bytes, file_name)` | `{ scopes: [...candidates], scope: "TOP.tb.dut" or null, start, end, timescale }` |
+| `set_scope(scope)` | Error text or empty |
+| `clocks()` | `[ { path: "soc.clk", waveform: "TOP.tb.dut.clk" } ]` |
+| `edges(clock_path, start, end)` | Active edge times `[u64]` for stepping |
+| `values(paths_json, time)` | `[ { path, waveform, value, width } ]`; value is `"0x1f"`, `"x"`, `"z"` or `"no-data"`, binary with `x` digits when mixed |
+| `trace(path, time)` | One `TraceStep` (below) |
+
+### `TraceStep`
+
+```json
+{
+  "path": "soc.u_core.imem_addr", "time": 1200, "value": "0x14",
+  "element": "comb",            // comb | register | input | port | constant | unknown
+  "module": "core", "instance": "soc.u_core",
+  "assignment": "core#7",
+  "branch": [ { "expr": "stall", "value": "0x0", "taken": false } ],
+  "source": { "file": "rtl/core.sv", "line": 31 },
+  "inputs": [ { "path": "soc.u_core.pc_q", "time": 1200, "value": "0x14" } ],
+  "load": { "edge_time": 1100, "enable": "0x1", "reset": false },
+  "reset": { "signal": "soc.rst_n", "value": "0x1", "active": "low", "kind": "async", "reset_value": "32'h0" },
+  "notes": [ "rhs not evaluated: opaque expression" ]
+}
+```
+
+- `comb`: `inputs` are the taken assignment's sources at the same time.
+- `register`: `load.edge_time` is the active clock edge that last changed or
+  loaded the value at or before `time`; `inputs` are the sources of the
+  assignment taken at that edge, valued just before the edge; `load.reset` is
+  true when the reset branch applied.
+- `port`: crossing an instance boundary; `inputs` holds the one signal on the
+  other side (parent connection or child port).
+- `input`: a top-level input driven by the testbench; the trace ends.

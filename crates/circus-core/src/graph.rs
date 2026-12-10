@@ -1,0 +1,246 @@
+//! The implementation graph: the elaborated RTL structure Circus compares
+//! diagrams against and traces values through. Contract: `docs/contracts.md`.
+//! Names inside a `Module` are local to that module.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const SCHEMA: &str = "circus-impl-graph/1";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImplGraph {
+    pub schema: String,
+    /// Name of the top module.
+    pub top: String,
+    /// Source text of every file, keyed by path relative to the manifest.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    pub modules: BTreeMap<String, Module>,
+}
+
+/// A location in a source file. `file` is a key of `ImplGraph::files`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    pub file: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Module {
+    pub source: Option<Source>,
+    #[serde(default)]
+    pub ports: Vec<Port>,
+    #[serde(default)]
+    pub signals: Vec<Signal>,
+    #[serde(default)]
+    pub registers: Vec<Register>,
+    #[serde(default)]
+    pub assignments: Vec<Assignment>,
+    #[serde(default)]
+    pub instances: Vec<Instance>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    In,
+    Out,
+    Inout,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Port {
+    pub name: String,
+    pub dir: Direction,
+    pub width: u32,
+    pub source: Option<Source>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Signal {
+    pub name: String,
+    pub width: u32,
+    pub source: Option<Source>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Pos,
+    Neg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Low,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResetKind {
+    Sync,
+    Async,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reset {
+    /// Module-local signal name.
+    pub signal: String,
+    pub active: Level,
+    pub kind: ResetKind,
+    /// Reset value as SystemVerilog literal text, when it is a constant.
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Register {
+    pub signal: String,
+    pub clock: String,
+    pub edge: Edge,
+    pub reset: Option<Reset>,
+    pub source: Option<Source>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssignKind {
+    Comb,
+    Seq,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Condition {
+    pub expr: Expr,
+    /// True when the assignment sits on the side where `expr` holds.
+    pub taken: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Assignment {
+    /// Unique within the graph: `<module>#<n>`.
+    pub id: String,
+    pub target: String,
+    /// `[msb, lsb]` of the target written, or `None` for the whole signal.
+    pub bits: Option<[u32; 2]>,
+    pub kind: AssignKind,
+    /// True for the reset branch of a register.
+    #[serde(default)]
+    pub reset: bool,
+    /// Every signal read by `rhs` and `conditions`, sorted, deduplicated.
+    pub sources: Vec<String>,
+    /// Outermost first.
+    #[serde(default)]
+    pub conditions: Vec<Condition>,
+    pub rhs: Expr,
+    pub source: Option<Source>,
+    /// The statement's source text.
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    pub port: String,
+    pub expr: Option<Expr>,
+    /// Parent-module signals read or driven by `expr`.
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Instance {
+    pub name: String,
+    pub module: String,
+    pub connections: Vec<Connection>,
+    pub source: Option<Source>,
+}
+
+/// An expression the tracer can evaluate. Serialized untagged, as in the
+/// contract: `{"sig":..}`, `{"const":..}`, `{"op":..,"args":[..]}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Expr {
+    Sig {
+        sig: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bits: Option<[u32; 2]>,
+    },
+    Const {
+        #[serde(rename = "const")]
+        value: String,
+    },
+    Opaque {
+        op: OpaqueTag,
+        text: String,
+        #[serde(default)]
+        sources: Vec<String>,
+    },
+    Op {
+        op: Op,
+        args: Vec<Expr>,
+    },
+}
+
+/// Marker so `{"op":"opaque",...}` deserializes to `Expr::Opaque`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpaqueTag {
+    Opaque,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Op {
+    Not,
+    Bnot,
+    Neg,
+    And,
+    Or,
+    Band,
+    Bor,
+    Bxor,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    Mul,
+    Shl,
+    Shr,
+    Ashr,
+    Concat,
+    Repl,
+    Cond,
+    Redand,
+    Redor,
+    Redxor,
+    Index,
+}
+
+impl Module {
+    pub fn signal_width(&self, name: &str) -> Option<u32> {
+        self.ports
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| p.width)
+            .or_else(|| self.signals.iter().find(|s| s.name == name).map(|s| s.width))
+    }
+
+    pub fn register(&self, name: &str) -> Option<&Register> {
+        self.registers.iter().find(|r| r.signal == name)
+    }
+
+    pub fn assignments_to<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Assignment> + 'a {
+        self.assignments.iter().filter(move |a| a.target == name)
+    }
+
+    pub fn instance(&self, name: &str) -> Option<&Instance> {
+        self.instances.iter().find(|i| i.name == name)
+    }
+}

@@ -1,0 +1,8 @@
+/target
+/local
+*.vcd
+*.fst
+*.ghw
+!/examples/**/fixtures/*.vcd
+/viewer/dist
+/screenshots/raw

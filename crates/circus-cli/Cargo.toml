@@ -1,0 +1,15 @@
+[package]
+name = "circus-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "circus"
+path = "src/main.rs"
+
+[dependencies]
+circus-core = { path = "../circus-core" }
+circus-elab = { path = "../circus-elab" }
+serde.workspace = true
+serde_json.workspace = true
