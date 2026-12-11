@@ -91,10 +91,16 @@ impl Waves {
         let (name, scopes) = names.split_last()?;
         self.hierarchy.lookup_var(scopes, *name).or_else(|| {
             // A one-element unpacked array is recorded as its element, `stages[0]`,
-            // which wellen reads as a scope `stages` holding a var `[0]`.
-            let array: Vec<&str> = names.clone();
-            let first = self.hierarchy.lookup_var(&array, "[0]")?;
-            self.hierarchy.lookup_var(&array, "[1]").is_none().then_some(first)
+            // which wellen reads as a scope `stages` holding one var `[0]`.
+            let h = &self.hierarchy;
+            let scope = &h[h.lookup_scope(&names)?];
+            if scope.scopes(h).next().is_some() {
+                return None;
+            }
+            let mut vars = scope.vars(h);
+            let only = vars.next()?;
+            let index = h[only].name(h).strip_prefix('[')?.strip_suffix(']')?;
+            (vars.next().is_none() && index.parse::<i64>().is_ok()).then_some(only)
         })
     }
 

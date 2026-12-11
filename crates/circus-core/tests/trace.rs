@@ -310,8 +310,12 @@ fn one_element_array_reads_as_its_element() {
     let vcd = "$timescale 1ns $end\n$scope module top $end\n\
                $var wire 4 ! one[0] [3:0] $end\n\
                $var wire 4 \" two[0] [3:0] $end\n$var wire 4 # two[1] [3:0] $end\n\
-               $upscope $end\n$enddefinitions $end\n#0\nb1010 !\nb1 \"\nb10 #\n";
+               $var wire 4 $ neg[-1] [3:0] $end\n$var wire 4 % neg[0] [3:0] $end\n\
+               $var wire 4 & high[3] [3:0] $end\n\
+               $upscope $end\n$enddefinitions $end\n#0\nb1010 !\nb1 \"\nb10 #\nb1 $\nb10 %\nb111 &\n";
     let mut waves = Waves::open(vcd.as_bytes().to_vec()).expect("waveform opens");
     assert_eq!(waves.value_at("top.one", 0).unwrap().display(), "0xa");
     assert!(!waves.has_signal("top.two"), "a two-element array has no single value");
+    assert!(!waves.has_signal("top.neg"), "a two-element array has no single value");
+    assert_eq!(waves.value_at("top.high", 0).unwrap().display(), "0x7");
 }
