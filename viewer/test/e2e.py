@@ -10,9 +10,11 @@ values for the trace oracle, and the current trace step. Any page error or
 console error fails the test. Scripts/test-view.sh builds the pages and runs
 this test.
 
-Needs Playwright for Python and Google Chrome (channel "chrome").
+Needs Playwright for Python and Google Chrome (channel "chrome"), or
+Playwright's own Chromium with CIRCUS_BROWSER_CHANNEL set to an empty string.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -35,7 +37,8 @@ class Browser:
 
     def __init__(self, pw, pages_dir, theme="light"):
         self.dir = Path(pages_dir)
-        self.browser = pw.chromium.launch(channel="chrome")
+        # CIRCUS_BROWSER_CHANNEL= (empty) uses Playwright's own Chromium.
+        self.browser = pw.chromium.launch(channel=os.environ.get("CIRCUS_BROWSER_CHANNEL", "chrome") or None)
         self.ctx = self.browser.new_context(viewport=VIEWPORT, color_scheme=theme)
         self.errors = []
 
