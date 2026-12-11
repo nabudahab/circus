@@ -13,7 +13,9 @@ const HEAD = { rest: [7, 3.6, 4], lit: [9, 4.8, 5.5], trace: [10, 5.4, 6] };
 export function labelLines(label, keepBlank) {
   if (!label) return [];
   const text = String(label)
-    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p)>/gi, '\n').replace(/<[^>]*>/g, '')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p)>/gi, '\n')
+    // Only known tags: a plain label may hold text like `<instance>`.
+    .replace(/<\/?(b|i|u|s|span|font|div|p|strong|em|sub|sup|li|ul|ol)\b[^>]*>/gi, '')
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
   if (keepBlank) return text.split('\n').map((s) => s.replace(/\s+$/, ''));
   return text.split('\n').map((s) => s.trim()).filter(Boolean);
