@@ -297,6 +297,11 @@ findings and unrun checks the first lacks, with ` (in parameterization
 KEY)` at the end of the message. Interface declarations name the declared
 module, so a parameterization's ports use its module's bundles.
 
+`direction` at system level takes a bundle's flow from its interface sides
+or its `valid` port; without either, a bundle whose data pairs all flow
+from the edge's target to its source is drawn backwards. A clock or reset
+input on both ends is shared and drives neither.
+
 `unconnected` at system level compares each port pair bit by bit: each bit
 of the narrower port must be the same net bit as the wider port's bit in
 that position, so disjoint or overlapping slices of one net and

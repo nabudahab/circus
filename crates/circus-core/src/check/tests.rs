@@ -885,3 +885,50 @@ fn system_declared_bundles_of_a_parameterization() {
     let r = check(&pages, &g, &ifaces(16, "initiator"));
     assert!(has(&r, "e_dmem", Rule::Direction, "u_mem.s_valid is an input, but the initiator side of interface bus makes valid an output"), "{}", show(&r));
 }
+
+// ---------------------------------------------------------------- data-only bundles
+
+/// u_s drives o_a and o_b into u_d's i_a and i_b; both receive the clock
+/// `clk` on o_clk and i_clk, registering their data on it.
+fn data_bundle_graph() -> ImplGraph {
+    let s = M::new("s").input("o_clk", 1).input("rst_n", 1).output("o_a", 1).output("o_b", 1).reg("o_a", &["o_a"], "o_clk").reg("o_b", &["o_b"], "o_clk");
+    let d = M::new("d").input("i_clk", 1).input("rst_n", 1).input("i_a", 1).input("i_b", 1).signal("r", 1).reg("r", &["i_a", "i_b"], "i_clk");
+    let top = M::new("top")
+        .input("clk", 1)
+        .input("rst_n", 1)
+        .signal("a", 1)
+        .signal("b", 1)
+        .inst("u_s", "s", &[("o_clk", &["clk"]), ("rst_n", &["rst_n"]), ("o_a", &["a"]), ("o_b", &["b"])])
+        .inst("u_d", "d", &[("i_clk", &["clk"]), ("rst_n", &["rst_n"]), ("i_a", &["a"]), ("i_b", &["b"])]);
+    graph("top", vec![s, d, top])
+}
+
+fn data_bundle_page(forward: bool) -> Page {
+    let blocks = vec![module_block("s", "u_s", "s", 0.0, 100.0), module_block("d", "u_d", "d", 200.0, 100.0)];
+    let e = if forward { ("e", "s", "d", "u_s.o u_d.i") } else { ("e", "d", "s", "u_d.i u_s.o") };
+    page("top", Level::System, blocks, &[e], vec![omission("n_clk", "clk rst_n")])
+}
+
+#[test]
+fn system_direction_of_a_data_only_bundle() {
+    let r = run(&[data_bundle_page(true)], &data_bundle_graph());
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Direction), "{}", show(&r));
+    // Drawn backwards: every data pair flows the other way.
+    let r = run(&[data_bundle_page(false)], &data_bundle_graph());
+    assert!(has(&r, "e", Rule::Direction, "drawn from u_d.i to u_s.o, but values flow the other way"), "{}", show(&r));
+}
+
+#[test]
+fn system_direction_exempts_a_shared_clock() {
+    // o_clk and i_clk pair up, and neither drives the other: both receive clk.
+    let r = run(&[data_bundle_page(true)], &data_bundle_graph());
+    assert!(r.bindings["diagrams/top.drawio#top-system"].edges["e"].pairs.contains(&["u_s.o_clk".to_string(), "u_d.i_clk".to_string()]), "{}", show(&r));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Direction), "{}", show(&r));
+    // Two data inputs with nothing driving them are still a finding.
+    let mut g = data_bundle_graph();
+    let s = g.modules.get_mut("s").unwrap();
+    s.ports.iter_mut().filter(|p| p.name == "o_b").for_each(|p| p.dir = Direction::In);
+    let r = run(&[data_bundle_page(true)], &g);
+    assert!(has(&r, "e", Rule::Direction, "neither u_s.o_b nor u_d.i_b drives the connection"), "{}", show(&r));
+    assert!(!r.findings.iter().any(|f| f.message.contains("o_clk")), "{}", show(&r));
+}

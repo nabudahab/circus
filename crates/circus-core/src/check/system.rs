@@ -359,11 +359,16 @@ pub(crate) fn reversed(src: &Unit, dst: &Unit, pairs: &Pairs) -> bool {
     if let (Some(rs), Some(rd)) = (src.role(), dst.role()) {
         return rs == Side::Target && rd == Side::Initiator;
     }
-    if pairs.len() == 1 {
-        let (a, b) = pairs[0];
-        return src.drives(a) == Some(false) && dst.drives(b) == Some(true);
-    }
-    false
+    // Without roles: every data pair flows from dst to src. A clock or
+    // reset both ends receive is shared, not data.
+    let data: Vec<_> = pairs.iter().filter(|(a, b)| !shared_input(src, a, dst, b)).collect();
+    !data.is_empty() && data.iter().all(|(a, b)| src.drives(a) == Some(false) && dst.drives(b) == Some(true))
+}
+
+/// A clock or reset input on both ends: it is shared from elsewhere, so
+/// neither end drives it.
+fn shared_input(src: &Unit, a: &UPort, dst: &Unit, b: &UPort) -> bool {
+    a.clock_or_reset && b.clock_or_reset && src.drives(a) == Some(false) && dst.drives(b) == Some(false)
 }
 
 /// The nets a port is on: its bits, most significant first, as `net` or
@@ -707,7 +712,9 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
         for (a, b) in &pairs {
             match (src.drives(a), dst.drives(b)) {
                 (Some(true), Some(true)) => dirs.push(format!("{} and {} both drive the connection", src.full(a), dst.full(b))),
-                (Some(false), Some(false)) => dirs.push(format!("neither {} nor {} drives the connection", src.full(a), dst.full(b))),
+                (Some(false), Some(false)) if !shared_input(&src, a, &dst, b) => {
+                    dirs.push(format!("neither {} nor {} drives the connection", src.full(a), dst.full(b)))
+                }
                 _ => {}
             }
         }
