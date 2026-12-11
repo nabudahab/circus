@@ -67,8 +67,8 @@ pub fn convert(ast: &J, top: &str, mut files: BTreeMap<String, String>, root: &P
     let mut iface_targets = HashSet::new();
     collect_iface_targets(ast, &mut iface_targets);
     let mut aliases = HashMap::new();
-    let mut by_addr: Vec<(&u64, &&J)> = index.iter().collect();
-    by_addr.sort_by_key(|(a, _)| **a);
+    let mut by_addr: Vec<(u64, &J)> = index.iter().map(|(a, v)| (*a, *v)).collect();
+    by_addr.sort_by_key(|(a, _)| *a);
     for (_, sym) in by_addr {
         if kind(sym) == "TypeAlias" {
             if let Some(t) = s(sym, "target") {
