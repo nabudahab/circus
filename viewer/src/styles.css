@@ -210,6 +210,7 @@ button.collapse { position: absolute; top: 0.45rem; right: 0.35rem; z-index: 6; 
 .not-checked { margin-top: 0.6rem; border: 1px dashed var(--rule-strong); border-radius: var(--radius-m); padding: 0.4rem 0.55rem; }
 .not-checked > summary, .not-applicable > summary { color: var(--ink); font-size: 0.82rem; }
 .not-applicable { margin-top: 0.6rem; border: 1px dotted var(--rule-strong); border-radius: var(--radius-m); padding: 0.4rem 0.55rem; }
+.not-applicable .na-note { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.75rem; }
 .nc-list .els { display: flex; flex-wrap: wrap; gap: 0 0.5rem; }
 .nc-rule { margin: 0.35rem 0 0 0.3rem; }
 .nc-rule summary { color: var(--ink); }

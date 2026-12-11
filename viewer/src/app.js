@@ -945,7 +945,10 @@ class App {
         byRule.get(n.rule).push(n);
       }
       const total = notApplicable.reduce((k, n) => k + (n.elements || []).length, 0);
-      const box = html('details', { class: 'not-applicable' }, [html('summary', {}, [html('strong', { text: 'Not applicable' }), ` · ${total} element${total === 1 ? '' : 's'} a rule has nothing to compare on`])]);
+      const box = html('details', { class: 'not-applicable' }, [
+        html('summary', { title: 'A rule has nothing to compare on these elements: neither passed nor not checked' }, [html('strong', { text: 'Not applicable' }), ` · ${total} element${total === 1 ? '' : 's'}`]),
+        html('p', { class: 'na-note', text: 'A rule has nothing to compare on these elements.' }),
+      ]);
       for (const [rule, list] of byRule) {
         const count = list.reduce((k, n) => k + (n.elements || []).length, 0);
         const grp = html('details', { class: 'nc-rule' }, [html('summary', {}, [html('span', { class: 'rule', text: rule }), ` ${count}`])]);
