@@ -7,7 +7,7 @@ one HTML file that opens from disk with no network.
 | --- | --- |
 | `src/index.html` | The page, with placeholders for the styles, the script, the view bundle, a waveform, the engine and its glue |
 | `src/app.js` | Page list, stepper, values, findings, tracing |
-| `src/diagram.js` | Draws one page from the intent model geometry, by `kind` |
+| `src/diagram.js` | Draws one page from the intent model geometry and places its value tags, badges and finding marks |
 | `src/model.js` | The bundle indexed: instances, pages, which signals each element shows |
 | `src/engine.js` | Wrapper over the WebAssembly `Session` (docs/contracts.md) |
 | `src/main-wasm.js`, `src/main-mock.js` | Entry points over the real engine and the mock |
