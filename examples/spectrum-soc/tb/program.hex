@@ -17,4 +17,4 @@ A800FF00 // 30: LW   r8, -256(r0)    r8 = {gpio_in, gpio_out} = 0xa50e
 B0080044 // 34: SW   r8, 0x44(r0)    load-use interlock on the store data: RAM[0x44] = 0xa50e
 39840000 // 38: AND  r9, r8, r4      0xa50e & 0x1e = 0x0e
 4A960000 // 3C: OR   r10, r9, r6     0x0f
-00000000 // 40: NOP from here on
+C0600000 // 40: BNE  r6, r0, 0       halt: branch to itself (r6 = 1)
