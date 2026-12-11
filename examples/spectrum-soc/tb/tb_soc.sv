@@ -1,5 +1,5 @@
 // Self-checking bench for soc. Drives clk (100 MHz), an unrelated io_clk
-// (37 MHz), rst_n and a constant gpio_in, runs tb/program.hex for 300 clk
+// (33 ns period), rst_n and a constant gpio_in, runs tb/program.hex for 300 clk
 // cycles and compares the architectural result: registers r1-r10, two RAM
 // words and gpio_out. Prints one line per check and PASS or FAIL. Any X
 // counts as a mismatch. Dumps every signal to the file named by +wave=
@@ -18,7 +18,7 @@ module tb_soc;
     string wave;
 
     always #5 clk = !clk;
-    always #13.5 io_clk = !io_clk;
+    always #16.5 io_clk = !io_clk;
 
     soc #(.PROGRAM(`PROGRAM_HEX)) dut (
         .clk, .rst_n, .io_clk, .gpio_in, .gpio_out
