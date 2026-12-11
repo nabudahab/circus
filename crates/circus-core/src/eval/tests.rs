@@ -119,7 +119,7 @@ fn x_propagation() {
     let mut env = TestEnv::new(&[("a", "10x1"), ("b", "0011"), ("z", "zzzz"), ("t", "1"), ("f", "0"), ("u", "x")]);
     assert_eq!(ev1(op(Op::Add, vec![sig("a"), sig("b")]), &mut env), "x");
     assert_eq!(ev1(op(Op::Band, vec![sig("a"), sig("b")]), &mut env), "0b00x1");
-    assert_eq!(ev1(op(Op::Bor, vec![sig("a"), sig("b")]), &mut env), "0b1011");
+    assert_eq!(ev1(op(Op::Bor, vec![sig("a"), sig("b")]), &mut env), "0xb");
     assert_eq!(ev1(op(Op::Bxor, vec![sig("a"), sig("b")]), &mut env), "0b10x0");
     assert_eq!(ev1(op(Op::Bnot, vec![sig("a")]), &mut env), "0b01x0");
     assert_eq!(ev1(op(Op::Bnot, vec![sig("z")]), &mut env), "x");

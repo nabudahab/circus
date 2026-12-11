@@ -2,7 +2,7 @@
 
 use super::fixture::*;
 use super::*;
-use crate::diagram::{Kind, Level};
+use crate::diagram::{Block, Kind, Level, Omission};
 
 fn run(pages: &[Page], graph: &ImplGraph) -> Report {
     check(pages, graph, &InterfaceSet::default())

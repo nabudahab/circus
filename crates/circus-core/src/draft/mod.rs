@@ -292,7 +292,7 @@ fn register_model(ctx: &Ctx, module: &str, m: &Module) -> Model {
     let ports: BTreeSet<&str> = m.ports.iter().map(|p| p.name.as_str()).collect();
     let mut taken: BTreeSet<String> = BTreeSet::new();
 
-    let mut push = |b: DBlock, bound: Bound, blocks: &mut Vec<DBlock>, st: &mut PageState| {
+    let push = |b: DBlock, bound: Bound, blocks: &mut Vec<DBlock>, st: &mut PageState| {
         st.blocks.insert(b.id.clone(), bound);
         blocks.push(b);
     };

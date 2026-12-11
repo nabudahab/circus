@@ -42,7 +42,7 @@ fn not_taken(expr: Expr) -> Condition {
     Condition { expr, taken: false }
 }
 
-fn assigns<'a>(m: &'a Module, target: &str) -> Vec<&'a Assignment> {
+fn assigns<'a>(m: &'a Module, target: &'a str) -> Vec<&'a Assignment> {
     m.assignments_to(target).collect()
 }
 
