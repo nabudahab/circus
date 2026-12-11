@@ -4,9 +4,8 @@ minisoc is a small SystemVerilog design with a testbench, two draw.io diagrams
 that match its RTL, and five patches that each add one bug. Use it to try
 Circus on a design small enough to check by hand.
 
-**Status:** the RTL, testbench, diagrams and patches are complete. Circus
-itself is not implemented yet; the `circus` commands below are the planned
-interface from [docs/foundation.md](../../docs/foundation.md).
+The outputs below are what the commands print. The tests in
+`crates/circus-cli/tests/minisoc.rs` check them.
 
 ## The design
 
@@ -56,6 +55,7 @@ gpio_out expected: 0008@7 0005@9 0015@13 0095@17 0085@45
 gpio_out observed: 0008@7 0005@9 0015@13 0095@17 0085@45
 (value@cycle, cycles counted from reset release)
 PASS
+.../tb/tb_soc.sv:60: $finish called at 703000 (1ps)
 ```
 
 Each entry is a value of `gpio_out` and the clock cycle at which it first
@@ -78,10 +78,11 @@ there and simulates the copy. The waveform is `build/bug-NAME/run.vcd`. Your
 | `reset-polarity` | The ID/EX register resets while `rst_n` is high | `(no change)` | No: wrong value, same structure |
 | `missing-bypass` | `id_a` and `id_b` come from the register file only | `0005@9 0001@13 0002@17 0080@45` | Yes: `core.drawio` edges `e_fwd_a`, `e_fwd_b`, `e_wb_a`, `e_wb_b` |
 | `swapped-bundle` | `soc` connects xbar target `s0` to GPIO and `s1` to RAM | `0015@12` | Yes: `soc.drawio` edges `e_xbar_ram`, `e_xbar_gpio` |
-| `no-sync` | The core reads `btn_async` directly | `0008@7 0005@9 0015@13 0095@17 0085@43` | Yes: `soc.drawio` edges `e_btn_sync`, `e_sync_core` |
+| `no-sync` | The core reads `btn_async` directly | `0008@7 0005@9 0015@13 0095@17 0085@43` | Yes: `soc.drawio` edge `e_sync_core` |
 
 Every bug prints `FAIL`. In `no-sync` the last write comes two cycles early:
-the button reaches the core without the two synchronizer flops.
+the button reaches the core without the two synchronizer flops. Its edge
+`e_btn_sync` still holds, because `btn_async` still reaches `u_sync.d`.
 
 ## The diagrams
 
@@ -110,13 +111,48 @@ has `rtl` = `u_core.dmem u_xbar.m`: the ports `dmem_valid`, `dmem_ready`,
 An edge to or from a single port names the port itself: `btn_async u_sync.d`
 connects the top-level input `btn_async` to port `d` of `u_sync`.
 
-## View the run (planned)
+## Check the diagrams
 
 ```sh
-./run.sh
 circus check circus.toml
-circus view circus.toml --wave run.vcd --out view.html
 ```
 
-`circus check` reports no findings for the clean design. `view.html` opens
-from disk and plays `run.vcd` on both diagrams.
+For the clean design, `check` reports no findings and exits 0. It lists six
+`crossing` checks it could not run: their edges end at a port or at a module
+without registers, which has no clock domain.
+
+```text
+not checked (6):
+  diagrams/core.drawio#datapath e_btn_br: crossing: btn has no clock domain: no register drives it in this module
+  ...
+0 findings on 2 pages
+```
+
+On a bug copy, `circus check build/bug-NAME/circus.toml` reports the findings
+in the table above and exits 1. For `swapped-bundle`:
+
+```text
+diagrams/soc.drawio#soc e_xbar_gpio: unconnected: u_xbar.s1 does not connect to u_gpio.s: u_xbar.s1_addr is on ram_addr, u_gpio.s_addr on io_addr; ...
+diagrams/soc.drawio#soc e_xbar_ram: unconnected: u_xbar.s0 does not connect to u_ram.s: u_xbar.s0_addr is on io_addr, u_ram.s_addr on ram_addr; ...
+```
+
+## Trace a bug
+
+```sh
+./run.sh bug alu-op
+circus view build/bug-alu-op/circus.toml --wave build/bug-alu-op/run.vcd --out view.html
+```
+
+Open `view.html`, step to cycle 10 (105 ns; the testbench's cycle 9), where
+`gpio_out` shows `0x4` instead of `0x5`, and click that value. Step back through each input whose value is
+wrong. The trace crosses `u_gpio`, `u_xbar` and the `dmem` bundle into the
+core's datapath and ends at `alu_y`, on the `OP_SUB` line of `rtl/core.sv`.
+
+| Bug | First wrong `gpio_out` (view cycle) | Trace ends at | Steps |
+| --- | --- | --- | --- |
+| `alu-op` | `0x4` at cycle 10 (105 ns) | `alu_y`, combinational, the `OP_SUB:` line of `core.sv` | 13 |
+| `reset-polarity` | `0x0` at cycle 8 (85 ns) | `idex_op`, loaded by the reset branch while `rst_n` was high (`core.sv` line 128) | 10 |
+
+In `reset-polarity` the GPIO register never loads. Its trace step shows the
+clock edge at which it held and the conditions there (`s_valid` low); step
+back through `s_valid` to reach the ID/EX register.
