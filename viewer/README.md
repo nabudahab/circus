@@ -7,7 +7,7 @@ one HTML file that opens from disk with no network.
 | --- | --- |
 | `src/index.html` | The page, with placeholders for the styles, the script, the view bundle, a waveform, the engine and its glue |
 | `src/app.js` | Page list, stepper, values, findings, tracing |
-| `src/diagram.js` | Draws one page from the intent model geometry, by `kind` |
+| `src/diagram.js` | Draws one page from the intent model geometry and places its value tags, badges and finding marks |
 | `src/model.js` | The bundle indexed: instances, pages, which signals each element shows |
 | `src/engine.js` | Wrapper over the WebAssembly `Session` (docs/contracts.md) |
 | `src/main-wasm.js`, `src/main-mock.js` | Entry points over the real engine and the mock |
@@ -43,9 +43,29 @@ labels inside their blocks, the cycle steps by button and arrow key with
 values matching the engine, the findings panel lists and highlights the
 swapped-bundle edges, and a trace from `gpio_out` that follows the inputs
 differing from the clean run ends at each bug's seeded line. It prints the
-step count per bug and exits non-zero on any failure or page error. Set
-`PYTHON` to an interpreter with Playwright for Python; the test uses Google
-Chrome.
+step count per bug and exits non-zero on any failure or page error.
+
+It then runs the layout test (`test/layout.py`) over the minisoc pages and the
+spectrum-soc pages (clean and `cdc-bridge-bypassed`, which needs Verilator).
+On every diagram page, at 1600x940 and 1280x800, at several cycles, after a
+step back, with a trace active and after a reload, it checks that value tags,
+badges and finding marks overlap no other overlay, block, label or wire of
+another signal; that every wire ends on its block's drawn outline; that
+everything drawn lies inside the page's extent; that a click on each value
+traces that value; and that values stay at the same place. It first draws
+each of these mistakes into a page and expects its check to report it.
+Overlaps already in the authored draw.io geometry are listed per page and do
+not fail the test:
+
+```text
+spectrum-soc diagrams/core.drawio#datapath
+  viewer-created: overlay/overlay 0, overlay/shape 0, overlay/wire 0, overlay/label 0, wire end 0, extent 0, click 0; values only in the inspector: 0
+  authored: block/block 2, wire through block 9, authored wire end 10, label 4
+```
+
+Set `PYTHON` to an interpreter with Playwright for Python. The tests use
+Google Chrome; set `CIRCUS_BROWSER_CHANNEL=` (empty) to use Playwright's own
+Chromium instead.
 
 ## Screenshots
 

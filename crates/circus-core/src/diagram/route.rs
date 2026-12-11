@@ -5,6 +5,13 @@
 //! through the middle of a side (or the fixed point), passes through every
 //! waypoint, and bends at right angles. Drafts write explicit waypoints and
 //! fixed points, so their routes are exact.
+//!
+//! Routes are found on the shapes' bounding boxes; `fit_ends` then moves each
+//! end onto the outline drawn for the shape (`outline.rs`), as draw.io's
+//! perimeter functions do. An orthogonal wire keeps its axis and runs on to
+//! the outline; a straight wire ends where the line from the shape's centre
+//! crosses it. A fixed point with `exitPerimeter=0` or `entryPerimeter=0` is
+//! the author's exact point and stays.
 
 use std::collections::BTreeMap;
 
@@ -321,6 +328,73 @@ fn orth_direct(style: &BTreeMap<String, String>, source: Term, target: Term) -> 
     }
 }
 
+/// Moves the ends of a route from the bounding boxes onto the outlines drawn
+/// for its source and target, each given as (outline, box).
+pub fn fit_ends(style: &BTreeMap<String, String>, mut pts: Vec<P>, source: Option<(&[P], Rect)>, target: Option<(&[P], Rect)>) -> Vec<P> {
+    if pts.len() < 2 {
+        return pts;
+    }
+    let orth = style.get("edgeStyle").map(String::as_str) == Some("orthogonalEdgeStyle");
+    let fixed = |prefix: &str| style.contains_key(&format!("{prefix}X")) && style.contains_key(&format!("{prefix}Y"));
+    let pinned = |prefix: &str| fixed(prefix) && style.get(&format!("{prefix}Perimeter")).map(String::as_str) == Some("0");
+    let ends = [(0usize, 1usize, source, "exit"), (pts.len() - 1, pts.len() - 2, target, "entry")];
+    for (end, near, shape, prefix) in ends {
+        let Some((poly, r)) = shape else { continue };
+        if poly.len() < 3 || super::outline::is_box(poly, r) || pinned(prefix) {
+            continue;
+        }
+        let (e, n) = (pts[end], pts[near]);
+        let axis = e[0] == n[0] || e[1] == n[1];
+        let moved = if orth && axis {
+            super::outline::along(poly, n, e).or_else(|| super::outline::ray(poly, r, e))
+        } else if fixed(prefix) {
+            super::outline::ray(poly, r, e)
+        } else {
+            super::outline::ray(poly, r, n)
+        };
+        if let Some(p) = moved {
+            pts[end] = p;
+        }
+    }
+    simplify(pts)
+}
+
+/// Where draw.io places an edge label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LabelGeometry {
+    /// Position along the edge: -1 at the source, 0 in the middle, 1 at the target.
+    pub along: f64,
+    /// Distance across the edge, to the left of the direction of travel on screen.
+    pub across: f64,
+    /// Absolute offset in page units.
+    pub offset: P,
+}
+
+/// The centre of a label on a route, as draw.io's `mxGraphView.getPoint`
+/// computes it.
+pub fn label_point(pts: &[P], g: &LabelGeometry) -> Option<P> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let segs: Vec<f64> = pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).collect();
+    let total: f64 = segs.iter().sum();
+    let dist = ((g.along / 2.0 + 0.5) * total).round();
+    let mut length = 0.0;
+    let mut index = 0;
+    while index + 1 < segs.len() && dist >= (length + segs[index]).round() {
+        length += segs[index];
+        index += 1;
+    }
+    let seg = segs[index];
+    let factor = if seg == 0.0 { 0.0 } else { (dist - length) / seg };
+    let (p0, pe) = (pts[index], pts[index + 1]);
+    let (dx, dy) = (pe[0] - p0[0], pe[1] - p0[1]);
+    let (nx, ny) = if seg == 0.0 { (0.0, 0.0) } else { (dy / seg, dx / seg) };
+    let x = p0[0] + dx * factor + nx * g.across + g.offset[0];
+    let y = p0[1] + dy * factor - ny * g.across + g.offset[1];
+    Some([(x * 1000.0).round() / 1000.0, (y * 1000.0).round() / 1000.0])
+}
+
 /// True when `c` lies outward from `p` along side `s` (or level with it).
 fn ahead(p: P, s: Side, c: P) -> bool {
     let d = s.dir();
@@ -392,6 +466,46 @@ mod tests {
         for w in pts.windows(2) {
             assert!(w[0][0] == w[1][0] || w[0][1] == w[1][1]);
         }
+    }
+
+    #[test]
+    fn ends_meet_a_trapezoid() {
+        // A mux drawn as a south-facing trapezoid: the select wire from above
+        // runs on to the slanted top edge instead of stopping at the box.
+        let mux = Rect { x: 100.0, y: 100.0, w: 40.0, h: 100.0 };
+        let mux_style = style("shape=trapezoid;direction=south;size=0.25;");
+        let poly = super::super::outline::outline(&mux_style, mux);
+        let s = style("edgeStyle=orthogonalEdgeStyle;entryX=0.5;entryY=0;");
+        let pts = route(&s, Term::Point([120.0, 40.0]), Term::Shape(mux), &[]);
+        assert_eq!(pts.last(), Some(&[120.0, 100.0]));
+        let fit = fit_ends(&s, pts, None, Some((&poly, mux)));
+        assert_eq!(fit.last(), Some(&[120.0, 112.5]));
+        // The author's exact point (entryPerimeter=0) stays.
+        let pinned = style("edgeStyle=orthogonalEdgeStyle;entryX=0.5;entryY=0;entryPerimeter=0;");
+        let pts = route(&pinned, Term::Point([120.0, 40.0]), Term::Shape(mux), &[]);
+        assert_eq!(fit_ends(&pinned, pts, None, Some((&poly, mux))).last(), Some(&[120.0, 100.0]));
+    }
+
+    #[test]
+    fn straight_ends_meet_an_ellipse() {
+        let a = Rect { x: 0.0, y: 0.0, w: 40.0, h: 40.0 };
+        let poly = super::super::outline::outline(&style("ellipse;"), a);
+        let s = style("");
+        let pts = route(&s, Term::Shape(a), Term::Point([100.0, 100.0]), &[]);
+        // On the box the line leaves at the corner; on the ellipse, 45 degrees round.
+        assert_eq!(pts[0], [40.0, 40.0]);
+        let fit = fit_ends(&s, pts, Some((&poly, a)), None);
+        assert!((fit[0][0] - (20.0 + 20.0 / 2f64.sqrt())).abs() < 0.2, "{:?}", fit[0]);
+    }
+
+    #[test]
+    fn labels_sit_where_drawio_puts_them() {
+        let pts = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]];
+        let mid = LabelGeometry { along: 0.0, across: 0.0, offset: [0.0, 0.0] };
+        assert_eq!(label_point(&pts, &mid), Some([100.0, 0.0]));
+        let quarter = LabelGeometry { along: -0.5, across: 10.0, offset: [0.0, 5.0] };
+        // A quarter of the way, 10 across a left-to-right segment (above it), then 5 down.
+        assert_eq!(label_point(&pts, &quarter), Some([50.0, -5.0]));
     }
 
     #[test]

@@ -213,26 +213,32 @@ input[type="range"] { accent-color: var(--hue-lit); }
 body.no-wave .wave-hint { display: flex; }
 
 /* ---------- diagram ---------- */
+/* --px is one screen pixel in page units (set by the stage): no stroke gets
+   thinner than that when the page is zoomed out. Rest wires keep 3:1 against
+   the page, x/z value text 4.5:1 against its chip. */
+.diagram { --wire-rest: #7D8898; --x-ink: #A61E3A; --px: 1px; }
+:root[data-theme="dark"] .diagram { --wire-rest: #66748A; --x-ink: #F58BA2; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .diagram { --wire-rest: #66748A; --x-ink: #F58BA2; } }
 .diagram text { fill: var(--ink); }
-.diagram .region { fill: color-mix(in srgb, var(--sunken) 35%, transparent); stroke: var(--rule-strong); stroke-dasharray: 5 4; }
+.diagram .region { fill: color-mix(in srgb, var(--sunken) 35%, transparent); stroke: var(--rule-strong); stroke-dasharray: 5 4; stroke-width: max(1px, var(--px)); }
 .diagram .region-label { fill: var(--muted); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; font-weight: 600; }
 .diagram .deco-text { fill: var(--muted); font-size: 13px; }
 .diagram .deco-text.mono { font-family: var(--font-mono); }
-.diagram .note { fill: var(--surface); stroke: var(--rule-strong); }
+.diagram .note { fill: var(--surface); stroke: var(--rule-strong); stroke-width: max(1px, var(--px)); }
 .node { cursor: pointer; }
 .node:focus { outline: none; }
-.node .shape { fill: var(--block); stroke: var(--block-line); stroke-width: 1.2; }
+.node .shape { fill: var(--block); stroke: var(--block-line); stroke-width: max(1.2px, var(--px)); }
 .node.k-alu .shape, .node.k-add .shape { fill: var(--tint-alu); }
 .node.k-mem .shape { fill: var(--tint-mem); }
 .node.k-logic .shape { fill: var(--tint-logic); }
 .node.k-port .shape { fill: var(--tint-port); }
-.node.k-module .shape { fill: var(--tint-module); stroke-width: 1.4; }
+.node.k-module .shape { fill: var(--tint-module); stroke-width: max(1.4px, var(--px)); }
 .node.k-reg .shape, .node.k-bar .shape { fill: var(--bar); }
 .node.k-sync .shape { fill: var(--surface); }
 .node.k-omit { cursor: default; }
 .node.k-omit .shape { fill: color-mix(in srgb, var(--sunken) 60%, var(--surface)); stroke: var(--muted); stroke-dasharray: 4 3; }
 .node.k-omit .fold { fill: none; stroke: var(--muted); }
-.node .clk, .node .memrow { fill: none; stroke: var(--block-line); }
+.node .clk, .node .memrow { fill: none; stroke: var(--block-line); stroke-width: max(1px, var(--px)); }
 .node .syncbar { stroke: var(--ink); stroke-width: 2.4; }
 .node .t { font-size: 14px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
 .node .t.title { text-anchor: start; font-size: 15px; font-weight: 700; }
@@ -243,47 +249,56 @@ body.no-wave .wave-hint { display: flex; }
 .node .omit-reason { text-anchor: start; font-family: var(--font-sans); font-size: 11px; font-style: italic; }
 .node .open-chip rect { fill: var(--surface); stroke: var(--rule-strong); }
 .node .open-chip text { font-size: 10.5px; font-family: var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }
-.node:hover .shape, .node:focus-visible .shape, .node.sel .shape { stroke: var(--focus); stroke-width: 2.4; }
-.node.tr .shape { stroke: var(--hue-trace); stroke-width: 2.2; }
-.node.tr-now .shape { stroke: var(--hue-trace); stroke-width: 3.4; fill: color-mix(in srgb, var(--hue-trace) 12%, var(--surface)); }
+.node:hover .shape, .node:focus-visible .shape, .node.sel .shape { stroke: var(--focus); stroke-width: max(2.4px, calc(2 * var(--px))); }
+.node.tr .shape { stroke: var(--hue-trace); stroke-width: max(2.2px, calc(2 * var(--px))); stroke-dasharray: 6 3; }
+.node.tr-now .shape { stroke: var(--hue-trace); stroke-width: max(3.4px, calc(3 * var(--px))); stroke-dasharray: none; fill: color-mix(in srgb, var(--hue-trace) 12%, var(--surface)); }
 .node.tr-reset .shape { stroke: var(--hue-reset); fill: color-mix(in srgb, var(--hue-reset) 14%, var(--surface)); }
 
-/* Wires at rest are a solid tint, so crossings and junction dots do not darken. */
-.wire { color: var(--wire); cursor: pointer; }
-.wire .ln, .lit .ln, .lit .pulse, .trace .ln { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+/* Wires at rest are a solid tint, so crossings and junction dots do not darken.
+   Changed (lit) and traced wires differ from rest by width as well as colour;
+   the past steps of a trace are dashed. */
+.wire { color: var(--wire-rest); cursor: pointer; }
+.wire .ln, .lit .ln, .lit .pulse, .trace .ln { fill: none; stroke: currentColor; stroke-width: max(1.4px, var(--px)); stroke-linejoin: round; }
 .wire .ah, .lit .ah, .trace .ah, .dot { fill: currentColor; }
-.wire.bus .ln { stroke-width: 2.4; }
-.wire .hit { fill: none; stroke: transparent; stroke-width: 12; }
-.wires .dot { color: var(--wire); }
+.wire.bus .ln { stroke-width: max(2.4px, calc(1.5 * var(--px))); }
+.wire .hit { fill: none; stroke: transparent; stroke-width: max(10px, calc(8 * var(--px))); }
+.wires .dot { color: var(--wire-rest); }
 .wire.focus { color: var(--focus); pointer-events: none; }
-.wire.focus .ln { stroke-width: 3; }
+.wire.focus .ln { stroke-width: max(3px, calc(2 * var(--px))); }
 .wire.focus .halo { fill: none; stroke: color-mix(in srgb, var(--focus) 22%, transparent); stroke-width: 11; stroke-linejoin: round; stroke-linecap: round; }
-.lit-wires, .trace-layer, .focus { pointer-events: none; }
+.lit-wires, .trace-layer, .focus, .labels { pointer-events: none; }
 .lit { color: var(--hue-lit); }
-.lit .ln { stroke-width: 2.6; }
-.lit.bus .ln { stroke-width: 3.6; }
+.lit .ln { stroke-width: max(2.6px, calc(2 * var(--px))); }
+.lit.bus .ln { stroke-width: max(3.6px, calc(2.5 * var(--px))); }
 .lit.v-x, .lit.v-z { color: var(--hue-x); }
 .lit .pulse { stroke-linecap: round; stroke-width: 6.4; }
 .trace { color: var(--hue-trace); }
-.trace .ln { stroke-width: 3.4; }
-.trace.past { opacity: 0.55; }
-.wire-label { font-size: 11.5px; font-family: var(--font-mono); fill: var(--muted) !important; paint-order: stroke; stroke: var(--paper); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.trace .ln { stroke-width: max(3.4px, calc(3 * var(--px))); }
+.trace.past { opacity: 0.6; }
+.trace.past .ln { stroke-dasharray: 7 4; }
+.wire-label { font-size: 11.5px; font-family: var(--font-mono); fill: var(--muted) !important; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--paper); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
 .flash { fill: none; stroke: var(--error); stroke-width: 3; }
 
-/* Values: badges on blocks, tags on edges. */
+/* Values: badges on blocks, tags on edges. A slot is the box reserved for the
+   widest value the signal can show; it takes clicks, and the chip inside it
+   is sized to the value. A slot without a value at this cycle is hidden. */
 .badge, .wire-value { cursor: pointer; }
-.badge rect { fill: var(--ink); }
+.badge.empty, .wire-value.empty, .badge.unplaced, .wire-value.unplaced { display: none; }
+.badge .slot, .wire-value .slot, .finding-mark .slot { fill: none; stroke: none; pointer-events: all; }
+.leader { stroke: var(--muted); stroke-width: max(1px, var(--px)); stroke-dasharray: 2 2; }
+.badge .chip { fill: var(--ink); }
 .badge text { fill: var(--surface); font-size: 11.5px; font-family: var(--font-mono); text-anchor: middle; dominant-baseline: middle; }
-.badge.changed rect { fill: var(--hue-lit); }
-.badge.changed text { fill: var(--chip-ink); }
-.wire-value rect { fill: var(--surface); stroke: var(--wire); stroke-width: 1; }
-.wire-value.lit rect { stroke: var(--hue-lit); stroke-width: 1.5; }
+.badge.changed .chip { fill: var(--hue-lit); stroke: var(--ink); stroke-width: 1.5; }
+.badge.changed text { fill: var(--chip-ink); font-weight: 700; }
+.wire-value .chip { fill: var(--surface); stroke: var(--wire-rest); stroke-width: 1; }
+.wire-value.lit .chip { stroke: var(--hue-lit); stroke-width: 2.2; }
+.wire-value.lit text { font-weight: 700; }
 .wire-value text { font-size: 11px; font-family: var(--font-mono); fill: var(--ink); text-anchor: middle; dominant-baseline: middle; }
-.badge.v-x rect, .badge.v-z rect, .wire-value.v-x rect, .wire-value.v-z rect { fill: color-mix(in srgb, var(--hue-x) 16%, var(--surface)); stroke: var(--hue-x); stroke-width: 1.5; }
-.badge.v-x text, .badge.v-z text, .wire-value.v-x text, .wire-value.v-z text { fill: var(--hue-x); font-weight: 700; }
-.badge.v-nd rect, .wire-value.v-nd rect { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; stroke-width: 1.2; }
+.badge.v-x .chip, .badge.v-z .chip, .wire-value.v-x .chip, .wire-value.v-z .chip { fill: color-mix(in srgb, var(--hue-x) 16%, var(--surface)); stroke: var(--hue-x); stroke-width: 1.5; }
+.badge.v-x text, .badge.v-z text, .wire-value.v-x text, .wire-value.v-z text { fill: var(--x-ink); font-weight: 700; }
+.badge.v-nd .chip, .wire-value.v-nd .chip { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; stroke-width: 1.2; }
 .badge.v-nd text, .wire-value.v-nd text { fill: var(--muted); font-style: italic; }
-.badge:hover rect, .wire-value:hover rect, .badge:focus-visible rect, .wire-value:focus-visible rect { stroke: var(--focus); stroke-width: 2; }
+.badge:hover .chip, .wire-value:hover .chip, .badge:focus-visible .chip, .wire-value:focus-visible .chip { stroke: var(--focus); stroke-width: 2; }
 .badge:focus, .wire-value:focus { outline: none; }
 .finding-mark circle { fill: var(--error); }
 .finding-mark text { fill: var(--chip-ink) !important; font-size: 11px; font-weight: 800; text-anchor: middle; dominant-baseline: middle; }

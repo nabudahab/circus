@@ -6,6 +6,7 @@
 //! and page data (`module`, `level`); styles are carried for drawing only.
 
 mod decode;
+pub mod outline;
 mod route;
 pub mod styles;
 pub mod xml;
@@ -170,6 +171,10 @@ pub struct Block {
     /// Id of the enclosing group or container cell, if any.
     pub parent: Option<String>,
     pub style: BTreeMap<String, String>,
+    /// The outline drawn for the block's style, corner points in page units.
+    /// Wires end on it.
+    #[serde(default)]
+    pub outline: Vec<[f64; 2]>,
 }
 
 impl Block {
@@ -184,11 +189,22 @@ pub struct DiagramEdge {
     pub source: String,
     pub target: String,
     pub rtl: Vec<String>,
-    /// Full routed polyline, source border to target border.
+    /// Full routed polyline, from the source's outline to the target's.
     pub points: Vec<[f64; 2]>,
     pub label: String,
     #[serde(default)]
     pub style: BTreeMap<String, String>,
+    /// Each drawn label of the edge with the centre draw.io places it at.
+    #[serde(default)]
+    pub labels: Vec<EdgeLabel>,
+}
+
+/// A label drawn on an edge: its text and its centre in page units.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EdgeLabel {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -444,9 +460,23 @@ struct Geo {
     w: f64,
     h: f64,
     relative: bool,
+    offset: Option<[f64; 2]>,
     source_point: Option<[f64; 2]>,
     target_point: Option<[f64; 2]>,
     points: Vec<[f64; 2]>,
+}
+
+impl Geo {
+    /// A label's draw.io placement: `x` along the edge from -1 (source) to 1
+    /// (target), `y` across it, plus the absolute offset. A label that is not
+    /// relative sits at the middle.
+    fn label_geometry(&self) -> route::LabelGeometry {
+        if self.relative {
+            route::LabelGeometry { along: self.x, across: self.y, offset: self.offset.unwrap_or([0.0, 0.0]) }
+        } else {
+            route::LabelGeometry { along: 0.0, across: 0.0, offset: self.offset.unwrap_or([0.0, 0.0]) }
+        }
+    }
 }
 
 fn f(el: &Element, key: &str) -> f64 {
@@ -473,6 +503,7 @@ fn geometry(cell: &Element) -> Geo {
         match (c.name.as_str(), c.attr("as")) {
             ("mxPoint", Some("sourcePoint")) => geo.source_point = Some(point(c)),
             ("mxPoint", Some("targetPoint")) => geo.target_point = Some(point(c)),
+            ("mxPoint", Some("offset")) => geo.offset = Some(point(c)),
             ("Array", Some("points")) => geo.points = c.children.iter().filter(|p| p.name == "mxPoint").map(point).collect(),
             _ => {}
         }
@@ -614,7 +645,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
     let mut omissions = Vec::new();
     let mut decorations = Vec::new();
     let mut edge_cells = Vec::new();
-    let mut edge_labels: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut edge_labels: BTreeMap<String, Vec<(String, Geo)>> = BTreeMap::new();
     let mut ids = BTreeSet::new();
 
     for c in &cells {
@@ -652,7 +683,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
                 ctx.error(Some(c), "an edge label takes no Circus data; put rtl on the connector itself".into());
             }
             if !c.label.is_empty() {
-                edge_labels.entry(c.parent.clone().unwrap_or_default()).or_default().push(c.label.clone());
+                edge_labels.entry(c.parent.clone().unwrap_or_default()).or_default().push((c.label.clone(), c.geo.clone()));
             }
             continue;
         }
@@ -729,6 +760,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
             w: rect.w,
             h: rect.h,
             parent,
+            outline: outline::outline(&c.style, rect),
             style: c.style.clone(),
         });
     }
@@ -750,17 +782,27 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         let s_term = term(src, c.geo.source_point);
         let t_term = term(dst, c.geo.target_point);
         let waypoints: Vec<[f64; 2]> = c.geo.points.iter().map(|p| shift(*p)).collect();
+        let shape_of = |glued: Option<&str>| glued.and_then(|g| blocks.iter().find(|b| b.id == g)).map(|b| (b.outline.as_slice(), b.rect()));
         let points = match (s_term, t_term) {
-            (Some(s), Some(t)) => route::route(&c.style, s, t, &waypoints),
+            (Some(s), Some(t)) => route::fit_ends(&c.style, route::route(&c.style, s, t, &waypoints), shape_of(src), shape_of(dst)),
             _ => waypoints.clone(),
         };
         let mut label = c.label.clone();
+        let mut labels = Vec::new();
+        if !c.label.is_empty() {
+            if let Some(at) = route::label_point(&points, &c.geo.label_geometry()) {
+                labels.push(EdgeLabel { text: c.label.clone(), x: at[0], y: at[1] });
+            }
+        }
         if let Some(extra) = edge_labels.get(&c.id) {
-            for l in extra {
+            for (l, geo) in extra {
                 if !label.is_empty() {
                     label.push(' ');
                 }
                 label.push_str(l);
+                if let Some(at) = route::label_point(&points, &geo.label_geometry()) {
+                    labels.push(EdgeLabel { text: l.clone(), x: at[0], y: at[1] });
+                }
             }
         }
         if src_block && dst_block {
@@ -772,6 +814,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
                 points,
                 label,
                 style: c.style.clone(),
+                labels,
             });
             continue;
         }
