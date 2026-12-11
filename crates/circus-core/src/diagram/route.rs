@@ -12,6 +12,10 @@
 //! the outline; a straight wire ends where the line from the shape's centre
 //! crosses it. A fixed point with `exitPerimeter=0` or `entryPerimeter=0` is
 //! the author's exact point and stays.
+//!
+//! draw.io turns a fixed point with its shape's `direction` unless the shape's
+//! style sets `anchorPointDirection=0` (mxGraph `getConnectionPoint`);
+//! `anchor_style` turns the edge's points the same way before routing.
 
 use std::collections::BTreeMap;
 
@@ -89,6 +93,40 @@ fn fixed(style: &BTreeMap<String, String>, prefix: &str, r: &Rect) -> Option<(P,
         .fold(cands[0], |best, c| if c.0 < best.0 { *c } else { best })
         .1;
     Some((p, side))
+}
+
+/// The edge style with its fixed exit and entry points turned the way draw.io
+/// turns them for a source or target shape drawn with a `direction`: a point
+/// written as (x, y) on a south-facing shape lies at (1 - y, x) of its box.
+/// A shape whose style sets `anchorPointDirection=0` keeps its points as
+/// written.
+pub fn anchor_style(
+    style: &BTreeMap<String, String>,
+    source: Option<&BTreeMap<String, String>>,
+    target: Option<&BTreeMap<String, String>>,
+) -> BTreeMap<String, String> {
+    let mut out = style.clone();
+    for (prefix, shape) in [("exit", source), ("entry", target)] {
+        let Some(shape) = shape else { continue };
+        if shape.get("anchorPointDirection").map(String::as_str) == Some("0") {
+            continue;
+        }
+        let (Some(fx), Some(fy)) = (num(style, &format!("{prefix}X")), num(style, &format!("{prefix}Y"))) else {
+            continue;
+        };
+        let dx = num(style, &format!("{prefix}Dx")).unwrap_or(0.0);
+        let dy = num(style, &format!("{prefix}Dy")).unwrap_or(0.0);
+        let (x, y, dx, dy) = match shape.get("direction").map(String::as_str) {
+            Some("south") => (1.0 - fy, fx, -dy, dx),
+            Some("west") => (1.0 - fx, 1.0 - fy, -dx, -dy),
+            Some("north") => (fy, 1.0 - fx, dy, -dx),
+            _ => continue,
+        };
+        for (k, v) in [("X", x), ("Y", y), ("Dx", dx), ("Dy", dy)] {
+            out.insert(format!("{prefix}{k}"), format!("{v}"));
+        }
+    }
+    out
 }
 
 /// Where the line from the center of `r` toward `toward` crosses its border.
@@ -484,6 +522,28 @@ mod tests {
         let pinned = style("edgeStyle=orthogonalEdgeStyle;entryX=0.5;entryY=0;entryPerimeter=0;");
         let pts = route(&pinned, Term::Point([120.0, 40.0]), Term::Shape(mux), &[]);
         assert_eq!(fit_ends(&pinned, pts, None, Some((&poly, mux))).last(), Some(&[120.0, 100.0]));
+    }
+
+    #[test]
+    fn fixed_points_turn_with_the_shape_unless_anchor_direction_is_off() {
+        // A south-facing mux, its select written at the top centre (0.5, 0).
+        let mux = Rect { x: 100.0, y: 100.0, w: 40.0, h: 100.0 };
+        let edge = style("edgeStyle=orthogonalEdgeStyle;entryX=0.5;entryY=0;entryPerimeter=0;");
+        let entry = |shape: &str| {
+            let s = anchor_style(&edge, None, Some(&style(shape)));
+            *route(&s, Term::Point([120.0, 40.0]), Term::Shape(mux), &[]).last().unwrap()
+        };
+        // draw.io turns the point a quarter clockwise: it lands on the right side.
+        assert_eq!(entry("shape=trapezoid;direction=south;"), [140.0, 150.0]);
+        assert_eq!(entry("shape=trapezoid;direction=north;"), [100.0, 150.0]);
+        assert_eq!(entry("shape=trapezoid;direction=west;"), [120.0, 200.0]);
+        // anchorPointDirection=0 keeps the point as written, as does an east-facing shape.
+        assert_eq!(entry("shape=trapezoid;direction=south;anchorPointDirection=0;"), [120.0, 100.0]);
+        assert_eq!(entry("shape=trapezoid;"), [120.0, 100.0]);
+        // Offsets turn with the point.
+        let off = style("exitX=1;exitY=0;exitDx=0;exitDy=10;exitPerimeter=0;");
+        let s = anchor_style(&off, Some(&style("direction=south;")), None);
+        assert_eq!(route(&s, Term::Shape(mux), Term::Point([300.0, 300.0]), &[])[0], [130.0, 200.0]);
     }
 
     #[test]

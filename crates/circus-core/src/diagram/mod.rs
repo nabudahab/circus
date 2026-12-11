@@ -783,8 +783,10 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         let t_term = term(dst, c.geo.target_point);
         let waypoints: Vec<[f64; 2]> = c.geo.points.iter().map(|p| shift(*p)).collect();
         let shape_of = |glued: Option<&str>| glued.and_then(|g| blocks.iter().find(|b| b.id == g)).map(|b| (b.outline.as_slice(), b.rect()));
+        let style_of = |glued: Option<&str>| glued.and_then(|g| by_id.get(g)).map(|cell| &cell.style);
+        let style = route::anchor_style(&c.style, style_of(src), style_of(dst));
         let points = match (s_term, t_term) {
-            (Some(s), Some(t)) => route::fit_ends(&c.style, route::route(&c.style, s, t, &waypoints), shape_of(src), shape_of(dst)),
+            (Some(s), Some(t)) => route::fit_ends(&style, route::route(&style, s, t, &waypoints), shape_of(src), shape_of(dst)),
             _ => waypoints.clone(),
         };
         let mut label = c.label.clone();

@@ -36,7 +36,7 @@
   "title": "Pipeline bar"
  },
  {
-  "xml": "dVLBboMwDP2a3CnZEOeyradKlfoFoXGbrAGj4A7ar59DwqDSeojk9/yeYzsRsmrGnVed2aMGJ+SnkJVHpBg1YwXOiTyzWsgPkecZH5F/vchupmzWKQ8t/WPA+htOxAqn6nBZEOxvY3RdbZvKNDPlKYkinK+Z4HMHPd0dxGxvVBdC4qnggcG07cDbBgj8mj8s5PZsR9BH+wjGDeM+hRnH2nru2mLLRI83MswNxhIcO3UKqoErMmeoccl+ts5V6NBPLUn9DqV+C2XJ4xVWmTKvZVFwJk74A55gfLnMzWrwHSA37+8sGawOTQVFEfedGbAXk1xl4lQf8eXPubwMB2mXM0xvNcPlT0zSpy/zCw==",
+  "xml": "dVLbjoIwEP2aviPsEp7FXZ9MTPyCQkfbtTCkjIJ+/U5pWTBZH5rMnHPmXpGVzbh3stMHVGBF9iWy0iFSsJqxBGtFmhglsp1I04SfSL/fsJuJTTrpoKV/ArD6gZpYYWXli3nB4TaGqKtpY5pmhhxFUXDnMpP72kFPDwuB7bXsvEk8FTzRB207cKYBArfGjwu4PZsR1Mk8feCG/T6aCdvKOO7aYMtAjzfSjMm21uiOaFrarWgvH7QhOHWy9gkGLsaYpsbGzGdjbYkW3dRtpj6hUB++Ijm8woop0irLc2bC8HdwBOPbPW9WO9kD8lzuwZLBKN+vV+ThFIkGc9ExqoiY7IN/+YtcjsZGXPPsxjPO7vJdJunLb/oF",
   "w": 60.0,
   "h": 80.0,
   "title": "Mux"
@@ -49,7 +49,7 @@
   "title": "Adder"
  },
  {
-  "xml": "dVLBbsMgDP0a7glsUa9LtvXSSZOqfQApbmElISLukvbrZwJZUmk9INnP75lnAxNVM2697PSHU2CZeGOi8s5hjJqxAmsZz4xi4pVxntFh/P1BNZ+qWSc9tPiPwNXfcEBiWFmHywLhZfcVVWfTpjbSXiLkMZFiOl8zpfcOerxaiNVeyy6ESFPBzQVR2YE3DSD4Nf65gOXRjKD25haEOeV9DMm+KJXx5Nq4loDeXVATNmiDsO/kIbAG6kiYxsYm+dFYWznr/GRJqGfYqKfQFr07w6qy4bUoCqrECX/AI4wPl5mvBt+CI/P+SpTBqGAqMIq470yDOelZlSVQ9hE4/UmXp6EgLXNO02PN6fIpJurdn/kF",
+  "xml": "dVLLbsIwEPwa30PcRlyb0HKhEhLqBzh4wS5ONnKWEvj6rmOnBKkcLO3OzL4tZNUMa68684kanJDvQlYekaLVDBU4J/LMaiFXIs8zfiL/eMIuRjbrlIeW/gnA+hv2xAqn6lAsCN42XzHqZNuURrlzhDwlUXSnMqP72EFPVweR7Y3qgkk8FdwwBJUdeNsAgZ/j2ztYHuwAemdvIXDBfh9Nbl+W2nru2mLLQI9nMoypdm/Qb9G2tJrRQX4xlmDXqX1IcOFijBlqXMp8sM5V6NCP3Ur9Ckv9EiqSxxPMmGVey6JgJg7/A55geLrnxWwna0Cey19ZcrE69BsURTxFZsAezRSVJVD1ETj+hd6vxkba8+SmO07u/b+M0ofv9As=",
   "w": 60.0,
   "h": 100.0,
   "title": "ALU"

@@ -25,7 +25,7 @@
           <mxGeometry x="1800" y="730" width="150" height="90" as="geometry" />
         </mxCell>
         <object id="pc_mux" label="PC next" kind="mux" rtl="pc_next">
-          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;size=0.25;">
+          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
             <mxGeometry x="150" y="480" width="60" height="160" as="geometry" />
           </mxCell>
         </object>
@@ -75,17 +75,17 @@
           </mxCell>
         </object>
         <object id="mux_a" label="A fwd" kind="mux" rtl="fwd_a">
-          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;size=0.25;">
+          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
             <mxGeometry x="1300" y="460" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="mux_b" label="B fwd" kind="mux" rtl="fwd_b">
-          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;size=0.25;">
+          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
             <mxGeometry x="1300" y="640" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="imm_mux" label="imm sel" kind="mux" rtl="alu_b">
-          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;size=0.25;">
+          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
             <mxGeometry x="1470" y="640" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
@@ -130,7 +130,7 @@
           </mxCell>
         </object>
         <object id="wb_mux" label="WB" kind="mux" rtl="wb_result">
-          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;size=0.25;">
+          <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
             <mxGeometry x="2494" y="500" width="60" height="120" as="geometry" />
           </mxCell>
         </object>

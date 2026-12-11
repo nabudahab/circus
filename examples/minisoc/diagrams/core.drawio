@@ -19,7 +19,7 @@
           <mxGeometry x="1646" y="60" width="320" height="200" as="geometry" />
         </mxCell>
         <object id="pcmux" label="next" kind="mux" rtl="pc_next">
-          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;anchorPointDirection=0;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
             <mxGeometry x="60" y="240" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
@@ -69,12 +69,12 @@
           </mxCell>
         </object>
         <object id="bypa" label="A" kind="mux" rtl="id_a">
-          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;anchorPointDirection=0;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
             <mxGeometry x="1030" y="250" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="bypb" label="B" kind="mux" rtl="id_b">
-          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;anchorPointDirection=0;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
             <mxGeometry x="1030" y="430" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
@@ -89,7 +89,7 @@
           </mxCell>
         </object>
         <object id="wbmux" label="WB" kind="mux" rtl="wb_data">
-          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
+          <mxCell style="shape=trapezoid;perimeter=trapezoidPerimeter;direction=south;anchorPointDirection=0;fixedSize=1;size=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="1">
             <mxGeometry x="1508" y="270" width="60" height="120" as="geometry" />
           </mxCell>
         </object>

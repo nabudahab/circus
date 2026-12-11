@@ -123,6 +123,30 @@ def horiz(s):
     return s in "EW"
 
 
+def anchor_style(style, source, target):
+    """route.rs anchor_style: fixed points turn with a shape's direction
+    unless the shape's style sets anchorPointDirection=0."""
+    out = dict(style)
+    for prefix, shape in (("exit", source), ("entry", target)):
+        if shape is None or shape.get("anchorPointDirection") == "0":
+            continue
+        fx, fy = num(style, prefix + "X"), num(style, prefix + "Y")
+        if fx is None or fy is None:
+            continue
+        dx = num(style, prefix + "Dx") or 0.0
+        dy = num(style, prefix + "Dy") or 0.0
+        turned = {
+            "south": (1 - fy, fx, -dy, dx),
+            "west": (1 - fx, 1 - fy, -dx, -dy),
+            "north": (fy, 1 - fx, dy, -dx),
+        }.get(shape.get("direction"))
+        if turned is None:
+            continue
+        for k, v in zip(("X", "Y", "Dx", "Dy"), turned):
+            out[prefix + k] = str(v)
+    return out
+
+
 def fixed(style, prefix, r):
     fx, fy = num(style, prefix + "X"), num(style, prefix + "Y")
     if fx is None or fy is None:
@@ -366,7 +390,9 @@ class Page:
 
             s, t = term(c.source, c.spoint), term(c.target, c.tpoint)
             wps = [sh(p) for p in c.points]
-            pts = route(c.style, s, t, wps) if s and t else wps
+            shape_style = lambda glued: by_id[glued].style if glued in by_id else None
+            style = anchor_style(c.style, shape_style(c.source), shape_style(c.target))
+            pts = route(style, s, t, wps) if s and t else wps
             rtl = c.data.get("rtl", "").split()
             signal = rtl[0] if rtl else "@" + (c.source or c.id)
             self.edges.append({"id": c.id, "src": c.source, "dst": c.target, "signal": signal, "pts": pts})
