@@ -190,7 +190,9 @@ impl SysCtx<'_> {
                 expect,
             })
         };
-        if let Some(decl) = self.ctx.ifaces.bundle(mname, name) {
+        // Interface declarations name the declared module, not a
+        // parameterization's key.
+        if let Some(decl) = self.ctx.ifaces.bundle(md.definition.as_deref().unwrap_or(mname), name) {
             let iface = self.ctx.ifaces.interface_of(decl);
             // An interface port elaborates to one port per member (`out.valid`).
             let member = format!("{name}.");
@@ -256,7 +258,7 @@ pub(crate) fn unit_names(ctx: &Ctx, mname: &str, md: &Module) -> Vec<String> {
 pub(crate) fn unit_groups(ifaces: &crate::bind::iface::InterfaceSet, mname: &str, md: &Module) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     let mut taken: BTreeSet<String> = BTreeSet::new();
-    for b in ifaces.bundles_of(mname) {
+    for b in ifaces.bundles_of(md.definition.as_deref().unwrap_or(mname)) {
         let ports: Vec<String> = match &b.prefix {
             Some(p) => ifaces
                 .interface_of(b)

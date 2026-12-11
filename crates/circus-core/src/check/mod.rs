@@ -235,6 +235,24 @@ impl<'p> Sink<'p> {
         }
     }
 
+    /// Adds the findings and unrun checks of the same pages checked against
+    /// parameterization `key` that this sink lacks, naming `key`.
+    fn add_variant(&mut self, key: &str, v: Sink) {
+        let note = format!(" (in parameterization {key})");
+        for mut f in v.findings {
+            if !self.findings.iter().any(|b| (&b.element, b.rule, &b.message) == (&f.element, f.rule, &f.message)) {
+                f.message.push_str(&note);
+                self.findings.push(f);
+            }
+        }
+        for mut n in v.not_checked {
+            if !self.not_checked.iter().any(|b| (&b.element, b.rule, &b.reason) == (&n.element, n.rule, &n.reason)) {
+                n.reason.push_str(&note);
+                self.not_checked.push(n);
+            }
+        }
+    }
+
     /// `rule` has nothing to compare at `element`.
     pub fn not_applicable(&mut self, element: &str, rule: Rule, reason: &str) {
         self.not_applicable.entry((rule, reason.to_string())).or_default().push(element.to_string());
@@ -300,7 +318,16 @@ pub fn check(pages: &[Page], graph: &ImplGraph, ifaces: &InterfaceSet) -> Report
     }
     for ((module, level), group) in groups {
         let mut sinks: Vec<Sink> = group.iter().map(|p| Sink::new(p)).collect();
-        match ctx.graph.modules.get(&module) {
+        // Every parameterization of the declared module: the one keyed by
+        // its name (its first instance's) binds the page, then each other
+        // adds the findings and unrun checks the first lacks.
+        let mut keys: Vec<&String> = ctx.graph.modules.keys().filter(|k| ctx.graph.definition(k) == module).collect();
+        keys.sort_by_key(|k| (**k != module, *k));
+        let run = |key: &str, sinks: &mut [Sink]| match level {
+            Level::System => system::check(&ctx, key, sinks),
+            Level::Register => register::check(&ctx, key, sinks),
+        };
+        match keys.split_first() {
             None => {
                 let mut known: Vec<&String> = ctx.graph.modules.keys().collect();
                 known.sort();
@@ -318,10 +345,16 @@ pub fn check(pages: &[Page], graph: &ImplGraph, ifaces: &InterfaceSet) -> Report
                     );
                 }
             }
-            Some(_) => match level {
-                Level::System => system::check(&ctx, &module, &mut sinks),
-                Level::Register => register::check(&ctx, &module, &mut sinks),
-            },
+            Some((base, others)) => {
+                run(base, &mut sinks);
+                for key in others {
+                    let mut variant: Vec<Sink> = group.iter().map(|p| Sink::new(p)).collect();
+                    run(key, &mut variant);
+                    for (s, v) in sinks.iter_mut().zip(variant) {
+                        s.add_variant(key, v);
+                    }
+                }
+            }
         }
         for s in sinks {
             report.bindings.insert(s.page.key(), s.bindings);

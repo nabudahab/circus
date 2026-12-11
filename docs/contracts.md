@@ -290,6 +290,13 @@ Rules: `unbound`, `module`, `unconnected`, `undrawn`, `stage`, `direction`,
 `width`, `crossing` (see `docs/foundation.md` section 8). Findings are sorted
 by file, page, element, rule, then message.
 
+A page's module is checked in every parameterization the elaboration holds
+(each `modules` key whose `definition` is the page module). The one keyed by
+the module's name binds the page; each other parameterization adds the
+findings and unrun checks the first lacks, with ` (in parameterization
+KEY)` at the end of the message. Interface declarations name the declared
+module, so a parameterization's ports use its module's bundles.
+
 `unconnected` at system level compares each port pair bit by bit: each bit
 of the narrower port must be the same net bit as the wider port's bit in
 that position, so disjoint or overlapping slices of one net and

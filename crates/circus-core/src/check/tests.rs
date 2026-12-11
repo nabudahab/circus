@@ -845,3 +845,43 @@ fn system_inverted_connection_is_not_the_net() {
     assert!(!e.pairs.iter().any(|p| p[1] == "u_mem.s_valid"), "{:?}", e.pairs);
     assert!(e.pairs.contains(&["u_core.dmem_addr".to_string(), "u_mem.s_addr".to_string()]));
 }
+
+// ---------------------------------------------------------------- parameterizations
+
+/// `child` wires a to y; its parameterization `child(N=1)` reads `n1_reads`.
+fn variant_graph(n1_reads: &[&str]) -> ImplGraph {
+    let child = M::new("child").input("a", 1).output("y", 1).comb("y", &["a"]);
+    let mut child1 = M::new("child(N=1)").input("a", 1).output("y", 1).comb("y", n1_reads);
+    child1.m.definition = Some("child".into());
+    let top = M::new("top").signal("p", 1).signal("q", 1).inst("u0", "child", &[("a", &["p"])]).inst("u1", "child(N=1)", &[("a", &["q"])]);
+    graph("top", vec![child, child1, top])
+}
+
+#[test]
+fn every_parameterization_is_checked() {
+    let blocks = vec![block("a", Kind::Port, "a", 0.0, 100.0), block("y", Kind::Port, "y", 200.0, 100.0)];
+    let p = page("child", Level::Register, blocks, &[("e_ay", "a", "y", "")], vec![]);
+    let r = run(&[p.clone()], &variant_graph(&["a"]));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    // With N=1, y is a constant: the page's edge holds only for N=0.
+    let r = run(&[p], &variant_graph(&[]));
+    let f: Vec<&Finding> = r.findings.iter().filter(|f| f.element == "e_ay").collect();
+    assert_eq!(f.len(), 1, "{}", show(&r));
+    assert_eq!(f[0].rule, Rule::Unconnected, "{}", show(&r));
+    assert!(f[0].message.ends_with("(in parameterization child(N=1))"), "{}", show(&r));
+}
+
+#[test]
+fn system_declared_bundles_of_a_parameterization() {
+    // u_mem's module is a parameterization of mem: its bundle is declared for mem.
+    let mut g = soc_graph("");
+    let mut mem = g.modules.remove("mem").unwrap();
+    mem.definition = Some("mem".into());
+    g.modules.insert("mem(D=1)".into(), mem);
+    g.modules.get_mut("soc").unwrap().instances.iter_mut().filter(|i| i.module == "mem").for_each(|i| i.module = "mem(D=1)".into());
+    let pages = [soc_page(soc_blocks(), &SOC_EDGES, clocks())];
+    let r = check(&pages, &g, &ifaces(16, "target"));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    let r = check(&pages, &g, &ifaces(16, "initiator"));
+    assert!(has(&r, "e_dmem", Rule::Direction, "u_mem.s_valid is an input, but the initiator side of interface bus makes valid an output"), "{}", show(&r));
+}
