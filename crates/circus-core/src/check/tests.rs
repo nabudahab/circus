@@ -197,6 +197,15 @@ fn register_stage_register_not_drawn() {
 }
 
 #[test]
+fn register_stage_skips_an_edge_crossing_a_bar_backwards() {
+    // ID/EX drawn as logic left of IF/ID: dec -> idex runs right to left across IF/ID.
+    let mut blocks = core_blocks();
+    blocks[7] = block("idex", Kind::Logic, "idex_a", 400.0, 300.0);
+    let r = run(&[core_page(blocks, &CORE_EDGES, vec![])], &core_graph(""));
+    assert!(!r.findings.iter().any(|f| f.element == "e_dec_idex" && f.rule == Rule::Stage), "{}", show(&r));
+}
+
+#[test]
 fn register_stage_not_checked_without_bars() {
     let blocks: Vec<Block> =
         core_blocks().into_iter().map(|mut b| {

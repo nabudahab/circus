@@ -384,15 +384,21 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
         let Some(de) = page.edges.iter().find(|x| x.id == e.id) else { continue };
         let mut crossed = Vec::new();
         let mut crossed_ids = BTreeSet::new();
+        let mut backward = false;
         for bar in &bars {
             if bar.id == e.src.id || bar.id == e.dst.id {
                 continue;
             }
-            let (f, _) = crossings(&de.points, bar);
+            let (f, b) = crossings(&de.points, bar);
+            backward |= b > 0;
             for _ in 0..f {
                 crossed.push(sink.name(&bar.id));
                 crossed_ids.insert(bar.id.as_str());
             }
+        }
+        // Bypass and feedback edges cross a bar backwards: not compared.
+        if backward {
+            continue;
         }
         // A block drawn on a bar (a component that registers its output) ends at that bar.
         let on_bar = bars.iter().find(|b| b.id != e.dst.id && !crossed_ids.contains(b.id.as_str()) && overlaps(b, e.dst)).map(|b| sink.name(&b.id));
