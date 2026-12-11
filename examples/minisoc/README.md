@@ -147,6 +147,11 @@ Open `view.html`, step to cycle 10 (105 ns; the testbench's cycle 9), where
 `gpio_out` shows `0x4` instead of `0x5`, and click that value. Step back through each input whose value is
 wrong. The trace crosses `u_gpio`, `u_xbar` and the `dmem` bundle into the
 core's datapath and ends at `alu_y`, on the `OP_SUB` line of `rtl/core.sv`.
+The diagram shows the values of the selected step's time: at `alu_y` that is
+94,999 ps, just before the edge that loaded the next register, and a note
+above the diagram names the run cursor (cycle 10, 105,000 ps) with **Show run
+cursor**. **◀** and **▶** in the trace panel's header move through the steps
+taken; stepping back from an earlier step starts a new branch.
 
 | Bug | First wrong `gpio_out` (view cycle) | Trace ends at | Steps |
 | --- | --- | --- | --- |
