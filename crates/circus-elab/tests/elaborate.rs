@@ -408,3 +408,52 @@ fn deterministic_output() {
     let b = serde_json::to_string(&graph("iface")).unwrap();
     assert_eq!(a, b);
 }
+
+/// slang's AST nests one level per `else if` and per operator. A design
+/// deeper than serde_json's default limit (128) elaborates on a test thread's
+/// small stack, keeps every branch, and yields a graph that default
+/// serde_json readers (the view bundle) can read back.
+#[test]
+fn deep_ast_elaborates() {
+    const N: usize = 300;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("rtl")).unwrap();
+    std::fs::write(dir.path().join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"deep\"\n").unwrap();
+    let mut sv = String::from(
+        "module deep (input logic [15:0] s, input logic [7:0] a, output logic [7:0] y, output logic [7:0] z,\n\
+         \x20            output logic [7:0] t);\n  always_comb begin\n",
+    );
+    for i in 0..N {
+        let els = if i == 0 { "" } else { "else " };
+        sv.push_str(&format!("    {els}if (s == 16'd{i}) y = a + 8'd{};\n", i % 256));
+    }
+    sv.push_str("    else y = '0;\n  end\n");
+    sv.push_str(&format!("  assign z = {};\n", vec!["a"; N].join(" + ")));
+    let tern: String = (0..N).map(|i| format!("s == 16'd{i} ? 8'd{} : ", i % 256)).collect();
+    sv.push_str(&format!("  assign t = {tern}a;\nendmodule\n"));
+    std::fs::write(dir.path().join("rtl/deep.sv"), sv).unwrap();
+
+    let m = circus_elab::load_manifest(dir.path().join("circus.toml")).unwrap();
+    let g = circus_elab::elaborate(&m).unwrap_or_else(|e| panic!("{e}"));
+    let deep = &g.modules["deep"];
+    check_ids(&g);
+
+    let y = assigns(deep, "y");
+    assert_eq!(y.len(), N + 1);
+    assert_eq!(y[N].conditions.len(), N);
+    assert!(y[N].conditions.iter().all(|c| !c.taken));
+    assert_eq!(y[N - 1].rhs, op(Op::Add, vec![sig("a"), c(&format!("8'd{}", (N - 1) % 256))]));
+
+    // A top-level `?:` chain splits into one assignment per arm.
+    assert_eq!(assigns(deep, "t").len(), N + 1);
+
+    // A long operator chain keeps its outer operators; the rest is opaque.
+    let z = assigns(deep, "z");
+    assert_eq!(z.len(), 1);
+    assert!(matches!(&z[0].rhs, Expr::Op { op: Op::Add, .. }), "{:?}", z[0].rhs);
+    assert_eq!(z[0].sources, vec!["a"]);
+
+    let json = serde_json::to_string(&g).unwrap();
+    let back: ImplGraph = serde_json::from_str(&json).expect("default serde_json reads the graph");
+    assert_eq!(back.modules["deep"].assignments.len(), deep.assignments.len());
+}

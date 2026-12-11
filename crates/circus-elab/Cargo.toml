@@ -8,7 +8,9 @@ license.workspace = true
 [dependencies]
 circus-core = { path = "../circus-core" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["unbounded_depth"] }
+serde_stacker = "0.1"
+stacker = "0.1"
 toml = "0.8"
 glob = "0.3"
 tempfile = "3"

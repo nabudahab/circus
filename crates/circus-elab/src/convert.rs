@@ -33,6 +33,9 @@
 //! - Expressions outside the `Expr` ops (`/`, `%`, `**`, `===`, calls,
 //!   `$signed`, dynamic part-selects, ...) are `opaque` with their sources.
 //!   Signedness is not recorded.
+//! - An expression nested more than `MAX_EXPR_DEPTH` operators deep (a long
+//!   `a + b + c + ...` chain) keeps its outer operators; the rest is one
+//!   `opaque` expression with its sources.
 //! - Writes with a dynamic index (`mem[addr] <= d`) target the whole signal
 //!   and have an opaque right-hand side naming the index sources.
 //! - Assignments to procedural-local (automatic) variables are left out.
@@ -126,49 +129,45 @@ fn sym_ref(v: &str) -> Option<(u64, &str)> {
     a.parse().ok().map(|a| (a, n))
 }
 
-fn index_symbols<'a>(v: &'a J, index: &mut HashMap<u64, &'a J>) {
-    match v {
-        J::Object(o) => {
-            if let Some(a) = o.get("addr").and_then(J::as_u64) {
-                index.entry(a).or_insert(v);
-            }
-            for x in o.values() {
-                index_symbols(x, index);
-            }
+/// Every node under `v`, depth first in document order, without recursion:
+/// slang's AST nests one level per statement or operator, so real designs
+/// can be deeper than the call stack allows.
+fn nodes(v: &J) -> impl Iterator<Item = &J> {
+    let mut stack = vec![v];
+    std::iter::from_fn(move || {
+        let v = stack.pop()?;
+        match v {
+            J::Object(o) => stack.extend(o.values().rev()),
+            J::Array(a) => stack.extend(a.iter().rev()),
+            _ => {}
         }
-        J::Array(a) => a.iter().for_each(|x| index_symbols(x, index)),
-        _ => {}
+        Some(v)
+    })
+}
+
+fn index_symbols<'a>(v: &'a J, index: &mut HashMap<u64, &'a J>) {
+    for n in nodes(v) {
+        if let Some(a) = n.get("addr").and_then(J::as_u64) {
+            index.entry(a).or_insert(n);
+        }
     }
 }
 
 fn collect_files(v: &J, out: &mut BTreeSet<String>) {
-    match v {
-        J::Object(o) => {
-            for (k, x) in o {
-                if matches!(k.as_str(), "source_file" | "source_file_start" | "source_file_end") {
-                    if let Some(f) = x.as_str() {
-                        out.insert(f.to_string());
-                    }
-                } else {
-                    collect_files(x, out);
-                }
+    for n in nodes(v) {
+        for key in ["source_file", "source_file_start", "source_file_end"] {
+            if let Some(f) = s(n, key) {
+                out.insert(f.to_string());
             }
         }
-        J::Array(a) => a.iter().for_each(|x| collect_files(x, out)),
-        _ => {}
     }
 }
 
 fn collect_iface_targets(v: &J, out: &mut HashSet<u64>) {
-    match v {
-        J::Object(o) => {
-            if let Some((a, _)) = o.get("ifaceInstance").and_then(J::as_str).and_then(sym_ref) {
-                out.insert(a);
-            }
-            o.values().for_each(|x| collect_iface_targets(x, out));
+    for n in nodes(v) {
+        if let Some((a, _)) = s(n, "ifaceInstance").and_then(sym_ref) {
+            out.insert(a);
         }
-        J::Array(a) => a.iter().for_each(|x| collect_iface_targets(x, out)),
-        _ => {}
     }
 }
 
@@ -260,6 +259,17 @@ fn sources_of<'e>(exprs: impl IntoIterator<Item = &'e Expr>) -> Vec<String> {
 
 // ---------------------------------------------------------------------------
 // Design walk
+
+/// Operators an `Expr` may nest before the rest becomes opaque. The graph is
+/// read back by serde_json with its default limit of 128 nested JSON values
+/// (the view bundle), and each `Expr` level takes two of them.
+const MAX_EXPR_DEPTH: usize = 48;
+
+/// Statement nesting follows the AST without a bound (a long `else if`
+/// chain); recursive statement walks grow their stack on the heap by
+/// `STACK_GROW` when less than `STACK_RED_ZONE` is left.
+const STACK_RED_ZONE: usize = 64 * 1024;
+const STACK_GROW: usize = 1024 * 1024;
 
 struct Cx<'a> {
     index: HashMap<u64, &'a J>,
@@ -1043,6 +1053,10 @@ impl<'a> Cx<'a> {
     // ----- statements
 
     fn walk(&self, st: &'a J, conds: &[Condition], reset: bool, scope: &Scope, out: &mut Vec<Raw<'a>>) {
+        stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW, || self.walk_now(st, conds, reset, scope, out));
+    }
+
+    fn walk_now(&self, st: &'a J, conds: &[Condition], reset: bool, scope: &Scope, out: &mut Vec<Raw<'a>>) {
         match kind(st) {
             "Block" => {
                 if let Some(b) = st.get("body") {
@@ -1153,6 +1167,23 @@ impl<'a> Cx<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn emit_split(
+        &self,
+        lhs: &'a J,
+        rhs: &'a J,
+        at: &'a J,
+        text: &Option<String>,
+        conds: Vec<Condition>,
+        reset: bool,
+        scope: &Scope,
+        out: &mut Vec<Raw<'a>>,
+    ) {
+        stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW, || {
+            self.emit_split_now(lhs, rhs, at, text, conds, reset, scope, out)
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_split_now(
         &self,
         lhs: &'a J,
         rhs: &'a J,
@@ -1298,21 +1329,24 @@ impl<'a> Cx<'a> {
 
     /// Signals read anywhere under a node.
     fn reads(&self, n: &J, scope: &Scope, out: &mut BTreeSet<String>) {
-        match n {
-            J::Object(o) => {
-                if matches!(kind(n), "NamedValue" | "HierarchicalValue") {
-                    // Resolve the name directly: going through `expr` would
-                    // come back here for a name that is not a signal (a
-                    // procedural loop variable) and never end.
-                    if n.get("constant").is_none() {
-                        out.extend(self.named(n, scope));
+        let mut stack = vec![n];
+        while let Some(n) = stack.pop() {
+            match n {
+                J::Object(o) => {
+                    if matches!(kind(n), "NamedValue" | "HierarchicalValue") {
+                        // Resolve the name directly: going through `expr`
+                        // would come back here for a name that is not a
+                        // signal (a procedural loop variable) and never end.
+                        if n.get("constant").is_none() {
+                            out.extend(self.named(n, scope));
+                        }
+                        continue;
                     }
-                    return;
+                    stack.extend(o.values());
                 }
-                o.values().for_each(|x| self.reads(x, scope, out));
+                J::Array(a) => stack.extend(a),
+                _ => {}
             }
-            J::Array(a) => a.iter().for_each(|x| self.reads(x, scope, out)),
-            _ => {}
         }
     }
 
@@ -1332,14 +1366,28 @@ impl<'a> Cx<'a> {
     }
 
     fn expr(&self, n: &J, scope: &Scope) -> Expr {
+        self.expr_at(n, scope, 0)
+    }
+
+    /// `expr` for a node `depth` operators below the expression's root.
+    /// Past `MAX_EXPR_DEPTH` the rest of the tree is one opaque expression.
+    fn expr_at(&self, n: &J, scope: &Scope, depth: usize) -> Expr {
         if n.get("constant").is_some() {
             if let Some(c) = self.const_text(n) {
                 return konst(c);
             }
         }
-        let arg = |k: &str| n.get(k).map(|x| self.expr(x, scope));
+        let leaf = matches!(
+            kind(n),
+            "NamedValue" | "HierarchicalValue" | "IntegerLiteral" | "UnbasedUnsizedIntegerLiteral"
+        );
+        if !leaf && depth >= MAX_EXPR_DEPTH {
+            return self.opaque_of(n, scope);
+        }
+        let depth = depth + 1;
+        let arg = |k: &str| n.get(k).map(|x| self.expr_at(x, scope, depth));
         match kind(n) {
-            "Conversion" => n.get("operand").map(|o| self.expr(o, scope)).unwrap_or_else(|| self.opaque_of(n, scope)),
+            "Conversion" => n.get("operand").map(|o| self.expr_at(o, scope, depth)).unwrap_or_else(|| self.opaque_of(n, scope)),
             "IntegerLiteral" | "UnbasedUnsizedIntegerLiteral" => match self.const_text(n) {
                 Some(c) => konst(c),
                 None => self.opaque_of(n, scope),
@@ -1400,7 +1448,7 @@ impl<'a> Cx<'a> {
                 bin(op, l, r)
             }
             "ConditionalOp" => {
-                let c = cond_expr(n).map(|c| self.expr(c, scope));
+                let c = cond_expr(n).map(|c| self.expr_at(c, scope, depth));
                 match (c, arg("left"), arg("right")) {
                     (Some(c), Some(l), Some(r)) if arr(n, "conditions").len() == 1 => Expr::Op {
                         op: Op::Cond,
@@ -1411,19 +1459,19 @@ impl<'a> Cx<'a> {
             }
             "Concatenation" => Expr::Op {
                 op: Op::Concat,
-                args: arr(n, "operands").iter().map(|x| self.expr(x, scope)).collect(),
+                args: arr(n, "operands").iter().map(|x| self.expr_at(x, scope, depth)).collect(),
             },
             "Replication" => match (arg("count"), arg("concat")) {
                 (Some(c), Some(v)) => bin(Op::Repl, c, v),
                 _ => self.opaque_of(n, scope),
             },
-            "ElementSelect" => self.element_select(n, scope),
-            "RangeSelect" => self.range_select(n, scope),
+            "ElementSelect" => self.element_select(n, scope, depth),
+            "RangeSelect" => self.range_select(n, scope, depth),
             "MemberAccess" => {
                 let (Some(v), Some(m)) = (n.get("value"), s(n, "member").and_then(sym_ref)) else {
                     return self.opaque_of(n, scope);
                 };
-                if let Expr::Sig { sig, bits: None } = self.expr(v, scope) {
+                if let Expr::Sig { sig, bits: None } = self.expr_at(v, scope, depth) {
                     let t = s(v, "type").unwrap_or("");
                     if let Some(bits) = self.member_bits(t, m.1) {
                         return Expr::Sig { sig, bits: Some(bits) };
@@ -1435,13 +1483,13 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn element_select(&self, n: &J, scope: &Scope) -> Expr {
+    fn element_select(&self, n: &J, scope: &Scope, depth: usize) -> Expr {
         let (Some(v), Some(sel)) = (n.get("value"), n.get("selector")) else {
             return self.opaque_of(n, scope);
         };
-        let base = self.expr(v, scope);
+        let base = self.expr_at(v, scope, depth);
         let unpacked = s(v, "type").is_some_and(|t| self.resolve_type(t).contains('$'));
-        let idx = self.expr(sel, scope);
+        let idx = self.expr_at(sel, scope, depth);
         if let (Expr::Sig { sig, bits: None }, Expr::Const { value }, false) = (&base, &idx, unpacked) {
             let width = s(n, "type").and_then(|t| self.type_width(t));
             if let (Some(i), Some(1)) = (parse_int(value), width) {
@@ -1460,11 +1508,11 @@ impl<'a> Cx<'a> {
         self.opaque_of(n, scope)
     }
 
-    fn range_select(&self, n: &J, scope: &Scope) -> Expr {
+    fn range_select(&self, n: &J, scope: &Scope, depth: usize) -> Expr {
         let (Some(v), Some(l), Some(r)) = (n.get("value"), n.get("left"), n.get("right")) else {
             return self.opaque_of(n, scope);
         };
-        let Expr::Sig { sig, bits: None } = self.expr(v, scope) else {
+        let Expr::Sig { sig, bits: None } = self.expr_at(v, scope, depth) else {
             return self.opaque_of(n, scope);
         };
         let ci = |x: &J| self.const_text(x).and_then(|c| parse_int(&c));
@@ -1567,17 +1615,16 @@ fn unwrap_single(mut n: &J) -> &J {
     }
 }
 
+/// The outermost `Assignment` nodes under `v`, in document order.
 fn find_assignments<'a>(v: &'a J, out: &mut Vec<&'a J>) {
-    match v {
-        J::Object(o) => {
-            if kind(v) == "Assignment" {
-                out.push(v);
-                return;
-            }
-            o.values().for_each(|x| find_assignments(x, out));
+    let mut stack = vec![v];
+    while let Some(v) = stack.pop() {
+        match v {
+            J::Object(_) if kind(v) == "Assignment" => out.push(v),
+            J::Object(o) => stack.extend(o.values().rev()),
+            J::Array(a) => stack.extend(a.iter().rev()),
+            _ => {}
         }
-        J::Array(a) => a.iter().for_each(|x| find_assignments(x, out)),
-        _ => {}
     }
 }
 
