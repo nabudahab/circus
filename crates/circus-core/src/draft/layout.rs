@@ -105,9 +105,9 @@ pub fn layout(sizes: &[(f64, f64)], sides: &[Option<Direction>], edges: &[(usize
     }
     let inner_max = (0..n).filter(|&v| !right(v)).map(|v| layer[v]).max().unwrap_or(0);
     let any_inner = (0..n).any(|v| !right(v));
-    for v in 0..n {
+    for (v, l) in layer.iter_mut().enumerate() {
         if right(v) {
-            layer[v] = if any_inner { inner_max + 1 } else { 0 };
+            *l = if any_inner { inner_max + 1 } else { 0 };
         }
     }
     let nl = layer.iter().copied().max().map_or(0, |m| m + 1);

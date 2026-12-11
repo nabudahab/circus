@@ -316,7 +316,7 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                         .m
                         .instances
                         .iter()
-                        .filter(|i| module.map_or(true, |mm| &i.module == mm))
+                        .filter(|i| module.is_none_or(|mm| &i.module == mm))
                         .map(|i| i.name.as_str())
                         .collect();
                     if list.is_empty() {

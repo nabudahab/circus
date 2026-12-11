@@ -319,6 +319,7 @@ body.no-wave .wave-hint { display: flex; }
 .reset-text { color: var(--hue-reset); font-weight: 650; }
 .reset-box { margin-top: 0.4rem; }
 .reset-box.on { padding: 0.1rem 0.6rem 0.5rem; border-radius: var(--radius-m); box-shadow: inset 0 0 0 1px var(--hue-reset); background: color-mix(in srgb, var(--hue-reset) 7%, var(--surface)); }
+.held-box { margin-top: 0.4rem; padding: 0.1rem 0.6rem 0.5rem; border-radius: var(--radius-m); box-shadow: inset 0 0 0 1px var(--rule-strong); }
 .step-back { display: flex; align-items: center; gap: 0.5rem; width: 100%; text-align: left; margin-bottom: 0.3rem; padding: 0.3rem 0.55rem; }
 .step-back .mono { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8rem; }
 .step-back .arrow { color: var(--hue-trace); font-weight: 800; }

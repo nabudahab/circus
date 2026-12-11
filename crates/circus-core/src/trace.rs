@@ -52,8 +52,22 @@ pub struct TraceStep {
     pub source: Option<SourceRef>,
     pub inputs: Vec<InputValue>,
     pub load: Option<Load>,
+    /// A register only: the latest active edge after `load` at which no
+    /// assignment applied, so the register held its value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<Held>,
     pub reset: Option<ResetInfo>,
     pub notes: Vec<String>,
+}
+
+/// Why a register did not load at its latest active edge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Held {
+    pub edge_time: u64,
+    /// Every condition guarding an assignment to the register, valued just before the edge.
+    pub branch: Vec<BranchStep>,
+    /// The sources of those conditions, valued just before the edge.
+    pub inputs: Vec<InputValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -493,6 +507,8 @@ impl<'a, 'g> Tracer<'a, 'g> {
             Ambiguous(u64, Vec<&'x Assignment>, Option<u64>),
         }
         let mut found = None;
+        // The latest clock edge at which nothing loaded, with its sample time.
+        let mut hold: Option<(u64, Option<u64>)> = None;
         let mut unexplained = false;
         let mut scanned = 0usize;
         loop {
@@ -535,7 +551,11 @@ impl<'a, 'g> Tracer<'a, 'g> {
                     found = Some(Found::Ambiguous(t, c, sample));
                     break;
                 }
-                Choice::NoneApplies => {}
+                Choice::NoneApplies => {
+                    if hold.is_none() && !is_reset {
+                        hold = Some((t, sample));
+                    }
+                }
             }
             // Nothing loaded at this event: the register held. Holding past
             // the register's last change leaves that change unexplained.
@@ -595,6 +615,10 @@ impl<'a, 'g> Tracer<'a, 'g> {
                     });
                 }
                 self.check_rhs(frame, a, sample, recorded);
+                if let Some((h, at)) = hold {
+                    step.held = Some(self.held(frame, &seq, h, at));
+                    self.notes.push(format!("held at {h}: no assignment to `{signal}` applied; it last loaded at {t}"));
+                }
             }
             Some(Found::Ambiguous(t, cands, at)) => {
                 sample = at;
@@ -642,8 +666,36 @@ impl<'a, 'g> Tracer<'a, 'g> {
         }
     }
 
+    /// The conditions of a register's assignments at an edge where none applied.
+    fn held(&mut self, frame: &Frame<'g>, seq: &[&'g Assignment], edge_time: u64, at: Option<u64>) -> Held {
+        let mut exprs: Vec<&Expr> = Vec::new();
+        for a in seq {
+            for c in &a.conditions {
+                if !exprs.contains(&&c.expr) {
+                    exprs.push(&c.expr);
+                }
+            }
+        }
+        let mut src = BTreeSet::new();
+        exprs.iter().for_each(|e| expr_signals(e, &mut src));
+        let mut env = self.env(frame, at);
+        let branch = exprs
+            .iter()
+            .map(|e| {
+                let value = match eval::eval(e, &mut env) {
+                    Ok(v) => v.display(),
+                    Err(_) => NO_DATA.to_string(),
+                };
+                let taken = value != "0x0";
+                BranchStep { expr: eval::expr_text(e), value, taken }
+            })
+            .collect();
+        let inputs = self.local_inputs(frame, &src, at);
+        Held { edge_time, branch, inputs }
+    }
+
     /// `signal` is an input port of a non-top instance: step to the parent's connection.
-    fn into_parent(&mut self, frames: &[Frame<'g>], signal: &str, step: &mut TraceStep) {
+    fn step_to_parent(&mut self, frames: &[Frame<'g>], signal: &str, step: &mut TraceStep) {
         step.element = Element::Port;
         let child = frames.last().unwrap();
         let parent = &frames[frames.len() - 2];
@@ -728,6 +780,7 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
         source: None,
         inputs: Vec::new(),
         load: None,
+        held: None,
         reset: None,
         notes: Vec::new(),
     };
@@ -747,7 +800,7 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
             step.element = Element::Input;
             step.source = source_ref(&port.unwrap().source);
         } else {
-            t.into_parent(&loc.frames, signal, &mut step);
+            t.step_to_parent(&loc.frames, signal, &mut step);
         }
     } else {
         t.notes.push(format!("no driver of `{signal}` in module `{}`", frame.module_name));

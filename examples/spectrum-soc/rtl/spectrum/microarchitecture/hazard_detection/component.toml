@@ -1,0 +1,3 @@
+top = "hazard_detection"
+sources = ["rtl/hazard_detection.sv"]
+testbench = "tb/hazard_detection_tb.sv"

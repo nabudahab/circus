@@ -1,0 +1,181 @@
+# Spectrum SoC example
+
+A small system built from real components of the Spectrum RTL library, with a
+self-checking testbench, a system level and a register level diagram, and five
+architectural bugs to find. Use it to try Circus on a design with a pipeline,
+forwarding, an interlock, an address map and a second clock domain.
+
+## What the design does
+
+`soc` contains a four-stage in-order core, a 1 KiB RAM and a GPIO register
+that runs on its own clock:
+
+| Address | Target | Clock |
+| --- | --- | --- |
+| `0x0000_0000`–`0x0000_03FF` | `u_ram` (Spectrum `ram`) | `clk` |
+| `0xFFFF_FF00`–`0xFFFF_FFFF` | `u_gpio`, reached through `u_bridge` (Spectrum `cdc_bridge`) | `io_clk` |
+
+`core` runs IF, ID, EX and WB:
+
+- **IF**: `pc_q` addresses the program ROM `u_imem`. The ROM registers its
+  read, so its output `id_instr` is the instruction in ID.
+- **ID**: decode, register file `u_rf` (16 × 32 bits, `r0` reads zero),
+  forwarding unit `u_fwd` with muxes `fwd_a`/`fwd_b`, load-use interlock
+  `u_haz`, and branch resolution (`BNE`) with a one-cycle flush.
+- **EX**: the ALU `u_alu` registers its result (`PIPELINE_STAGES = 1`), so
+  `ex_result` is the EX value. Loads and stores issue on the `dmem` bundle
+  here; `dmem_ready` low holds the pipeline.
+- **WB**: `wb_result` is the ALU result or the load data and writes the file.
+
+The instruction word is `[31:28]` opcode, `[27:24]` rd, `[23:20]` rs1,
+`[19:16]` rs2, `[15:0]` signed immediate. Opcodes: `1` ADD, `2` SUB, `3` AND,
+`4` OR, `5` XOR, `6` SLT, `8` ADDI, `A` LW, `B` SW, `C` BNE; `0` is a NOP.
+[`tb/program.hex`](tb/program.hex) sums 5 + 4 + 3 + 2 + 1 in a loop, stores
+and reloads the sum, writes the GPIO through the bridge, reads it back, stores
+the result and halts on a branch to itself. The program exercises both forwarding paths, both
+interlocks (load-use on an operand and on store data), taken branches and
+GPIO accesses that wait 14 to 15 cycles for the bridge.
+
+## Spectrum components
+
+Unmodified copies live under [`rtl/spectrum/`](rtl/spectrum/), with their
+manifests; [`PROVENANCE.md`](rtl/spectrum/PROVENANCE.md) lists each file, its
+Spectrum path and its terms.
+
+| Instance | Spectrum component | Parameters |
+| --- | --- | --- |
+| `u_core.u_imem` | `storage/rom` | 64 words, `INIT_FILE` = program |
+| `u_core.u_ifid`, `u_ex`, `u_wb` | `buffers/pipeline_register` | 32, 39, 38 bits |
+| `u_core.u_rf` | `storage/register_file` | 16 × 32, 2 read, 1 write, `r0` constant |
+| `u_core.u_fwd` | `microarchitecture/forwarding` | 2 sources, 2 producers (EX, WB) |
+| `u_core.u_haz` | `microarchitecture/hazard_detection` | 2 sources, 1 producer (load in EX) |
+| `u_core.u_alu` | `arithmetic/alu` (+ `arithmetic/common`) | 32 bits, one stage |
+| `u_dec` | `interconnect/address_decoder` | 2 windows |
+| `u_ram` | `storage/ram` | 256 × 32 |
+| `u_bridge` | `clocking/cdc_bridge` (+ `clocking/synchronizer`) | 33-bit request, 32-bit response |
+| `u_io_rst` | `clocking/reset_synchronizer` | 3 stages on `io_clk` |
+
+The glue is four files in [`rtl/`](rtl/): `core.sv`, `dbus.sv` (routes the
+core's requests by decoder hit and returns the selected response), `gpio.sv`
+(the `io_clk` register) and `soc.sv` (instances and wiring only).
+
+## Run the testbench
+
+Requires Verilator 5.020 or newer with `--timing`.
+
+```sh
+cd examples/spectrum-soc
+./run.sh
+```
+
+`run.sh` builds `tb/tb_soc.sv` twice, once with `--trace` and once with
+`--trace-fst`, runs both builds and writes into `out/clean/` (ignored by Git):
+`tb_soc.vcd`, `tb_soc.fst`, `sim.log` and the build directories. Expected
+output (about 10 s):
+
+```text
+  ok       r1           0x0
+  ok       r2           0xf
+  ...
+  ok       ram[0x44]    0xa50e
+  ok       gpio_out     0xe
+PASS tb_soc
+```
+
+The bench runs 300 `clk` cycles (10 ns) with `io_clk` at 33 ns, then compares
+`r1`–`r10`, two RAM words and `gpio_out`. A mismatch prints `MISMATCH` with
+the observed and expected values, and the bench ends with `FAIL tb_soc` and
+exit status 1.
+
+**Simulator choice.** Icarus Verilog 12 would show X in its waveforms but
+cannot build this design: it rejects the interface port of Spectrum's
+`register_file`, rejects the loop-variable index into packed port arrays in
+`forwarding`, aborts on an internal assertion in `address_decoder`, and
+reports unsupported constant selects in the ALU's `always_comb`. Verilator
+simulates two-state, so these waveforms hold no X or Z values; Circus states
+that as a domain limit.
+
+## Bugs
+
+Each patch in [`bugs/`](bugs/) changes only the glue. Run one in a temporary
+copy with `./run.sh bug <name>` (output in `out/<name>/`). To apply one to
+your working tree instead, run from the repository root:
+
+```sh
+git apply --directory=examples/spectrum-soc examples/spectrum-soc/bugs/<name>.patch
+```
+
+| Bug | Change | Observed |
+| --- | --- | --- |
+| `forward-ex-disconnected` | `core.sv`: `fwd_a` drops the EX input (`ex_result`); it takes the WB value or the file value only | `FAIL`, 12 mismatches: `r1` = `0xffffffff`, `r2` = `0x1e`, `ram[0x40]` = `0x1e`, `gpio_out` = `0x01`. `BNE` and `ADDI r1` read a stale `r1` from the file, so the loop count and every later result are wrong |
+| `ex-reset-polarity` | `core.sv`: `u_ex` gets `.n_rst(!rst_n)` | `FAIL`, 12 mismatches: every checked value is 0. `ex_valid` is held low once reset releases, so nothing reaches EX |
+| `decoder-targets-swapped` | `soc.sv`: `u_dec` window order swapped, so `hit[0]` is the GPIO window | `FAIL`, 9 mismatches: `ram[0x40]` = 0 and `r3` = `0xa50f`: the RAM store and load reach the GPIO through the bridge, and the GPIO store lands in RAM |
+| `and-or-swapped` | `core.sv`: opcodes `3` and `4` decode to `ALU_OR` and `ALU_AND` | `FAIL`, 2 mismatches: `r9` = `0xa51e`, `r10` = 0 |
+| `cdc-bridge-bypassed` | `soc.sv`: `u_bridge` removed; the `io` bundle drives `u_gpio` directly across clock domains | `FAIL`, 5 mismatches: `gpio_out` = 0, `r8` and `ram[0x44]` = `0xa500`. The one-cycle write pulse on `clk` falls between `io_clk` edges and is lost |
+
+The last bug depends on clock phase: at some `io_clk` periods an edge lands
+inside the pulse and the bench passes. That is the nature of a missing
+synchronizer, and why Circus checks for it statically (rule `crossing`).
+
+## Diagrams
+
+[`circus.toml`](circus.toml) lists the sources in dependency order and the
+diagram files. Both diagrams are plain draw.io XML.
+
+- [`diagrams/soc.drawio`](diagrams/soc.drawio), page `soc` (`module = soc`,
+  `level = system`): one block per instance (`kind = module`; `u_bridge` and
+  `u_io_rst` are `kind = sync`), `port` blocks for the top-level signals, and
+  one edge per bundle connection. An omission note covers the clock and reset
+  pins.
+- [`diagrams/core.drawio`](diagrams/core.drawio), page `datapath`
+  (`module = core`, `level = register`): PC, IMEM, the three pipeline bars,
+  decode, register file, forwarding and hazard units, the forwarding and
+  immediate muxes, branch compare and target, ALU, stall control, memory wait
+  and the WB mux. Each block's `rtl` lists module-local signals; each edge
+  names its source and destination signal. An omission note covers the
+  register file's range flags, which `core` never reads.
+
+`u_imem` and `u_alu` register their outputs inside the Spectrum components.
+Their blocks bind those outputs (`id_instr`, `ex_result`) and are drawn on the
+IF/ID and ID/EX bars, which their internal registers implement.
+
+### Bundle naming
+
+At system level, every edge's `rtl` names both ends as
+`<instance>.<bundle prefix>`. A bundle is the set of plain ports that share a
+prefix: `u_core.dmem` is `dmem_valid`, `dmem_write`, `dmem_addr`,
+`dmem_wdata`, `dmem_ready` and `dmem_rdata`. A top-level port block uses the
+signal name (`gpio_out`).
+
+| Edge | From | To |
+| --- | --- | --- |
+| core to bus | `u_core.dmem` | `u_bus.cpu` |
+| bus to decoder and back | `u_bus.dec` (`dec_addr`, `dec_hit`) | `u_dec.address`, `u_dec.hit` |
+| bus to RAM | `u_bus.ram_read`, `u_bus.ram_write` | `u_ram.read`, `u_ram.write` |
+| bus to bridge | `u_bus.io` (`io_valid`, `io_write_data`, `io_complete`, `io_read_data`) | `u_bridge.source` |
+| bridge to GPIO | `u_bridge.destination` | `u_gpio.bus` |
+
+### View a run
+
+With Circus's `view` (proposed in [docs/foundation.md](../../docs/foundation.md),
+not yet implemented):
+
+```sh
+circus view circus.toml --wave out/clean/tb_soc.vcd --out view.html
+```
+
+### Elaborate with slang
+
+```sh
+slang --top soc -I rtl/spectrum/storage/register_file/rtl \
+    rtl/spectrum/arithmetic/alu/rtl/alu_ops_pkg.sv rtl/spectrum/arithmetic/common/rtl/*.sv \
+    rtl/spectrum/arithmetic/alu/rtl/alu.sv rtl/spectrum/storage/*/rtl/*.sv \
+    rtl/spectrum/buffers/*/rtl/*.sv rtl/spectrum/microarchitecture/*/rtl/*.sv \
+    rtl/spectrum/interconnect/*/rtl/*.sv rtl/spectrum/clocking/synchronizer/rtl/*.sv \
+    rtl/spectrum/clocking/cdc_bridge/rtl/*.sv rtl/spectrum/clocking/reset_synchronizer/rtl/*.sv \
+    rtl/*.sv
+```
+
+Expected: `Build succeeded: 0 errors, 1 warning`. The warning
+(`-Wshift-count-overflow` at `alu.sv:123`) is in Spectrum's ALU: with one
+32-bit step it shifts a 32-bit word by 32, which yields zero as intended.

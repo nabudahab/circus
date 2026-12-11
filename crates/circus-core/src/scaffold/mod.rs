@@ -412,7 +412,7 @@ pub(crate) fn plan(page: &Page, ifaces: &InterfaceSet, graph: Option<&ImplGraph>
         .collect();
     for i in &mut b.plan.insts {
         for name in &cr {
-            if graph_ports.get(&i.name).map_or(true, |ports| ports.contains(name)) {
+            if graph_ports.get(&i.name).is_none_or(|ports| ports.contains(name)) {
                 i.conns.insert(name.clone(), name.clone());
             }
         }

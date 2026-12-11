@@ -1,0 +1,20 @@
+[design]
+# Spectrum packages and components first, in dependency order, then the glue.
+sources = [
+    "rtl/spectrum/arithmetic/alu/rtl/alu_ops_pkg.sv",
+    "rtl/spectrum/arithmetic/common/rtl/*.sv",
+    "rtl/spectrum/arithmetic/alu/rtl/alu.sv",
+    "rtl/spectrum/storage/*/rtl/*.sv",
+    "rtl/spectrum/buffers/*/rtl/*.sv",
+    "rtl/spectrum/microarchitecture/*/rtl/*.sv",
+    "rtl/spectrum/interconnect/*/rtl/*.sv",
+    "rtl/spectrum/clocking/synchronizer/rtl/*.sv",
+    "rtl/spectrum/clocking/cdc_bridge/rtl/*.sv",
+    "rtl/spectrum/clocking/reset_synchronizer/rtl/*.sv",
+    "rtl/*.sv",
+]
+include_dirs = ["rtl/spectrum/storage/register_file/rtl"]
+top = "soc"
+
+[diagrams]
+paths = ["diagrams/*.drawio"]

@@ -96,6 +96,17 @@ export class TracePanel {
         html('dt', { text: 'Branch' }), html('dd', { class: reset ? 'reset-text' : '', text: reset ? 'reset applied' : 'load branch applied' }),
       ]));
     }
+    if (s.held) {
+      const h = s.held;
+      this.host.appendChild(html('div', { class: 'held-box' }, [
+        html('h4', { text: 'Held' }),
+        html('p', { class: 'small' }, [`At the clock edge ${formatTime(h.edge_time, timescale)} no assignment applied, so the register kept its value. Its conditions there:`]),
+        html('ul', { class: 'guards' }, h.branch.map((b) => html('li', { class: b.taken ? 'taken' : 'not-taken' }, [
+          html('span', { class: 'mark', text: b.taken ? '✓' : '✗' }), ' ', html('code', { text: b.expr }), ' = ', valueChip(b.value),
+        ]))),
+        h.inputs.length ? this.stepBackList(h.inputs, s.time, timescale) : null,
+      ]));
+    }
     if (s.reset) {
       const r = s.reset;
       this.host.appendChild(html('div', { class: 'reset-box' + (reset ? ' on' : '') }, [
@@ -116,22 +127,27 @@ export class TracePanel {
         : 'No inputs to step back through.';
       this.host.appendChild(html('p', { class: 'muted', text: why }));
     } else {
-      this.host.appendChild(html('ul', { class: 'inputs' }, inputs.map((inp) => html('li', {}, [
-        html('button', {
-          type: 'button', class: 'step-back', title: `Step back to ${inp.path} at ${inp.time}`,
-          onclick: () => this.opts.onStepBack(inp),
-        }, [
-          html('span', { class: 'arrow', 'aria-hidden': 'true', text: '←' }),
-          html('span', { class: 'mono', text: inp.path }),
-          valueChip(inp.value),
-          inp.time !== s.time ? html('span', { class: 'muted small', text: `@ ${formatTime(inp.time, timescale)}` }) : null,
-        ]),
-      ]))));
+      this.host.appendChild(this.stepBackList(inputs, s.time, timescale));
     }
     if (s.notes && s.notes.length) {
       this.host.appendChild(html('ul', { class: 'notes' }, s.notes.map((n) => html('li', { text: n }))));
     }
     const back = this.host.querySelector('.step-back');
     if (back && this.focusFirst) back.focus({ preventScroll: true });
+  }
+
+  // One "step back" button per input.
+  stepBackList(inputs, time, timescale) {
+    return html('ul', { class: 'inputs' }, inputs.map((inp) => html('li', {}, [
+      html('button', {
+        type: 'button', class: 'step-back', title: `Step back to ${inp.path} at ${inp.time}`,
+        onclick: () => this.opts.onStepBack(inp),
+      }, [
+        html('span', { class: 'arrow', 'aria-hidden': 'true', text: '←' }),
+        html('span', { class: 'mono', text: inp.path }),
+        valueChip(inp.value),
+        inp.time !== time ? html('span', { class: 'muted small', text: `@ ${formatTime(inp.time, timescale)}` }) : null,
+      ]),
+    ])));
   }
 }

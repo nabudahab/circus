@@ -1,0 +1,4 @@
+top = "alu"
+sources = ["rtl/alu_ops_pkg.sv", "rtl/alu.sv"]
+testbench = "tb/alu_tb.sv"
+dependencies = ["../common"]

@@ -1,0 +1,3 @@
+top = "ram"
+sources = ["rtl/ram.sv"]
+testbench = "tb/ram_tb.sv"

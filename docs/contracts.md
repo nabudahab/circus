@@ -303,6 +303,8 @@ returns structured data returns a JSON string.
   "source": { "file": "rtl/core.sv", "line": 31 },
   "inputs": [ { "path": "soc.u_core.pc_q", "time": 1200, "value": "0x14" } ],
   "load": { "edge_time": 1100, "enable": "0x1", "reset": false },
+  "held": { "edge_time": 1150, "branch": [ { "expr": "en", "value": "0x0", "taken": false } ],
+            "inputs": [ { "path": "soc.u_core.en", "time": 1149, "value": "0x0" } ] },
   "reset": { "signal": "soc.rst_n", "value": "0x1", "active": "low", "kind": "async", "reset_value": "32'h0" },
   "notes": [ "rhs not evaluated: opaque expression" ]
 }
@@ -312,7 +314,10 @@ returns structured data returns a JSON string.
 - `register`: `load.edge_time` is the active clock edge that last changed or
   loaded the value at or before `time`; `inputs` are the sources of the
   assignment taken at that edge, valued just before the edge; `load.reset` is
-  true when the reset branch applied.
+  true when the reset branch applied. `held` (left out when absent) names the
+  latest active edge after that load at which no assignment applied: every
+  condition guarding the register's assignments and their sources, valued just
+  before that edge. It answers why the register did not load.
 - `port`: crossing an instance boundary; `inputs` holds the one signal on the
   other side (parent connection or child port).
 - `input`: a top-level input driven by the testbench; the trace ends.

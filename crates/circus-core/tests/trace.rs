@@ -119,7 +119,21 @@ fn register_with_enable_names_the_loading_edge() {
         let r = s.reset.as_ref().expect("reset");
         assert_eq!((r.signal.as_str(), r.value.as_str()), ("trace_top.rst_n", "0x1"));
         assert_eq!((r.active, r.kind, r.reset_value.as_deref()), (Level::Low, ResetKind::Async, Some("8'h0")));
-        assert!(s.notes.is_empty(), "{:?}", s.notes);
+        // At 40 the register held at the edge at 35: en was low.
+        if t == 30 {
+            assert!(s.held.is_none());
+            assert!(s.notes.is_empty(), "{:?}", s.notes);
+        } else {
+            let h = s.held.as_ref().expect("held");
+            assert_eq!(h.edge_time, 35);
+            assert_eq!(
+                h.branch.iter().map(|b| (b.expr.as_str(), b.value.as_str())).collect::<Vec<_>>(),
+                vec![("!rst_n", "0x0"), ("en", "0x0")]
+            );
+            assert_eq!(h.inputs.iter().map(|i| (i.path.as_str(), i.time, i.value.as_str())).collect::<Vec<_>>(),
+                vec![("trace_top.en", 34, "0x0"), ("trace_top.rst_n", 34, "0x1")]);
+            assert_eq!(s.notes, vec!["held at 35: no assignment to `q` applied; it last loaded at 25"]);
+        }
     }
 }
 

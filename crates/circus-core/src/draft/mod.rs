@@ -232,7 +232,9 @@ fn system_model(sc: &SysCtx) -> Model {
                 Owner::Inst(i, _) => !covered.contains(&(i.clone(), bp.clone())),
                 Owner::Page => true,
             };
-            if !(a_open || b_open) || (a.owner == Owner::Page && !b_open) || (b.owner == Owner::Page && !a_open) {
+            // A page port pairs with an open instance port; two instances need one open side.
+            let both_inst = a.owner != Owner::Page && b.owner != Owner::Page;
+            if !(a_open && b_open || both_inst && (a_open || b_open)) {
                 continue;
             }
             let (x, y) = (&a.ports[0], &b.ports[0]);
