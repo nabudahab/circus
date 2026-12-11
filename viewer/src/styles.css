@@ -197,17 +197,20 @@ button.collapse { position: absolute; top: 0.45rem; right: 0.35rem; z-index: 6; 
 .finding:hover { border-color: var(--rule-strong); }
 .finding.cur { border-color: var(--error); box-shadow: inset 3px 0 0 var(--error); }
 .finding-go { display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.5rem; width: 100%; text-align: left; border: 0; background: none; padding: 0.45rem 0.55rem; }
-.finding .rule, .not-checked .rule { font-family: var(--font-mono); font-size: 0.72rem; font-weight: 650; color: var(--error); align-self: center; }
+.finding .rule, .not-checked .rule, .not-applicable .rule { font-family: var(--font-mono); font-size: 0.72rem; font-weight: 650; color: var(--error); align-self: center; }
 .not-checked .rule { color: var(--warn); }
+.not-applicable .rule { color: var(--muted); }
 .finding .where { font-size: 0.75rem; color: var(--muted); align-self: center; overflow-wrap: anywhere; }
 .finding .msg { grid-column: 1 / -1; font-size: 0.84rem; line-height: 1.35; }
 .evidence { padding: 0 0.55rem 0.4rem; font-size: 0.8rem; }
-.evidence summary, .not-checked summary { cursor: pointer; color: var(--link); font-size: 0.78rem; }
+.evidence summary, .not-checked summary, .not-applicable summary { cursor: pointer; color: var(--link); font-size: 0.78rem; }
 .evidence .msg, .evidence p { overflow-wrap: anywhere; line-height: 1.35; }
 .ev-list { margin: 0.2rem 0 0.4rem; padding-left: 1rem; font-size: 0.75rem; line-height: 1.35; }
 .ev-list li { overflow-wrap: anywhere; margin-bottom: 0.15rem; }
 .not-checked { margin-top: 0.6rem; border: 1px dashed var(--rule-strong); border-radius: var(--radius-m); padding: 0.4rem 0.55rem; }
-.not-checked > summary { color: var(--ink); font-size: 0.82rem; }
+.not-checked > summary, .not-applicable > summary { color: var(--ink); font-size: 0.82rem; }
+.not-applicable { margin-top: 0.6rem; border: 1px dotted var(--rule-strong); border-radius: var(--radius-m); padding: 0.4rem 0.55rem; }
+.nc-list .els { display: flex; flex-wrap: wrap; gap: 0 0.5rem; }
 .nc-rule { margin: 0.35rem 0 0 0.3rem; }
 .nc-rule summary { color: var(--ink); }
 .nc-list { list-style: none; margin: 0.2rem 0 0; padding: 0; font-size: 0.78rem; }
@@ -333,7 +336,9 @@ body.no-wave .wave-hint { display: flex; }
 .badge.v-nd .chip, .wire-value.v-nd .chip { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; stroke-width: 1.2; }
 .badge.v-nd text, .wire-value.v-nd text { fill: var(--muted); font-style: italic; }
 .badge:hover .chip, .wire-value:hover .chip, .badge:focus-visible .chip, .wire-value:focus-visible .chip { stroke: var(--focus); stroke-width: 2; }
-.badge:focus, .wire-value:focus { outline: none; }
+.badge:focus, .wire-value:focus, .wire:focus, .finding-mark:focus { outline: none; }
+.finding-mark { cursor: pointer; }
+.finding-mark:focus-visible circle { stroke: var(--focus); stroke-width: 2.5; }
 .finding-mark circle { fill: var(--error); }
 .finding-mark text { fill: var(--chip-ink) !important; font-size: 11px; font-weight: 800; text-anchor: middle; dominant-baseline: middle; }
 

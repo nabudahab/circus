@@ -232,6 +232,15 @@ def test_findings(br):
     if nc.count():
         check(nc.get_attribute("open") is None, "clean: the not-checked list is open by default")
         check("not checked" in page.inner_text("#not-checked-count"), "clean: no not-checked count in the heading")
+    # Rules with nothing to compare on are a collapsed count per rule, never "not checked".
+    na = page.locator("#findings details.not-applicable")
+    expected = sum(len(n["elements"]) for n in page.evaluate("window.circus.design.check.not_applicable || []"))
+    check(expected > 0, "clean: the engine reports no not-applicable elements to show")
+    check(na.count() == 1 and na.get_attribute("open") is None, "clean: not-applicable list missing or open")
+    check(f"crossing {expected}" in na.inner_text().replace("\n", " ") or f"crossing {expected}" in na.text_content(), "clean: not-applicable crossing count missing")
+    nc_text = page.inner_text("#not-checked-count")
+    nc_n = int(nc_text.split()[0]) if nc_text.strip() else 0
+    check(nc_n == len(page.evaluate("window.circus.design.check.not_checked || []")), "clean: not-applicable elements counted as not checked")
     page.close()
 
     page = br.open("swapped-bundle")

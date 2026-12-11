@@ -168,7 +168,11 @@ function valueChars(width) {
 }
 
 export class DiagramView {
-  // opts: { design, page, inst, onPick(type, id, path?), onOpen(blockId) }
+  // opts: { design, page, inst, onPick(type, id, where?), onOpen(blockId) }
+  // onPick('block', id), onPick('edge', id); onPick('value', path, where)
+  // where where = { type, id } names the block or edge whose bundle the value
+  // stands for when it hides other members (a "+N" badge row or tag), else
+  // undefined; onPick('finding', element, { rule }) from a finding mark.
   constructor(opts) {
     this.opts = opts;
     this.page = opts.page;
@@ -365,6 +369,7 @@ export class DiagramView {
       if (footer) textBox(g, [footer], { x: x + 14, y: y + h - 24, w: w - 28 - (openable ? 50 : 0), h: 16 }, { cls: 's inst', size: 11, anchor: 'start', mono: true, wrap: false });
       if (openable) {
         const chip = svg('g', { class: 'open-chip' }, g);
+        chip.addEventListener('click', (e) => { e.stopPropagation(); this.opts.onOpen(b.id); });
         svg('rect', { x: x + w - 54, y: y + h - 26, width: 44, height: 18, rx: 9 }, chip);
         svg('text', { x: x + w - 32, y: y + h - 16.5, text: 'open ›' }, chip);
       }
@@ -485,6 +490,9 @@ export class DiagramView {
     const title = labelLines(w.model.label).join(' ');
     svg('title', { text: (title ? title + '\n' : '') + (w.paths.from.join(', ') || id) + (w.paths.to.length ? ' → ' + w.paths.to.join(', ') : '') }, g);
     g.addEventListener('click', (e) => { e.stopPropagation(); this.opts.onPick('edge', id); });
+    g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.opts.onPick('edge', id); } });
+    g.addEventListener('focus', () => this.hover(id));
+    g.addEventListener('blur', () => this.hover(null));
     g.addEventListener('pointerenter', () => this.hover(id));
     g.addEventListener('pointerleave', () => this.hover(null));
     w.g = g;
@@ -598,6 +606,15 @@ export class DiagramView {
     };
     items.forEach(place);
     this.slots = slots;
+    // A wire whose value has no placed tag takes keyboard focus itself.
+    for (const [id, w] of this.edges) {
+      const t = slots.tags.get(id);
+      const tagged = t && t.rows.some((r) => !r.g.classList.contains('unplaced'));
+      if (tagged) { w.g.removeAttribute('tabindex'); w.g.removeAttribute('role'); w.g.removeAttribute('aria-label'); continue; }
+      w.g.setAttribute('tabindex', '0');
+      w.g.setAttribute('role', 'button');
+      w.g.setAttribute('aria-label', `Wire ${id}` + (w.paths.from.length ? `: ${w.paths.from.join(', ')}` : ''));
+    }
     // The extent covers everything drawn: the page, its text and the overlays.
     const b = this.bounds();
     for (const o of obstacles.text) grow(o);
@@ -713,7 +730,7 @@ export class DiagramView {
       const shown = paths.slice(0, 3), more = paths.length - shown.length, many = paths.length > 1;
       const rows = shown.map((p, i) => ({ path: p, chars: (many ? p.split('.').pop().length + 1 : 0) + valueChars(widthOf(p)) + (i === shown.length - 1 && more > 0 ? String(more).length + 2 : 0) }));
       const w = Math.ceil(Math.max(...rows.map((r) => r.chars)) * adv.badge + PAD.badge);
-      const item = { kind: 'badge', own: id, rows, w, adv: adv.badge };
+      const item = { kind: 'badge', own: id, rows, w, adv: adv.badge, more };
       item.candidates = () => this.blockSpots(b, item, false);
       items.push(item);
     }
@@ -891,6 +908,12 @@ export class DiagramView {
       svg('circle', { cx: c[0], cy: c[1], r: MARK / 2 }, g);
       svg('text', { x: c[0], y: c[1] + 0.5, text: '!' }, g);
       g.appendChild(svg('title', { text: `${f.rule}: ${f.message}` }));
+      g.setAttribute('tabindex', '0');
+      g.setAttribute('role', 'button');
+      g.setAttribute('aria-label', `${f.rule} finding on ${f.element}: show it in the findings list`);
+      const go = (e) => { e.stopPropagation(); e.preventDefault(); this.opts.onPick('finding', f.element, { rule: f.rule }); };
+      g.addEventListener('click', go);
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
       slots.marks.push(g);
       return;
     }
@@ -906,7 +929,10 @@ export class DiagramView {
       const text = svg('text', { x: box.x + box.w / 2, y: box.y + 9 }, g);
       const title = svg('title', {}, g);
       const slot = { g, chip, text, title, box, chars: r.chars, adv: item.adv, pad: item.kind === 'badge' ? PAD.badge : PAD.tag, align: at ? at.align : 'middle', path: r.path };
-      const pick = (e) => { e.stopPropagation(); this.opts.onPick('value', g.dataset.path); };
+      // A slot that hides members of its bundle opens the member list.
+      const hides = item.kind === 'badge' ? i === item.rows.length - 1 && item.more > 0 : this.edges.get(item.own).paths.from.length > 1;
+      const where = hides ? { type: item.kind === 'badge' ? 'block' : 'edge', id: item.own } : undefined;
+      const pick = (e) => { e.stopPropagation(); this.opts.onPick('value', g.dataset.path, where); };
       g.addEventListener('click', pick);
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e); } });
       rows.push(slot);

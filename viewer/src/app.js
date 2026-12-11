@@ -79,7 +79,6 @@ class App {
     this.selectedFinding = null;
     this.valueCache = new Map();
     this.playing = null;
-    this.lastValueEl = null;
 
     this.stage = new Stage($('#stage'));
     $('#stage-controls').appendChild(this.stage.controls);
@@ -98,7 +97,6 @@ class App {
     this.sourcePanel = new SourcePanel($('#source-body'), this.design);
     installProvenance(document.body);
     this.installChrome();
-    this.installStageHooks();
     this.installPanels();
     this.renderPages();
     this.renderFindings();
@@ -168,26 +166,6 @@ class App {
       remember('circus-theme', mode);
       applyTheme(mode);
     });
-  }
-
-  // Hooks on the diagram's own elements, taken at the stage so the diagram
-  // module stays as it is: which value element was picked (a bundle tag opens
-  // its member list), Space on a value, and one-click "open" on a module.
-  installStageHooks() {
-    const host = $('#stage');
-    const valueEl = (t) => t && t.closest && t.closest('g.badge, g.wire-value');
-    host.addEventListener('click', (e) => {
-      const chip = e.target.closest && e.target.closest('.open-chip');
-      const node = chip && chip.closest('g.node');
-      if (node) { e.stopPropagation(); e.preventDefault(); this.openBlock(node.dataset.id); return; }
-      this.lastValueEl = valueEl(e.target) || null;
-    }, true);
-    host.addEventListener('keydown', (e) => {
-      const v = valueEl(e.target);
-      if (!v || (e.key !== ' ' && e.key !== 'Enter')) return;
-      this.lastValueEl = v;
-      if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); v.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
-    }, true);
   }
 
   // Side panels: collapse buttons and drag or arrow-key resize handles.
@@ -589,7 +567,6 @@ class App {
       this.stage.show(this.diagram.svg, this.diagram.width, this.diagram.height);
       this.diagram.fit();
       this.diagram.markFindings(this.design.findingsFor(page));
-      this.wireFindingMarks(page);
       this.selected = null;
       if (this.card && this.card.view && (this.card.view.key !== key || this.card.view.inst !== inst)) this.setCard(null);
       if (this.selectedFinding && pageKey(page) !== this.selectedFinding.key) this.markFinding(null);
@@ -674,14 +651,12 @@ class App {
   pick(type, id, where) {
     const page = this.currentPage();
     if (type === 'value') {
-      const el = this.lastValueEl;
-      this.lastValueEl = null;
-      const group = this.memberGroup(id, where, el);
-      if (group) this.showMembers(group);
+      const group = where && where.type && where.id ? this.group(where.type, where.id) : null;
+      if (group && group.members.length > 1) this.showMembers(group);
       else this.startTrace(id);
       return;
     }
-    if (type === 'finding') { this.gotoFindingOf(page, id); return; }
+    if (type === 'finding') { this.gotoFindingOf(page, id, where && where.rule); return; }
     this.diagram.select(type, id);
     this.selected = { type, id };
     if (type === 'block') {
@@ -697,29 +672,6 @@ class App {
       else if (ps.length) this.startTrace(ps[0]);
       else this.tracePanel.renderNote('This edge binds no signal, so it has no value to trace.');
     }
-  }
-
-  // The bundle behind a clicked value: an edge tag that stands for several
-  // signals, or a block's "+N" badge. Null for a single signal.
-  memberGroup(path, where, el) {
-    const page = this.currentPage();
-    if (where && where.type && where.id) {
-      const g = this.group(where.type, where.id);
-      return g && g.members.length > 1 ? g : null;
-    }
-    if (!el) return null;
-    if (el.classList.contains('wire-value')) {
-      const ids = sortBy((page.edges || []).map((e) => e.id).filter((id) => {
-        const ps = this.design.edgePaths(page, this.view.inst, id).from;
-        return ps.length > 1 && ps[0] === path;
-      }), (id) => id);
-      return ids.length ? this.group('edge', ids[0]) : null;
-    }
-    if (el.classList.contains('badge') && / \+\d+$/.test(el.textContent || '')) {
-      const ids = sortBy((page.blocks || []).map((b) => b.id).filter((id) => this.design.blockPaths(page, this.view.inst, id).includes(path)), (id) => id);
-      return ids.length ? this.group('block', ids[0]) : null;
-    }
-    return null;
   }
 
   // Every bound member of a block or edge on the current page, with values
@@ -983,31 +935,42 @@ class App {
       }
       host.appendChild(box);
     }
+    const notApplicable = this.design.check.not_applicable || [];
+    if (notApplicable.length) {
+      // Rules with nothing to compare on these elements: neither passed nor
+      // not checked. A count per rule, the elements and reason on demand.
+      const byRule = new Map();
+      for (const n of sortBy(notApplicable, (n) => [n.rule, n.file, n.page].join('\u0000'))) {
+        if (!byRule.has(n.rule)) byRule.set(n.rule, []);
+        byRule.get(n.rule).push(n);
+      }
+      const total = notApplicable.reduce((k, n) => k + (n.elements || []).length, 0);
+      const box = html('details', { class: 'not-applicable' }, [html('summary', {}, [html('strong', { text: 'Not applicable' }), ` · ${total} element${total === 1 ? '' : 's'} a rule has nothing to compare on`])]);
+      for (const [rule, list] of byRule) {
+        const count = list.reduce((k, n) => k + (n.elements || []).length, 0);
+        const grp = html('details', { class: 'nc-rule' }, [html('summary', {}, [html('span', { class: 'rule', text: rule }), ` ${count}`])]);
+        const ul = html('ul', { class: 'nc-list' });
+        for (const n of list) {
+          const page = this.design.pages.find((p) => p.file === n.file && p.page === n.page);
+          const els = (n.elements || []).map((el) => (page
+            ? html('button', { type: 'button', class: 'link mono', text: el, title: `Show ${el} on ${n.page}`, onclick: () => this.gotoElement(page, el) })
+            : html('span', { class: 'mono', text: el })));
+          ul.appendChild(html('li', {}, [
+            html('span', { class: 'mono', text: n.page || n.file }),
+            html('span', { class: 'els' }, els),
+            html('span', { class: 'msg', text: n.reason }),
+          ]));
+        }
+        grp.appendChild(ul);
+        box.appendChild(grp);
+      }
+      host.appendChild(box);
+    }
   }
 
-  // Finding marks on the canvas select their finding. The diagram draws one
-  // mark per finding whose element it holds, in findings order.
-  wireFindingMarks(page) {
+  gotoFindingOf(page, element, rule) {
     const all = this.design.check.findings || [];
-    const mine = this.design.findingsFor(page).filter((f) => this.diagram.blocks.has(f.element) || this.diagram.edges.has(f.element));
-    const marks = [...this.diagram.svg.querySelectorAll('.finding-mark')];
-    if (marks.length !== mine.length) return;
-    marks.forEach((m, k) => {
-      const f = mine[k];
-      const i = all.indexOf(f);
-      if (!m.dataset.element) m.dataset.element = f.element;
-      m.setAttribute('tabindex', '0');
-      m.setAttribute('role', 'button');
-      m.setAttribute('aria-label', `${f.rule} finding on ${f.element}: show it in the findings list`);
-      const go = (e) => { e.stopPropagation(); e.preventDefault(); this.gotoFinding(f, page, i); };
-      m.addEventListener('click', go);
-      m.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
-    });
-  }
-
-  gotoFindingOf(page, element) {
-    const all = this.design.check.findings || [];
-    const i = all.findIndex((f) => f.file === page.file && f.page === page.page && f.element === element);
+    const i = all.findIndex((f) => f.file === page.file && f.page === page.page && f.element === element && (!rule || f.rule === rule));
     if (i >= 0) this.gotoFinding(all[i], page, i);
   }
 
