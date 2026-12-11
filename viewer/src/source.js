@@ -24,6 +24,13 @@ function tokens(line) {
   return out;
 }
 
+// Scroll the code box so a line sits in its middle. offsetTop would count
+// from the nearest positioned ancestor, not the code box.
+function centerLine(box, row) {
+  const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.scrollTop = Math.max(0, box.scrollTop + r.top - b.top - (box.clientHeight - r.height) / 2);
+}
+
 export class SourcePanel {
   constructor(host, design) {
     this.host = host;
@@ -85,7 +92,7 @@ export class SourcePanel {
         html('span', { class: 'chip ' + (b.taken ? 'taken' : 'not-taken'), text: b.taken ? 'taken' : 'not taken' }), ' ', html('code', { text: `${b.expr} = ${formatValue(b.value)}` }),
       ]))));
     }
-    if (target) requestAnimationFrame(() => { pre.scrollTop = Math.max(0, target.offsetTop - pre.clientHeight / 2 + 10); });
+    if (target) requestAnimationFrame(() => centerLine(pre, target));
   }
 
   // A register's sources are valued just before its load edge.

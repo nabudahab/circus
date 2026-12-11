@@ -114,6 +114,12 @@ Written by the draw.io loader in `circus-core`.
 }
 ```
 
+Labels are plain text with one line per line of the draw.io label, joined
+with `\n`. An HTML label (style `html=1`, or markup such as `<br>` in the
+text) breaks lines at line feeds, `<br>`, `<div>`, `<p>` and `<li>`, resolves
+entities and collapses spaces. A plain label keeps its spaces and inner empty
+lines, so a monospace note keeps its columns.
+
 `edges[].points` is the full routed polyline from the source shape's border to
 the target shape's border, computed by the loader from draw.io geometry
 (waypoints, exit/entry points, orthogonal style). The viewer draws it as given.

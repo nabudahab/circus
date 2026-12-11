@@ -363,8 +363,8 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
         .iter()
         .map(|b| {
             let s = shape(b.kind);
-            let text = crate::diagram::plain_label(&b.label);
-            let longest = text.split(' ').map(str::len).max().unwrap_or(0) as f64;
+            let text = crate::diagram::plain_label(&b.label, true);
+            let longest = text.split_whitespace().map(str::len).max().unwrap_or(0) as f64;
             let w = s.w.max(longest * 7.0 + 24.0);
             let w = (w / 10.0).ceil() * 10.0;
             (w, s.h)

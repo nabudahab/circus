@@ -277,8 +277,18 @@ pub fn split_names(s: &str) -> Vec<String> {
     s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(String::from).collect()
 }
 
-/// Turns a draw.io label (possibly HTML) into plain text.
-pub fn plain_label(s: &str) -> String {
+/// Turns a draw.io label into plain text, one line per line of the label.
+/// An HTML label (style `html=1`) starts a line at a line feed, `<br>`,
+/// `<div>`, `<p>` or `<li>`, resolves entities, collapses spaces and drops
+/// empty lines. A plain label keeps its text, spaces and inner empty lines,
+/// less trailing spaces and leading or trailing empty lines.
+pub fn plain_label(s: &str, html: bool) -> String {
+    if !html {
+        let lines: Vec<&str> = s.lines().map(str::trim_end).collect();
+        let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
+        let last = lines.iter().rposition(|l| !l.is_empty()).map_or(first, |i| i + 1);
+        return lines[first..last].join("\n");
+    }
     let mut out = String::new();
     let mut in_tag = false;
     let mut tag = String::new();
@@ -291,16 +301,40 @@ pub fn plain_label(s: &str) -> String {
             (true, '>') => {
                 in_tag = false;
                 let t = tag.trim_start_matches('/').to_ascii_lowercase();
-                if t.starts_with("br") || t.starts_with("div") || t.starts_with("p") {
-                    out.push(' ');
+                let name: String = t.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                if matches!(name.as_str(), "br" | "div" | "p" | "li") {
+                    out.push('\n');
                 }
             }
             (true, c) => tag.push(c),
             (false, c) => out.push(c),
         }
     }
-    let out = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&#160;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    out.lines().map(one_line).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether a label holds HTML markup even though its style lacks `html=1`.
+fn looks_html(s: &str) -> bool {
+    const TAGS: [&str; 15] = ["br", "div", "p", "b", "i", "u", "span", "font", "li", "ul", "ol", "sub", "sup", "strong", "em"];
+    s.match_indices('<').any(|(i, _)| {
+        let rest = s[i + 1..].trim_start_matches('/');
+        let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        let after = rest[name.len()..].chars().next();
+        TAGS.contains(&name.as_str()) && matches!(after, Some('>' | ' ' | '/'))
+    })
+}
+
+/// A label on one line, for messages: line breaks become spaces.
+pub fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Loads one draw.io file (`.drawio` XML or `.drawio.svg`). `file` is the
@@ -456,12 +490,14 @@ fn read_cells(model: &Element) -> Vec<Cell> {
             None => inner.attr("value").unwrap_or_default(),
         };
         let data = wrapper.map(|w| w.attrs.clone()).unwrap_or_default();
+        let style = parse_style(inner.attr("style").unwrap_or_default());
+        let html = style.get("html").is_some_and(|v| v == "1") || looks_html(label);
         cells.push(Cell {
             id,
             parent: inner.attr("parent").map(String::from),
-            label: plain_label(label),
+            label: plain_label(label, html),
             data,
-            style: parse_style(inner.attr("style").unwrap_or_default()),
+            style,
             vertex: inner.attr("vertex") == Some("1"),
             edge: inner.attr("edge") == Some("1"),
             source: inner.attr("source").map(String::from),
@@ -484,7 +520,7 @@ impl PageCtx<'_> {
             file: self.file.to_string(),
             page: Some(self.page.to_string()),
             cell: cell.map(|c| c.id.clone()),
-            label: cell.map(|c| c.label.clone()),
+            label: cell.map(|c| one_line(&c.label)),
             message,
         });
     }

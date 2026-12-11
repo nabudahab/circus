@@ -216,7 +216,7 @@ impl<'p> Sink<'p> {
     /// A label for messages: `"PC" (pc)` or just the id.
     pub fn name(&self, id: &str) -> String {
         match self.page.block(id) {
-            Some(b) if !b.label.is_empty() && b.label != id => format!("\"{}\" ({id})", b.label),
+            Some(b) if !b.label.is_empty() && b.label != id => format!("\"{}\" ({id})", crate::diagram::one_line(&b.label)),
             _ => id.to_string(),
         }
     }
