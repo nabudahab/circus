@@ -371,7 +371,9 @@ returns structured data returns a JSON string.
   value comes from several assignments, each to its own bits and each
   certain; `not-run` — several drivers (continuous assignments, child
   outputs) or several clocked processes write the signal, which Circus does
-  not resolve. A `not-run` register step has no `load` and no `inputs`.
+  not resolve, or no combinational assignment applies now, so the value is
+  held as in a latch and its load is not traced. A `not-run` register step
+  has no `load` and no `inputs`.
 
 - `comb`: `inputs` are the taken assignment's sources at the same time. When
   no single assignment is certain, `assignment` is left out, `inputs` are the

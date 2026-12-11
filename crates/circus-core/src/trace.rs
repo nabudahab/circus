@@ -627,6 +627,11 @@ impl<'a, 'g> Tracer<'a, 'g> {
                 for g in &groups {
                     self.notes.push(format!("no assignment to `{signal}`{} applies at {}", bits_text(g[0].bits), step.time));
                 }
+                // The value is held, as in a latch: when it was loaded is not traced.
+                self.notes.push(format!("`{signal}` holds an earlier value; the assignment that loaded it is not traced"));
+                step.unresolved = Some(Unresolved::NotRun);
+                step.candidates = assigns.iter().map(|a| candidate(a)).collect();
+                step.source = source_ref(&assigns[0].source);
             }
         }
         step.inputs = self.local_inputs(frame, &sources, time);

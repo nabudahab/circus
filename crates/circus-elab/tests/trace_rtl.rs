@@ -290,3 +290,24 @@ endmodule
     let conn = &m.instance("u_c").unwrap().connections[0];
     assert_eq!(conn.source.as_ref().map(|s| s.line), Some(line(&g, ".i(a)")));
 }
+
+/// A latch that holds: no assignment applies now, so the step names every
+/// assignment and says the load is not traced.
+#[test]
+fn latch_hold_is_not_run() {
+    let g = elaborate(
+        "latch",
+        "module t (input logic en, d, output logic q);
+  always_latch
+    if (en) q = d;
+endmodule
+",
+    );
+    let mut w = vcd(&[("en", 1), ("d", 1), ("q", 1)], &[(0, "en", "1"), (0, "d", "1"), (0, "q", "1"), (5, "en", "0"), (6, "d", "0")]);
+    let s = step(&g, &mut w, "q", 8);
+    assert_eq!((s.element, s.unresolved), (Element::Comb, Some(Unresolved::NotRun)), "{s:#?}");
+    assert_eq!(cand_lines(&s), vec![line(&g, "if (en) q = d")]);
+    // While the latch is open the assignment applies.
+    let s = step(&g, &mut w, "q", 2);
+    assert_eq!((s.unresolved, s.assignment.is_some()), (None, true));
+}
