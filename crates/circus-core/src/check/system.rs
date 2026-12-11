@@ -240,11 +240,27 @@ pub(crate) type Pairs<'u> = Vec<(&'u UPort, &'u UPort)>;
 
 /// Pairs the ports of two units by signal name. Errors when the shapes differ.
 pub(crate) fn pair<'u>(a: &'u Unit, b: &'u Unit) -> Result<(Pairs<'u>, Vec<String>), String> {
-    if a.single || b.single || a.ports.len() == 1 || b.ports.len() == 1 {
-        if a.ports.len() == 1 && b.ports.len() == 1 {
-            return Ok((vec![(&a.ports[0], &b.ports[0])], vec![]));
+    // The data ports: a bundle's clock and reset inputs need no partner.
+    let data = |u: &'u Unit| -> Vec<&'u UPort> {
+        if u.ports.len() == 1 {
+            u.ports.iter().collect()
+        } else {
+            u.ports.iter().filter(|p| !p.clock_or_reset).collect()
         }
-        let (bundle, one) = if a.ports.len() > 1 { (a, b) } else { (b, a) };
+    };
+    let (da, db) = (data(a), data(b));
+    if a.single || b.single || (da.len() == 1 && db.len() == 1) {
+        if da.len() == 1 && db.len() == 1 {
+            let mut pairs = vec![(da[0], db[0])];
+            // Clock and reset ports both sides have still pair by name.
+            for x in a.ports.iter().filter(|x| x.clock_or_reset && !std::ptr::eq(*x, da[0])) {
+                if let Some(y) = b.ports.iter().find(|y| y.clock_or_reset && y.key == x.key && !std::ptr::eq(*y, db[0])) {
+                    pairs.push((x, y));
+                }
+            }
+            return Ok((pairs, vec![]));
+        }
+        let (bundle, one) = if da.len() > 1 { (a, b) } else { (b, a) };
         return Err(format!("{} is a bundle of {} signals, but {} is one port", bundle.display, bundle.ports.len(), one.display));
     }
     let mut pairs = Vec::new();
@@ -765,5 +781,38 @@ fn undrawn(sc: &SysCtx, sinks: &mut [Sink], cov: &Coverage) {
                 inst.source.as_ref(),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::*;
+
+    fn port(key: &str, clock_or_reset: bool) -> UPort {
+        UPort {
+            key: key.into(),
+            port: key.into(),
+            dir: Direction::In,
+            width: 1,
+            nets: BTreeSet::new(),
+            clock_or_reset,
+            expect: None,
+        }
+    }
+
+    fn unit(single: bool, ports: Vec<UPort>) -> Unit {
+        Unit { display: "u".into(), owner: Owner::Page, decl: None, single, ports }
+    }
+
+    #[test]
+    fn a_bundle_clock_needs_no_partner_beside_one_data_signal() {
+        let one = unit(true, vec![port("data", false)]);
+        let bus = unit(false, vec![port("data", false), port("clk", true)]);
+        let (pairs, missing) = pair(&one, &bus).unwrap();
+        assert_eq!(pairs.iter().map(|(a, b)| (a.key.as_str(), b.key.as_str())).collect::<Vec<_>>(), [("data", "data")]);
+        assert!(missing.is_empty());
+        // Two data signals against one port is still a mismatch.
+        let wide = unit(false, vec![port("data", false), port("valid", false), port("clk", true)]);
+        assert!(pair(&one, &wide).is_err());
     }
 }
