@@ -115,7 +115,8 @@ git apply --directory=examples/spectrum-soc examples/spectrum-soc/bugs/<name>.pa
 
 The last bug depends on clock phase: at some `io_clk` periods an edge lands
 inside the pulse and the bench passes. That is the nature of a missing
-synchronizer, and why Circus checks for it statically (rule `crossing`).
+synchronizer, and why Circus finds it statically: the diagram still draws the
+bridge, so `circus check` reports it (see below).
 
 ## Diagrams
 
@@ -150,19 +151,47 @@ signal name (`gpio_out`).
 | Edge | From | To |
 | --- | --- | --- |
 | core to bus | `u_core.dmem` | `u_bus.cpu` |
-| bus to decoder and back | `u_bus.dec` (`dec_addr`, `dec_hit`) | `u_dec.address`, `u_dec.hit` |
+| bus to decoder | `u_bus.dec_addr` | `u_dec.address` |
+| decoder to bus | `u_dec.hit` | `u_bus.dec_hit` |
 | bus to RAM | `u_bus.ram_read`, `u_bus.ram_write` | `u_ram.read`, `u_ram.write` |
 | bus to bridge | `u_bus.io` (`io_valid`, `io_write_data`, `io_complete`, `io_read_data`) | `u_bridge.source` |
 | bridge to GPIO | `u_bridge.destination` | `u_gpio.bus` |
 
-### View a run
+### Check the diagrams
 
-With Circus's `view` (proposed in [docs/foundation.md](../../docs/foundation.md),
-not yet implemented):
+```sh
+circus check circus.toml
+```
+
+The clean design has no findings (exit 0). The `not run` list names the
+checks Circus could not make, such as `crossing` on edges between
+combinational signals, which have no clock domain. With a bug applied
+(`git apply` as above, or `tests/spectrum.rs` in `crates/circus-cli`):
+
+| Bug | Findings |
+| --- | --- |
+| `forward-ex-disconnected` | `unconnected` on `e_ex_fwd_a`: `ex_result` does not reach `fwd_a` |
+| `cdc-bridge-bypassed` | `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` on the clock omission note's `u_bridge` pins |
+| `ex-reset-polarity`, `decoder-targets-swapped`, `and-or-swapped` | none: the structure matches the diagrams; these are value bugs, found by tracing |
+
+### Trace a bug
 
 ```sh
 circus view circus.toml --wave out/clean/tb_soc.vcd --out view.html
 ```
+
+`view.html` is self-contained. To view a bug, apply it, run `./run.sh`
+(the bench prints `FAIL`) and run the same command. Click a wrong value to
+trace it and step back through the inputs that differ from the clean run.
+Taking, at each step, the input that went wrong first (`tests/spectrum.rs`
+does this against the clean run):
+
+| Bug | Start | Ends at | Steps |
+| --- | --- | --- | --- |
+| `forward-ex-disconnected` | `gpio_out` = 0 at 455 ns | `u_core.fwd_a`, `core.sv:147`, the forwarding mux without its EX input | 27 |
+| `ex-reset-polarity` | `gpio_out` = 0 at 455 ns | `u_core.u_ex.n_rst` = 1 while `rst_n` is low, the `u_ex` instance at `core.sv:167` | 39 |
+| `and-or-swapped` | `u_core.wb_result` = `0xa51e` at 675 ns | `u_core.alu_op` = 3 at `core.sv:91`, the decode line of opcode 3 | 13 |
+| `decoder-targets-swapped` | `u_core.wb_result` = 0 at 275 ns | `u_dec`'s window 0 `offset` at `address_decoder.sv:28`: the address is right, the window base (a parameter of `u_dec` in `soc.sv`) is not | 13 |
 
 ### Elaborate with slang
 
