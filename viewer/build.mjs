@@ -60,8 +60,12 @@ function bundleModules(entry) {
       const im = IMPORT.exec(line);
       if (im) {
         const dep = visit(resolve(dirname(file), im[2]), [...stack, file]);
-        const names = im[1].split(',').map((s) => s.trim()).filter(Boolean)
-          .map((s) => s.replace(/\s+as\s+/, ': '));
+        const names = im[1].split(',').map((s) => s.trim()).filter(Boolean);
+        for (const n of names) {
+          const name = n.split(/\s+as\s+/)[0];
+          if (!dep.exports.includes(name)) fail(`${relative(here, file)} imports ${name}, which ${relative(here, dep.file)} does not export`);
+        }
+        names.forEach((n, i) => { names[i] = n.replace(/\s+as\s+/, ': '); });
         mod.body.push(`const { ${names.join(', ')} } = ${dep.id};`);
         continue;
       }
