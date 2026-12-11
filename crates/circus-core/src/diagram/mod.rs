@@ -1,0 +1,812 @@
+//! The draw.io loader: reads `.drawio` and `.drawio.svg` files into the
+//! diagram intent model (`circus-diagram/1`, see `docs/contracts.md`) and
+//! applies the load-time rules of `docs/foundation.md` section 5.
+//!
+//! Meaning comes only from shape data (`kind`, `rtl`, `module`, `reason`)
+//! and page data (`module`, `level`); styles are carried for drawing only.
+
+mod decode;
+mod route;
+pub mod styles;
+pub mod xml;
+
+pub use decode::{compress, decompress};
+pub use route::{route, Rect, Term};
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use xml::Element;
+
+pub const SCHEMA: &str = "circus-diagram/1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    System,
+    Register,
+}
+
+impl Level {
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::System => "system",
+            Level::Register => "register",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Level> {
+        match s {
+            "system" => Some(Level::System),
+            "register" => Some(Level::Register),
+            _ => None,
+        }
+    }
+
+    /// Legal block kinds at this level, in documentation order.
+    pub fn kinds(self) -> &'static [Kind] {
+        use Kind::*;
+        match self {
+            Level::System => &[Module, Port, Sync, Omit],
+            Level::Register => &[Reg, Bar, Mux, Add, Alu, Logic, Mem, Port, Sync, Omit],
+        }
+    }
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Module,
+    Port,
+    Sync,
+    Omit,
+    Reg,
+    Bar,
+    Mux,
+    Add,
+    Alu,
+    Logic,
+    Mem,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 11] = [
+        Kind::Module,
+        Kind::Port,
+        Kind::Sync,
+        Kind::Omit,
+        Kind::Reg,
+        Kind::Bar,
+        Kind::Mux,
+        Kind::Add,
+        Kind::Alu,
+        Kind::Logic,
+        Kind::Mem,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Module => "module",
+            Kind::Port => "port",
+            Kind::Sync => "sync",
+            Kind::Omit => "omit",
+            Kind::Reg => "reg",
+            Kind::Bar => "bar",
+            Kind::Mux => "mux",
+            Kind::Add => "add",
+            Kind::Alu => "alu",
+            Kind::Logic => "logic",
+            Kind::Mem => "mem",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == s)
+    }
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The intent model: every loaded page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Diagrams {
+    pub schema: String,
+    pub pages: Vec<Page>,
+}
+
+impl Default for Diagrams {
+    fn default() -> Self {
+        Diagrams { schema: SCHEMA.to_string(), pages: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    pub file: String,
+    pub page: String,
+    pub page_id: String,
+    pub module: String,
+    pub level: Level,
+    pub width: f64,
+    pub height: f64,
+    pub blocks: Vec<Block>,
+    pub edges: Vec<DiagramEdge>,
+    pub omissions: Vec<Omission>,
+    pub decorations: Vec<Decoration>,
+}
+
+impl Page {
+    /// `file#page`, the key of this page in the bound model.
+    pub fn key(&self) -> String {
+        format!("{}#{}", self.file, self.page)
+    }
+
+    pub fn block(&self, id: &str) -> Option<&Block> {
+        self.blocks.iter().find(|b| b.id == id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub id: String,
+    pub kind: Kind,
+    pub label: String,
+    pub rtl: Vec<String>,
+    pub module: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Id of the enclosing group or container cell, if any.
+    pub parent: Option<String>,
+    pub style: BTreeMap<String, String>,
+}
+
+impl Block {
+    pub fn rect(&self) -> Rect {
+        Rect { x: self.x, y: self.y, w: self.w, h: self.h }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiagramEdge {
+    pub id: String,
+    pub source: String,
+    pub target: String,
+    pub rtl: Vec<String>,
+    /// Full routed polyline, source border to target border.
+    pub points: Vec<[f64; 2]>,
+    pub label: String,
+    #[serde(default)]
+    pub style: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Omission {
+    pub id: String,
+    pub rtl: Vec<String>,
+    pub reason: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default)]
+    pub w: f64,
+    #[serde(default)]
+    pub h: f64,
+    #[serde(default)]
+    pub style: BTreeMap<String, String>,
+}
+
+/// A shape or connector without Circus meaning. Shown, never checked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Decoration {
+    pub id: String,
+    pub label: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub style: BTreeMap<String, String>,
+    /// For connectors: the routed polyline. Empty for shapes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
+}
+
+/// A load-time rule violation, naming where it is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LoadError {
+    pub file: String,
+    pub page: Option<String>,
+    pub cell: Option<String>,
+    pub label: Option<String>,
+    pub message: String,
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.file)?;
+        if let Some(p) = &self.page {
+            write!(f, ": page \"{p}\"")?;
+        }
+        if let Some(c) = &self.cell {
+            write!(f, ": cell \"{c}\"")?;
+            if let Some(l) = self.label.as_deref().filter(|l| !l.is_empty()) {
+                write!(f, " (\"{l}\")")?;
+            }
+        }
+        write!(f, ": {}", self.message)
+    }
+}
+
+/// Data keys draw.io itself writes on shapes and pages. Accepted and ignored.
+pub const DRAWIO_KEYS: [&str; 5] = ["label", "tooltip", "placeholders", "link", "id"];
+/// Circus's shape data keys.
+pub const SHAPE_KEYS: [&str; 4] = ["kind", "rtl", "module", "reason"];
+/// Circus's page data keys.
+pub const PAGE_KEYS: [&str; 2] = ["module", "level"];
+
+/// Splits a draw.io style string (`rounded=0;whiteSpace=wrap;ellipse;`) into
+/// key/value pairs. A bare word such as `ellipse` is stored with an empty value.
+pub fn parse_style(style: &str) -> BTreeMap<String, String> {
+    style
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| match s.split_once('=') {
+            Some((k, v)) => (k.to_string(), v.to_string()),
+            None => (s.to_string(), String::new()),
+        })
+        .collect()
+}
+
+/// Splits `rtl` data into names, separated by whitespace or commas.
+pub fn split_names(s: &str) -> Vec<String> {
+    s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(String::from).collect()
+}
+
+/// Turns a draw.io label (possibly HTML) into plain text.
+pub fn plain_label(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    let mut tag = String::new();
+    for c in s.chars() {
+        match (in_tag, c) {
+            (false, '<') => {
+                in_tag = true;
+                tag.clear();
+            }
+            (true, '>') => {
+                in_tag = false;
+                let t = tag.trim_start_matches('/').to_ascii_lowercase();
+                if t.starts_with("br") || t.starts_with("div") || t.starts_with("p") {
+                    out.push(' ');
+                }
+            }
+            (true, c) => tag.push(c),
+            (false, c) => out.push(c),
+        }
+    }
+    let out = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Loads one draw.io file (`.drawio` XML or `.drawio.svg`). `file` is the
+/// path used in the model and in errors. Pages without any Circus data are
+/// skipped. Returns every load-time violation, sorted, when any is found.
+pub fn load(file: &str, text: &str) -> Result<Vec<Page>, Vec<LoadError>> {
+    let err = |m: String| vec![LoadError { file: file.to_string(), page: None, cell: None, label: None, message: m }];
+    let root = xml::parse(text).map_err(err)?;
+    let mxfile = match root.name.as_str() {
+        "svg" => {
+            let content = root.attr("content").ok_or_else(|| {
+                err("SVG file has no draw.io content attribute; export it from draw.io as an editable SVG (.drawio.svg)".into())
+            })?;
+            let content = content.trim();
+            let content = if content.starts_with('<') { content.to_string() } else { decompress(content).map_err(err)? };
+            xml::parse(&content).map_err(err)?
+        }
+        _ => root,
+    };
+    let raw_pages: Vec<(String, String, Element)> = match mxfile.name.as_str() {
+        "mxfile" => {
+            let mut v = Vec::new();
+            for (i, d) in mxfile.children.iter().filter(|c| c.name == "diagram").enumerate() {
+                let name = d.attr("name").map(String::from).unwrap_or_else(|| format!("Page-{}", i + 1));
+                let id = d.attr("id").map(String::from).unwrap_or_else(|| name.clone());
+                let model = match d.child("mxGraphModel") {
+                    Some(m) => m.clone(),
+                    None => {
+                        let text = d.text.trim();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let xml_text = decompress(text).map_err(|m| {
+                            vec![LoadError { file: file.into(), page: Some(name.clone()), cell: None, label: None, message: m }]
+                        })?;
+                        xml::parse(&xml_text).map_err(|m| {
+                            vec![LoadError { file: file.into(), page: Some(name.clone()), cell: None, label: None, message: m }]
+                        })?
+                    }
+                };
+                v.push((name, id, model));
+            }
+            v
+        }
+        "mxGraphModel" => vec![("Page-1".to_string(), "Page-1".to_string(), mxfile.clone())],
+        other => return Err(err(format!("not a draw.io file: root element is <{other}>, expected <mxfile>"))),
+    };
+
+    let mut pages = Vec::new();
+    let mut errors = Vec::new();
+    let mut names = BTreeSet::new();
+    for (name, id, model) in raw_pages {
+        if !names.insert(name.clone()) {
+            errors.push(LoadError {
+                file: file.into(),
+                page: Some(name.clone()),
+                cell: None,
+                label: None,
+                message: "two pages share this name; a page name is the diagram name, so rename one".into(),
+            });
+            continue;
+        }
+        match load_page(file, &name, &id, &model) {
+            Ok(Some(p)) => pages.push(p),
+            Ok(None) => {}
+            Err(mut e) => errors.append(&mut e),
+        }
+    }
+    if errors.is_empty() {
+        Ok(pages)
+    } else {
+        errors.sort();
+        errors.dedup();
+        Err(errors)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Cell {
+    id: String,
+    parent: Option<String>,
+    label: String,
+    /// Data attributes from an `<object>`/`<UserObject>` wrapper, in file order.
+    data: Vec<(String, String)>,
+    style: BTreeMap<String, String>,
+    vertex: bool,
+    edge: bool,
+    source: Option<String>,
+    target: Option<String>,
+    geo: Geo,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Geo {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    relative: bool,
+    source_point: Option<[f64; 2]>,
+    target_point: Option<[f64; 2]>,
+    points: Vec<[f64; 2]>,
+}
+
+fn f(el: &Element, key: &str) -> f64 {
+    el.attr(key).and_then(|v| v.parse().ok()).unwrap_or(0.0)
+}
+
+fn point(el: &Element) -> [f64; 2] {
+    [f(el, "x"), f(el, "y")]
+}
+
+fn geometry(cell: &Element) -> Geo {
+    let Some(g) = cell.children.iter().find(|c| c.name == "mxGeometry") else {
+        return Geo::default();
+    };
+    let mut geo = Geo {
+        x: f(g, "x"),
+        y: f(g, "y"),
+        w: f(g, "width"),
+        h: f(g, "height"),
+        relative: g.attr("relative") == Some("1"),
+        ..Default::default()
+    };
+    for c in &g.children {
+        match (c.name.as_str(), c.attr("as")) {
+            ("mxPoint", Some("sourcePoint")) => geo.source_point = Some(point(c)),
+            ("mxPoint", Some("targetPoint")) => geo.target_point = Some(point(c)),
+            ("Array", Some("points")) => geo.points = c.children.iter().filter(|p| p.name == "mxPoint").map(point).collect(),
+            _ => {}
+        }
+    }
+    geo
+}
+
+fn read_cells(model: &Element) -> Vec<Cell> {
+    let Some(root) = model.child("root") else {
+        return Vec::new();
+    };
+    let mut cells = Vec::new();
+    for el in &root.children {
+        let (wrapper, inner) = match el.name.as_str() {
+            "mxCell" => (None, el),
+            "object" | "UserObject" => match el.child("mxCell") {
+                Some(c) => (Some(el), c),
+                None => (Some(el), el),
+            },
+            _ => continue,
+        };
+        let id = wrapper.and_then(|w| w.attr("id")).or_else(|| inner.attr("id")).unwrap_or_default().to_string();
+        let label = match wrapper {
+            Some(w) => w.attr("label").unwrap_or_default(),
+            None => inner.attr("value").unwrap_or_default(),
+        };
+        let data = wrapper.map(|w| w.attrs.clone()).unwrap_or_default();
+        cells.push(Cell {
+            id,
+            parent: inner.attr("parent").map(String::from),
+            label: plain_label(label),
+            data,
+            style: parse_style(inner.attr("style").unwrap_or_default()),
+            vertex: inner.attr("vertex") == Some("1"),
+            edge: inner.attr("edge") == Some("1"),
+            source: inner.attr("source").map(String::from),
+            target: inner.attr("target").map(String::from),
+            geo: geometry(inner),
+        });
+    }
+    cells
+}
+
+struct PageCtx<'a> {
+    file: &'a str,
+    page: &'a str,
+    errors: Vec<LoadError>,
+}
+
+impl PageCtx<'_> {
+    fn error(&mut self, cell: Option<&Cell>, message: String) {
+        self.errors.push(LoadError {
+            file: self.file.to_string(),
+            page: Some(self.page.to_string()),
+            cell: cell.map(|c| c.id.clone()),
+            label: cell.map(|c| c.label.clone()),
+            message,
+        });
+    }
+}
+
+fn kinds_list(level: Level) -> String {
+    level.kinds().iter().map(|k| k.name()).collect::<Vec<_>>().join(", ")
+}
+
+fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<Option<Page>, Vec<LoadError>> {
+    let cells = read_cells(model);
+    let mut ctx = PageCtx { file, page: name, errors: Vec::new() };
+    let by_id: BTreeMap<&str, &Cell> = cells.iter().map(|c| (c.id.as_str(), c)).collect();
+
+    // The root cell has no parent; layers are its children.
+    let root_id = cells.iter().find(|c| c.parent.is_none()).map(|c| c.id.clone()).unwrap_or_else(|| "0".into());
+    let is_layer = |c: &Cell| c.parent.as_deref() == Some(root_id.as_str());
+
+    // Page data lives on the root cell's wrapper.
+    let mut module = None;
+    let mut level_text = None;
+    if let Some(root) = by_id.get(root_id.as_str()) {
+        for (k, v) in &root.data {
+            match k.as_str() {
+                "module" => module = Some(v.trim().to_string()).filter(|v| !v.is_empty()),
+                "level" => level_text = Some(v.trim().to_string()),
+                k if DRAWIO_KEYS.contains(&k) => {}
+                other => ctx.error(
+                    None,
+                    format!("unknown page data \"{other}\"; page data is only module and level (Edit Data with nothing selected)"),
+                ),
+            }
+        }
+    }
+    let any_kind = cells.iter().any(|c| c.data.iter().any(|(k, _)| k == "kind"));
+    if module.is_none() && level_text.is_none() && !any_kind && ctx.errors.is_empty() {
+        // A page with no Circus data at all, such as notes: not a diagram.
+        return Ok(None);
+    }
+    let level = match level_text.as_deref() {
+        Some(l) => match Level::parse(l) {
+            Some(l) => Some(l),
+            None => {
+                ctx.error(None, format!("page data level is \"{l}\"; legal levels: system, register"));
+                None
+            }
+        },
+        None => {
+            ctx.error(None, "page has no level data; set level to system or register (Edit Data with nothing selected)".into());
+            None
+        }
+    };
+    if module.is_none() {
+        ctx.error(None, "page has no module data; set module to the module this diagram describes (Edit Data with nothing selected)".into());
+    }
+
+    // Absolute positions: vertices inside groups or containers are relative to their parent.
+    let mut abs: BTreeMap<String, Rect> = BTreeMap::new();
+    fn origin(id: &str, by_id: &BTreeMap<&str, &Cell>, depth: usize) -> [f64; 2] {
+        match by_id.get(id) {
+            Some(c) if c.vertex && !c.geo.relative && depth < 64 => {
+                let o = c.parent.as_deref().map(|p| origin(p, by_id, depth + 1)).unwrap_or([0.0, 0.0]);
+                [o[0] + c.geo.x, o[1] + c.geo.y]
+            }
+            _ => [0.0, 0.0],
+        }
+    }
+    for c in &cells {
+        if c.vertex && !c.geo.relative {
+            let o = origin(&c.id, &by_id, 0);
+            abs.insert(c.id.clone(), Rect { x: o[0], y: o[1], w: c.geo.w, h: c.geo.h });
+        }
+    }
+
+    let mut blocks = Vec::new();
+    let mut omissions = Vec::new();
+    let mut decorations = Vec::new();
+    let mut edge_cells = Vec::new();
+    let mut edge_labels: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut ids = BTreeSet::new();
+
+    for c in &cells {
+        if c.id == root_id || is_layer(c) {
+            continue;
+        }
+        if !c.id.is_empty() && !ids.insert(c.id.clone()) {
+            ctx.error(Some(c), "two cells share this id".into());
+        }
+        // Data keys.
+        let mut data: BTreeMap<&str, &str> = BTreeMap::new();
+        for (k, v) in &c.data {
+            if DRAWIO_KEYS.contains(&k.as_str()) {
+                continue;
+            }
+            if SHAPE_KEYS.contains(&k.as_str()) {
+                data.insert(k, v);
+            } else {
+                ctx.error(Some(c), format!("unknown data key \"{k}\"; Circus reads kind, rtl, module and reason"));
+            }
+        }
+        if c.edge {
+            for k in ["kind", "module", "reason"] {
+                if data.contains_key(k) {
+                    ctx.error(Some(c), format!("a connector takes only rtl data, not {k}"));
+                }
+            }
+            edge_cells.push((c, data.get("rtl").map(|v| split_names(v)).unwrap_or_default()));
+            continue;
+        }
+        let parent_is_edge = c.parent.as_deref().and_then(|p| by_id.get(p)).is_some_and(|p| p.edge);
+        if parent_is_edge {
+            // An edge label.
+            if !data.is_empty() {
+                ctx.error(Some(c), "an edge label takes no Circus data; put rtl on the connector itself".into());
+            }
+            if !c.label.is_empty() {
+                edge_labels.entry(c.parent.clone().unwrap_or_default()).or_default().push(c.label.clone());
+            }
+            continue;
+        }
+        let rect = abs.get(&c.id).copied().unwrap_or(Rect { x: c.geo.x, y: c.geo.y, w: c.geo.w, h: c.geo.h });
+        let parent = c.parent.clone().filter(|p| p != &root_id && !by_id.get(p.as_str()).is_some_and(|p| is_layer(p)));
+        let Some(kind_text) = data.get("kind") else {
+            for k in ["rtl", "module", "reason"] {
+                if data.contains_key(k) {
+                    ctx.error(Some(c), format!("has {k} data but no kind; add kind (legal: {}) or remove {k}", level.map(kinds_list).unwrap_or_else(|| "see the page level".into())));
+                }
+            }
+            decorations.push(Decoration {
+                id: c.id.clone(),
+                label: c.label.clone(),
+                x: rect.x,
+                y: rect.y,
+                w: rect.w,
+                h: rect.h,
+                style: c.style.clone(),
+                points: Vec::new(),
+            });
+            continue;
+        };
+        let Some(kind) = Kind::parse(kind_text.trim()) else {
+            ctx.error(
+                Some(c),
+                format!("unknown kind \"{kind_text}\"; legal kinds: {}", level.map(kinds_list).unwrap_or_else(|| Kind::ALL.map(|k| k.name()).join(", "))),
+            );
+            continue;
+        };
+        if let Some(level) = level {
+            if !level.kinds().contains(&kind) {
+                ctx.error(Some(c), format!("kind {kind} is not legal on a {level} page; legal kinds: {}", kinds_list(level)));
+                continue;
+            }
+        }
+        let rtl = data.get("rtl").map(|v| split_names(v)).unwrap_or_default();
+        let module_data = data.get("module").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        if module_data.is_some() && !(level == Some(Level::System) && matches!(kind, Kind::Module | Kind::Sync)) {
+            ctx.error(Some(c), "module data applies only to blocks of kind module or sync on a system page".into());
+        }
+        if kind == Kind::Omit {
+            let reason = data.get("reason").map(|r| r.trim().to_string()).unwrap_or_default();
+            if rtl.is_empty() {
+                ctx.error(Some(c), "an omission needs rtl data naming what it omits".into());
+            }
+            if reason.is_empty() {
+                ctx.error(Some(c), "an omission needs reason data saying why".into());
+            }
+            omissions.push(Omission {
+                id: c.id.clone(),
+                rtl,
+                reason,
+                label: c.label.clone(),
+                x: rect.x,
+                y: rect.y,
+                w: rect.w,
+                h: rect.h,
+                style: c.style.clone(),
+            });
+            continue;
+        }
+        if data.contains_key("reason") {
+            ctx.error(Some(c), "reason data applies only to blocks of kind omit".into());
+        }
+        blocks.push(Block {
+            id: c.id.clone(),
+            kind,
+            label: c.label.clone(),
+            rtl,
+            module: module_data,
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            parent,
+            style: c.style.clone(),
+        });
+    }
+
+    let block_ids: BTreeSet<&str> = blocks.iter().map(|b| b.id.as_str()).collect();
+    let mut edges = Vec::new();
+    for (c, rtl) in edge_cells {
+        let src = c.source.as_deref().filter(|s| by_id.contains_key(s));
+        let dst = c.target.as_deref().filter(|s| by_id.contains_key(s));
+        let src_block = src.is_some_and(|s| block_ids.contains(s));
+        let dst_block = dst.is_some_and(|s| block_ids.contains(s));
+        // Waypoints are relative to the edge's parent.
+        let o = c.parent.as_deref().map(|p| origin(p, &by_id, 0)).unwrap_or([0.0, 0.0]);
+        let shift = |p: [f64; 2]| [p[0] + o[0], p[1] + o[1]];
+        let term = |glued: Option<&str>, free: Option<[f64; 2]>| match glued.and_then(|g| abs.get(g)) {
+            Some(r) => Some(Term::Shape(*r)),
+            None => free.map(|p| Term::Point(shift(p))),
+        };
+        let s_term = term(src, c.geo.source_point);
+        let t_term = term(dst, c.geo.target_point);
+        let waypoints: Vec<[f64; 2]> = c.geo.points.iter().map(|p| shift(*p)).collect();
+        let points = match (s_term, t_term) {
+            (Some(s), Some(t)) => route::route(&c.style, s, t, &waypoints),
+            _ => waypoints.clone(),
+        };
+        let mut label = c.label.clone();
+        if let Some(extra) = edge_labels.get(&c.id) {
+            for l in extra {
+                if !label.is_empty() {
+                    label.push(' ');
+                }
+                label.push_str(l);
+            }
+        }
+        if src_block && dst_block {
+            edges.push(DiagramEdge {
+                id: c.id.clone(),
+                source: src.unwrap_or_default().to_string(),
+                target: dst.unwrap_or_default().to_string(),
+                rtl,
+                points,
+                label,
+                style: c.style.clone(),
+            });
+            continue;
+        }
+        // A loose end lying on a block counts as touching it.
+        let on_block = |p: Option<[f64; 2]>| {
+            p.map(shift).is_some_and(|p| blocks.iter().any(|b| b.rect().contains(p)))
+        };
+        let loose_src = src.is_none();
+        let loose_dst = dst.is_none();
+        let touches = src_block || dst_block || (loose_src && on_block(c.geo.source_point)) || (loose_dst && on_block(c.geo.target_point));
+        if touches && (loose_src || loose_dst) {
+            let end = match (loose_src, loose_dst) {
+                (true, true) => "both ends are",
+                (true, false) => "its source end is",
+                _ => "its target end is",
+            };
+            let cell = Cell { label: label.clone(), ..c.clone() };
+            ctx.error(Some(&cell), format!("connector touches a block but {end} not glued; drag each end onto a block until it highlights"));
+            continue;
+        }
+        if !rtl.is_empty() {
+            let cell = Cell { label: label.clone(), ..c.clone() };
+            ctx.error(Some(&cell), "connector has rtl data but is not glued to a block at both ends".into());
+            continue;
+        }
+        decorations.push(Decoration {
+            id: c.id.clone(),
+            label,
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            style: c.style.clone(),
+            points,
+        });
+    }
+
+    if !ctx.errors.is_empty() {
+        return Err(ctx.errors);
+    }
+    let (Some(module), Some(level)) = (module, level) else {
+        unreachable!("missing page data is reported above")
+    };
+    // Page size: the bounding box of everything drawn.
+    let mut width: f64 = 0.0;
+    let mut height: f64 = 0.0;
+    let mut grow = |x: f64, y: f64| {
+        width = width.max(x);
+        height = height.max(y);
+    };
+    for b in &blocks {
+        grow(b.x + b.w, b.y + b.h);
+    }
+    for o in &omissions {
+        grow(o.x + o.w, o.y + o.h);
+    }
+    for d in &decorations {
+        grow(d.x + d.w, d.y + d.h);
+        for p in &d.points {
+            grow(p[0], p[1]);
+        }
+    }
+    for e in &edges {
+        for p in &e.points {
+            grow(p[0], p[1]);
+        }
+    }
+    let sort_key = |id: &str| id.to_string();
+    blocks.sort_by_key(|b| sort_key(&b.id));
+    edges.sort_by_key(|e| sort_key(&e.id));
+    omissions.sort_by_key(|o| sort_key(&o.id));
+    decorations.sort_by_key(|d| sort_key(&d.id));
+    Ok(Some(Page {
+        file: file.to_string(),
+        page: name.to_string(),
+        page_id: page_id.to_string(),
+        module,
+        level,
+        width,
+        height,
+        blocks,
+        edges,
+        omissions,
+        decorations,
+    }))
+}
+
+#[cfg(test)]
+mod tests;

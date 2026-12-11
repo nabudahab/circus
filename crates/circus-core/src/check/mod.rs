@@ -1,0 +1,287 @@
+//! The checker: binds every page to the implementation graph and reports
+//! static diagram-versus-RTL findings. Output contract: `circus-check/1` in
+//! `docs/contracts.md`; rules: `docs/foundation.md` section 8.
+//!
+//! Coverage (`undrawn`) is computed over every page of a module at one
+//! level, so checking a subset of pages reports the same findings for each
+//! selected page as a full run.
+
+pub(crate) mod register;
+pub(crate) mod system;
+
+use crate::bind::iface::InterfaceSet;
+use crate::bind::net::Nets;
+use crate::diagram::{Level, Page};
+use crate::graph::{ImplGraph, Source};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub const SCHEMA: &str = "circus-check/1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Rule {
+    Unbound,
+    Module,
+    Unconnected,
+    Undrawn,
+    Stage,
+    Direction,
+    Width,
+    Crossing,
+}
+
+impl Rule {
+    pub fn name(self) -> &'static str {
+        match self {
+            Rule::Unbound => "unbound",
+            Rule::Module => "module",
+            Rule::Unconnected => "unconnected",
+            Rule::Undrawn => "undrawn",
+            Rule::Stage => "stage",
+            Rule::Direction => "direction",
+            Rule::Width => "width",
+            Rule::Crossing => "crossing",
+        }
+    }
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A source line given as evidence.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SourceRef {
+    pub file: String,
+    pub line: u32,
+}
+
+impl From<&Source> for SourceRef {
+    fn from(s: &Source) -> Self {
+        SourceRef { file: s.file.clone(), line: s.line }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Finding {
+    pub file: String,
+    pub page: String,
+    /// Cell id of the block, edge or omission; empty for the page itself.
+    pub element: String,
+    pub rule: Rule,
+    pub message: String,
+    pub rtl: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceRef>,
+}
+
+/// A check that could not run, with the reason. Never counted as passed.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NotChecked {
+    pub file: String,
+    pub page: String,
+    /// Cell id, or empty when the whole page was not checked for `rule`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub element: String,
+    pub rule: Rule,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockBinding {
+    /// System level: the instance the block stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    /// System level: the module of that instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// Register level: bound signals and registers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<String>,
+    /// Register level: bound child instances.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instances: Vec<String>,
+    /// `port` blocks: ports of the page module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeBinding {
+    pub from: String,
+    pub to: String,
+    /// System level: each pair of ports the edge connects, source side first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<[String; 2]>,
+    /// True when the edge had no `rtl` data and the binder derived it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageBindings {
+    pub blocks: BTreeMap<String, BlockBinding>,
+    pub edges: BTreeMap<String, EdgeBinding>,
+    /// Omission id to the RTL names it resolves to.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub omissions: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub schema: String,
+    /// Keyed by `file#page`.
+    pub bindings: BTreeMap<String, PageBindings>,
+    pub findings: Vec<Finding>,
+    pub not_checked: Vec<NotChecked>,
+}
+
+impl Report {
+    /// Keeps only the pages whose `file#page` key is in `keys`.
+    pub fn retain_pages(&mut self, keys: &[String]) {
+        self.bindings.retain(|k, _| keys.contains(k));
+        self.findings.retain(|f| keys.contains(&format!("{}#{}", f.file, f.page)));
+        self.not_checked.retain(|n| keys.contains(&format!("{}#{}", n.file, n.page)));
+    }
+
+    /// The findings as text, one per line, then the checks that did not run.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for f in &self.findings {
+            let element = if f.element.is_empty() { String::new() } else { format!(" {}", f.element) };
+            out.push_str(&format!("{}#{}{}: {}: {}", f.file, f.page, element, f.rule, f.message));
+            if let Some(s) = &f.source {
+                out.push_str(&format!(" ({}:{})", s.file, s.line));
+            }
+            out.push('\n');
+        }
+        if !self.not_checked.is_empty() {
+            out.push_str(&format!("not checked ({}):\n", self.not_checked.len()));
+            for n in &self.not_checked {
+                let element = if n.element.is_empty() { String::new() } else { format!(" {}", n.element) };
+                out.push_str(&format!("  {}#{}{}: {}: {}\n", n.file, n.page, element, n.rule, n.reason));
+            }
+        }
+        let pages = self.bindings.len();
+        out.push_str(&format!(
+            "{} finding{} on {} page{}\n",
+            self.findings.len(),
+            if self.findings.len() == 1 { "" } else { "s" },
+            pages,
+            if pages == 1 { "" } else { "s" }
+        ));
+        out
+    }
+}
+
+/// Accumulates one page's results.
+pub(crate) struct Sink<'p> {
+    pub page: &'p Page,
+    pub bindings: PageBindings,
+    pub findings: Vec<Finding>,
+    pub not_checked: Vec<NotChecked>,
+}
+
+impl<'p> Sink<'p> {
+    fn new(page: &'p Page) -> Self {
+        Sink { page, bindings: PageBindings::default(), findings: Vec::new(), not_checked: Vec::new() }
+    }
+
+    pub fn finding(&mut self, element: &str, rule: Rule, message: String, rtl: Vec<String>, source: Option<&Source>) {
+        self.findings.push(Finding {
+            file: self.page.file.clone(),
+            page: self.page.page.clone(),
+            element: element.to_string(),
+            rule,
+            message,
+            rtl,
+            source: source.map(SourceRef::from),
+        });
+    }
+
+    pub fn not_checked(&mut self, element: &str, rule: Rule, reason: String) {
+        self.not_checked.push(NotChecked {
+            file: self.page.file.clone(),
+            page: self.page.page.clone(),
+            element: element.to_string(),
+            rule,
+            reason,
+        });
+    }
+
+    /// A label for messages: `"PC" (pc)` or just the id.
+    pub fn name(&self, id: &str) -> String {
+        match self.page.block(id) {
+            Some(b) if !b.label.is_empty() && b.label != id => format!("\"{}\" ({id})", b.label),
+            _ => id.to_string(),
+        }
+    }
+}
+
+/// Context shared by both levels.
+pub(crate) struct Ctx<'a> {
+    pub graph: &'a ImplGraph,
+    pub ifaces: &'a InterfaceSet,
+    pub nets: Nets,
+}
+
+/// Checks every page against the graph. `pages` should be every loaded page
+/// (coverage spans all pages of a module); filter the report afterwards with
+/// [`Report::retain_pages`] to show a subset.
+pub fn check(pages: &[Page], graph: &ImplGraph, ifaces: &InterfaceSet) -> Report {
+    let ctx = Ctx { graph, ifaces, nets: Nets::new(graph) };
+    let mut sorted: Vec<&Page> = pages.iter().collect();
+    sorted.sort_by(|a, b| (&a.file, &a.page).cmp(&(&b.file, &b.page)));
+
+    let mut report = Report { schema: SCHEMA.into(), bindings: BTreeMap::new(), findings: Vec::new(), not_checked: Vec::new() };
+    // Group pages by (module, level) for coverage.
+    let mut groups: BTreeMap<(String, Level), Vec<&Page>> = BTreeMap::new();
+    for p in &sorted {
+        groups.entry((p.module.clone(), p.level)).or_default().push(p);
+    }
+    for ((module, level), group) in groups {
+        let mut sinks: Vec<Sink> = group.iter().map(|p| Sink::new(*p)).collect();
+        match ctx.graph.modules.get(&module) {
+            None => {
+                let mut known: Vec<&String> = ctx.graph.modules.keys().collect();
+                known.sort();
+                let hint = crate::bind::net::suggest(&module, known.iter().copied());
+                for s in &mut sinks {
+                    s.finding(
+                        "",
+                        Rule::Unbound,
+                        format!(
+                            "page module {module} is not in this elaboration{}",
+                            if hint.is_empty() { String::new() } else { format!("; similar modules: {}", hint.join(", ")) }
+                        ),
+                        vec![module.clone()],
+                        None,
+                    );
+                }
+            }
+            Some(_) => match level {
+                Level::System => system::check(&ctx, &module, &mut sinks),
+                Level::Register => register::check(&ctx, &module, &mut sinks),
+            },
+        }
+        for s in sinks {
+            report.bindings.insert(s.page.key(), s.bindings);
+            report.findings.extend(s.findings);
+            report.not_checked.extend(s.not_checked);
+        }
+    }
+    report.findings.sort();
+    report.findings.dedup();
+    report.not_checked.sort();
+    report.not_checked.dedup();
+    report
+}
+
+#[cfg(test)]
+pub(crate) mod fixture;
+#[cfg(test)]
+pub(crate) mod tests;

@@ -1,0 +1,503 @@
+//! Each rule has a passing case and a case that reintroduces its mistake.
+
+use super::fixture::*;
+use super::*;
+use crate::diagram::{Kind, Level};
+
+fn run(pages: &[Page], graph: &ImplGraph) -> Report {
+    check(pages, graph, &InterfaceSet::default())
+}
+
+fn rules(r: &Report) -> Vec<(String, Rule)> {
+    r.findings.iter().map(|f| (f.element.clone(), f.rule)).collect()
+}
+
+fn has(r: &Report, element: &str, rule: Rule, text: &str) -> bool {
+    r.findings.iter().any(|f| f.element == element && f.rule == rule && f.message.contains(text))
+}
+
+fn show(r: &Report) -> String {
+    r.to_text()
+}
+
+// ---------------------------------------------------------------- register
+
+/// A small fetch/decode/execute datapath.
+fn core(variant: &str) -> M {
+    let mut m = M::new("core")
+        .input("clk", 1)
+        .input("clk2", 1)
+        .input("rst_n", 1)
+        .input("jump", 1)
+        .input("imm", 8)
+        .input("imem_rdata", 16)
+        .output("imem_addr", 8)
+        .output("out_y", 8)
+        .signal("pc_plus1", 8)
+        .signal("pc_next", 8)
+        .signal("dec", 8)
+        .reg("pc_q", &["pc_next"], "clk")
+        .comb("pc_plus1", &["pc_q"])
+        .comb("pc_next", &["pc_plus1", "jump", "imm"])
+        .reg("ifid_instr", &["imem_rdata"], "clk")
+        .comb("dec", &["ifid_instr"])
+        .reg("idex_a", &["dec"], if variant == "clk2" { "clk2" } else { "clk" })
+        .comb("out_y", &["idex_a"]);
+    if variant == "extra_reg" {
+        m = m.reg("pc_q2", &["pc_q"], "clk").comb("imem_addr", &["pc_q2"]);
+    } else {
+        m = m.comb("imem_addr", &["pc_q"]);
+    }
+    if variant == "dbg" {
+        m = m.reg("dbg_q", &["dec"], "clk");
+    }
+    m
+}
+
+pub(crate) fn core_graph(variant: &str) -> ImplGraph {
+    graph("core", vec![core(variant)])
+}
+
+const CORE_EDGES: [(&str, &str, &str, &str); 9] = [
+    ("e_next_pc", "next", "pc", "pc_next pc_q"),
+    ("e_pc_inc", "pc", "inc", "pc_q pc_plus1"),
+    ("e_inc_next", "inc", "next", "pc_plus1 pc_next"),
+    ("e_pc_imem", "pc", "imem", "pc_q imem_addr"),
+    ("e_imem_ifid", "imem", "ifid", "imem_rdata ifid_instr"),
+    ("e_ifid_dec", "ifid", "dec", "ifid_instr dec"),
+    ("e_dec_idex", "dec", "idex", "dec idex_a"),
+    ("e_idex_out", "idex", "out", "idex_a out_y"),
+    ("e_jmp_next", "jmp", "next", "jump pc_next"),
+];
+
+fn core_blocks() -> Vec<Block> {
+    vec![
+        block("jmp", Kind::Port, "jump imm", 0.0, 100.0),
+        block("next", Kind::Mux, "pc_next", 100.0, 100.0),
+        block("pc", Kind::Reg, "pc_q", 200.0, 100.0),
+        block("inc", Kind::Add, "pc_plus1", 300.0, 200.0),
+        block("imem", Kind::Port, "imem_addr imem_rdata", 400.0, 100.0),
+        block("ifid", Kind::Bar, "ifid_instr", 500.0, 0.0),
+        block("dec", Kind::Logic, "dec", 600.0, 100.0),
+        block("idex", Kind::Bar, "idex_a", 700.0, 0.0),
+        block("out", Kind::Port, "out_y", 800.0, 100.0),
+    ]
+}
+
+fn core_page(blocks: Vec<Block>, edges: &[(&str, &str, &str, &str)], omissions: Vec<Omission>) -> Page {
+    page("core", Level::Register, blocks, edges, omissions)
+}
+
+#[test]
+fn register_page_clean() {
+    let r = run(&[core_page(core_blocks(), &CORE_EDGES, vec![])], &core_graph(""));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    let b = &r.bindings["diagrams/core.drawio#core-register"];
+    assert_eq!(b.blocks["pc"].signals, ["pc_q"]);
+    assert_eq!(b.blocks["imem"].ports, ["imem_addr", "imem_rdata"]);
+    assert_eq!(b.edges["e_pc_imem"], EdgeBinding { from: "pc_q".into(), to: "imem_addr".into(), pairs: vec![], derived: false });
+    // Edges from ports have no clock domain: reported as not checked, never as passed.
+    assert!(r.not_checked.iter().any(|n| n.element == "e_jmp_next" && n.rule == Rule::Crossing));
+    assert!(!r.not_checked.iter().any(|n| n.rule == Rule::Stage));
+}
+
+#[test]
+fn register_unbound_name() {
+    let mut blocks = core_blocks();
+    blocks[2].rtl = vec!["pc_d".into()];
+    let r = run(&[core_page(blocks, &CORE_EDGES, vec![])], &core_graph(""));
+    assert!(has(&r, "pc", Rule::Unbound, "no signal, register or instance named pc_d; similar: pc_q"), "{}", show(&r));
+    // The register it should have bound is now undrawn.
+    assert!(has(&r, "", Rule::Undrawn, "register pc_q"), "{}", show(&r));
+}
+
+#[test]
+fn register_unbound_edge_endpoint() {
+    let mut edges = CORE_EDGES;
+    edges[3] = ("e_pc_imem", "pc", "imem", "pc_plus1 imem_addr");
+    let r = run(&[core_page(core_blocks(), &edges, vec![])], &core_graph(""));
+    assert!(has(&r, "e_pc_imem", Rule::Unbound, "pc_plus1 is not bound by the source block"), "{}", show(&r));
+}
+
+#[test]
+fn register_unconnected_after_extra_register() {
+    // An extra register between pc_q and imem_addr: the drawn edge no longer holds.
+    let r = run(&[core_page(core_blocks(), &CORE_EDGES, vec![])], &core_graph("extra_reg"));
+    assert!(has(&r, "e_pc_imem", Rule::Unconnected, "pc_q does not reach imem_addr within one clock cycle"), "{}", show(&r));
+    assert!(has(&r, "", Rule::Undrawn, "register pc_q2"), "{}", show(&r));
+    assert_eq!(r.findings.len(), 2, "{}", show(&r));
+}
+
+#[test]
+fn register_derived_edge() {
+    let mut edges = CORE_EDGES;
+    edges[2] = ("e_inc_next", "inc", "next", "");
+    let r = run(&[core_page(core_blocks(), &edges, vec![])], &core_graph(""));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    let e = &r.bindings["diagrams/core.drawio#core-register"].edges["e_inc_next"];
+    assert_eq!((e.from.as_str(), e.to.as_str(), e.derived), ("pc_plus1", "pc_next", true));
+    // Two signals on the port block reach pc_next: ambiguous, so unbound with the candidates.
+    edges[8] = ("e_jmp_next", "jmp", "next", "");
+    let r = run(&[core_page(core_blocks(), &edges, vec![])], &core_graph(""));
+    assert!(has(&r, "e_jmp_next", Rule::Unbound, "imm pc_next; jump pc_next"), "{}", show(&r));
+}
+
+#[test]
+fn register_undrawn_path() {
+    let edges: Vec<_> = CORE_EDGES.iter().copied().filter(|e| e.0 != "e_inc_next").collect();
+    let r = run(&[core_page(core_blocks(), &edges, vec![])], &core_graph(""));
+    assert_eq!(rules(&r), [("inc".to_string(), Rule::Undrawn)], "{}", show(&r));
+    assert!(has(&r, "inc", Rule::Undrawn, "pc_plus1 reaches pc_next within one cycle"));
+}
+
+#[test]
+fn register_undrawn_register_and_omission() {
+    let r = run(&[core_page(core_blocks(), &CORE_EDGES, vec![])], &core_graph("dbg"));
+    assert_eq!(rules(&r), [(String::new(), Rule::Undrawn)], "{}", show(&r));
+    let r = run(&[core_page(core_blocks(), &CORE_EDGES, vec![omission("n1", "dbg_*")])], &core_graph("dbg"));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    assert_eq!(r.bindings["diagrams/core.drawio#core-register"].omissions["n1"], ["dbg_q"]);
+    // An omission naming nothing is itself reported.
+    let r = run(&[core_page(core_blocks(), &CORE_EDGES, vec![omission("n1", "dbq_q")])], &core_graph(""));
+    assert!(has(&r, "n1", Rule::Unbound, "dbq_q"), "{}", show(&r));
+}
+
+#[test]
+fn register_coverage_spans_pages() {
+    // dbg_q drawn on a second page of the same module: covered.
+    let p1 = core_page(core_blocks(), &CORE_EDGES, vec![]);
+    let mut p2 = core_page(vec![block("dbg", Kind::Reg, "dbg_q", 0.0, 0.0)], &[], vec![]);
+    p2.page = "debug".into();
+    let r = run(&[p1.clone(), p2.clone()], &core_graph("dbg"));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    // Selecting one page gives that page's findings from the full run.
+    let mut sub = run(&[p1.clone(), p2], &core_graph("dbg"));
+    sub.retain_pages(&[p1.key()]);
+    assert_eq!(sub.bindings.len(), 1);
+}
+
+#[test]
+fn register_stage_comb_through_bar() {
+    // Moving the memory port past IF/ID: pc_q -> imem_addr now crosses the bar, but is combinational.
+    let mut blocks = core_blocks();
+    blocks[4].x = 540.0;
+    blocks[4].y = 300.0;
+    let r = run(&[core_page(blocks, &CORE_EDGES, vec![])], &core_graph(""));
+    assert!(has(&r, "e_pc_imem", Rule::Stage, "drawn through pipeline bar \"IFID\" (ifid)"), "{}", show(&r));
+}
+
+#[test]
+fn register_stage_register_not_drawn() {
+    // ID/EX drawn as logic: the RTL registers idex_a but the edge crosses no bar.
+    let mut blocks = core_blocks();
+    blocks[7] = block("idex", Kind::Logic, "idex_a", 700.0, 100.0);
+    let r = run(&[core_page(blocks, &CORE_EDGES, vec![])], &core_graph(""));
+    assert!(has(&r, "e_dec_idex", Rule::Stage, "the RTL registers idex_a from dec"), "{}", show(&r));
+}
+
+#[test]
+fn register_stage_not_checked_without_bars() {
+    let blocks: Vec<Block> =
+        core_blocks().into_iter().map(|mut b| {
+            if b.kind == Kind::Bar {
+                b.kind = Kind::Reg;
+            }
+            b
+        }).collect();
+    let r = run(&[core_page(blocks, &CORE_EDGES, vec![])], &core_graph(""));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    assert!(r.not_checked.iter().any(|n| n.rule == Rule::Stage && n.element.is_empty() && n.reason.contains("no blocks of kind bar")));
+}
+
+#[test]
+fn register_crossing() {
+    let r = run(&[core_page(core_blocks(), &CORE_EDGES, vec![])], &core_graph("clk2"));
+    assert!(has(&r, "e_dec_idex", Rule::Crossing, "dec (clock clk) reaches idex_a (clock clk2)"), "{}", show(&r));
+    // The same edge into a block of kind sync is allowed.
+    let mut blocks = core_blocks();
+    blocks[7].kind = Kind::Sync;
+    let r = run(&[core_page(blocks, &CORE_EDGES, vec![])], &core_graph("clk2"));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Crossing), "{}", show(&r));
+}
+
+#[test]
+fn unknown_page_module() {
+    let mut p = core_page(core_blocks(), &CORE_EDGES, vec![]);
+    p.module = "cor".into();
+    let r = run(&[p], &core_graph(""));
+    assert!(has(&r, "", Rule::Unbound, "page module cor is not in this elaboration; similar modules: core"), "{}", show(&r));
+}
+
+// ------------------------------------------------------------------ system
+
+pub(crate) fn soc_graph(variant: &str) -> ImplGraph {
+    let sync2 = M::new("sync2")
+        .input("clk", 1)
+        .input("rst_n", 1)
+        .input("d", 1)
+        .output("q", 1)
+        .reg("meta", &["d"], "clk")
+        .reg("q", &["meta"], "clk");
+    let core = M::new("core")
+        .input("clk", 1)
+        .input("rst_n", 1)
+        .input("btn", 1)
+        .output("dmem_valid", 1)
+        .input("dmem_ready", 1)
+        .output("dmem_addr", 16)
+        .input("dmem_rdata", 16)
+        .reg("r", &["btn", "dmem_ready", "dmem_rdata"], "clk")
+        .comb("dmem_valid", &["r"])
+        .comb("dmem_addr", &["r"]);
+    let mem = M::new("mem")
+        .input("clk", 1)
+        .input("s_valid", 1)
+        .port_out_or_in("s_ready", variant == "ready_in")
+        .input("s_addr", if variant == "narrow" { 8 } else { 16 })
+        .output("s_rdata", 16)
+        .output("led", 16)
+        .reg("q", &["s_valid", "s_addr"], "clk")
+        .comb("s_rdata", &["q"])
+        .comb("led", &["q"]);
+    let mem_clk: &[&str] = if variant == "clk2" { &["clk2"] } else { &["clk"] };
+    let s_valid: &[&str] = if variant == "swap" { &["btn_s"] } else { &["d_valid"] };
+    let mut soc = M::new("soc")
+        .input("clk", 1)
+        .input("clk2", 1)
+        .input("rst_n", 1)
+        .input("btn", 1)
+        .output("led", 16)
+        .inst("u_sync", "sync2", &[("clk", &["clk"]), ("rst_n", &["rst_n"]), ("d", &["btn"]), ("q", &["btn_s"])])
+        .inst(
+            "u_core",
+            "core",
+            &[
+                ("clk", &["clk"]),
+                ("rst_n", &["rst_n"]),
+                ("btn", &["btn_s"]),
+                ("dmem_valid", &["d_valid"]),
+                ("dmem_ready", &["d_ready"]),
+                ("dmem_addr", &["d_addr"]),
+                ("dmem_rdata", &["d_rdata"]),
+            ],
+        )
+        .inst(
+            "u_mem",
+            "mem",
+            &[
+                ("clk", mem_clk),
+                ("s_valid", s_valid),
+                ("s_ready", &["d_ready"]),
+                ("s_addr", &["d_addr"]),
+                ("s_rdata", &["d_rdata"]),
+                ("led", &["led"]),
+            ],
+        );
+    if variant == "extra" {
+        soc = soc.inst("u_extra", "sync2", &[("clk", &["clk"])]);
+    }
+    graph("soc", vec![sync2, core, mem, soc])
+}
+
+impl M {
+    fn port_out_or_in(self, name: &str, input: bool) -> Self {
+        if input {
+            self.input(name, 1)
+        } else {
+            self.output(name, 1)
+        }
+    }
+}
+
+const SOC_EDGES: [(&str, &str, &str, &str); 4] = [
+    ("e_btn", "btn", "sync", "btn u_sync.d"),
+    ("e_sync", "sync", "core", "u_sync.q u_core.btn"),
+    ("e_dmem", "core", "mem", "u_core.dmem u_mem.s"),
+    ("e_led", "mem", "led", "u_mem.led led"),
+];
+
+fn soc_blocks() -> Vec<Block> {
+    let mut sync = module_block("sync", "u_sync", "sync2", 100.0, 100.0);
+    sync.kind = Kind::Sync;
+    vec![
+        block("btn", Kind::Port, "btn", 0.0, 100.0),
+        sync,
+        module_block("core", "u_core", "core", 200.0, 100.0),
+        module_block("mem", "u_mem", "mem", 300.0, 100.0),
+        block("led", Kind::Port, "led", 400.0, 100.0),
+    ]
+}
+
+fn soc_page(blocks: Vec<Block>, edges: &[(&str, &str, &str, &str)], omissions: Vec<Omission>) -> Page {
+    page("soc", Level::System, blocks, edges, omissions)
+}
+
+fn clocks() -> Vec<Omission> {
+    vec![omission("n_clk", "clk rst_n")]
+}
+
+#[test]
+fn system_page_clean() {
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &soc_graph(""));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    let b = &r.bindings["diagrams/soc.drawio#soc-system"];
+    assert_eq!(b.blocks["core"].instance.as_deref(), Some("u_core"));
+    let e = &b.edges["e_dmem"];
+    assert_eq!((e.from.as_str(), e.to.as_str()), ("u_core.dmem", "u_mem.s"));
+    assert!(e.pairs.contains(&["u_core.dmem_valid".to_string(), "u_mem.s_valid".to_string()]));
+    // led is a page port: its clock domain is unknown.
+    assert!(r.not_checked.iter().any(|n| n.element == "e_led" && n.rule == Rule::Crossing));
+}
+
+#[test]
+fn system_module_mismatch() {
+    let mut blocks = soc_blocks();
+    blocks[3].module = Some("ram".into());
+    let r = run(&[soc_page(blocks, &SOC_EDGES, clocks())], &soc_graph(""));
+    assert_eq!(rules(&r), [("mem".to_string(), Rule::Module)], "{}", show(&r));
+    assert!(has(&r, "mem", Rule::Module, "has module ram, but u_mem is an instance of mem"));
+}
+
+#[test]
+fn system_unbound() {
+    let mut blocks = soc_blocks();
+    blocks[2].rtl = vec!["u_cpu".into()];
+    let r = run(&[soc_page(blocks, &SOC_EDGES, clocks())], &soc_graph(""));
+    assert!(has(&r, "core", Rule::Unbound, "soc has no instance u_cpu"), "{}", show(&r));
+    // An edge naming a bundle the module lacks.
+    let mut edges = SOC_EDGES;
+    edges[2] = ("e_dmem", "core", "mem", "u_core.imem u_mem.s");
+    let r = run(&[soc_page(soc_blocks(), &edges, clocks())], &soc_graph(""));
+    assert!(has(&r, "e_dmem", Rule::Unbound, "core has no bundle or port imem"), "{}", show(&r));
+}
+
+#[test]
+fn system_derived_edge() {
+    let mut edges = SOC_EDGES;
+    edges[1] = ("e_sync", "sync", "core", "");
+    edges[2] = ("e_dmem", "core", "mem", "");
+    let r = run(&[soc_page(soc_blocks(), &edges, clocks())], &soc_graph(""));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    let b = &r.bindings["diagrams/soc.drawio#soc-system"];
+    assert_eq!((b.edges["e_sync"].from.as_str(), b.edges["e_sync"].to.as_str()), ("u_sync.q", "u_core.btn"));
+    assert_eq!((b.edges["e_dmem"].from.as_str(), b.edges["e_dmem"].to.as_str()), ("u_core.dmem", "u_mem.s"));
+}
+
+#[test]
+fn system_unconnected_swapped_wire() {
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &soc_graph("swap"));
+    assert!(
+        has(&r, "e_dmem", Rule::Unconnected, "u_core.dmem_valid is on d_valid, u_mem.s_valid on btn_s"),
+        "{}",
+        show(&r)
+    );
+}
+
+#[test]
+fn system_unconnected_shape_mismatch() {
+    let mut edges = SOC_EDGES;
+    edges[2] = ("e_dmem", "core", "mem", "u_core.dmem u_mem.led");
+    let r = run(&[soc_page(soc_blocks(), &edges, clocks())], &soc_graph(""));
+    assert!(has(&r, "e_dmem", Rule::Unconnected, "u_core.dmem is a bundle of 4 signals, but u_mem.led is one port"), "{}", show(&r));
+}
+
+#[test]
+fn system_undrawn() {
+    // Without the clock omission, every clock and reset connection is undrawn.
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, vec![])], &soc_graph(""));
+    assert!(has(&r, "core", Rule::Undrawn, "port connection u_core.clk"), "{}", show(&r));
+    // A missing edge leaves its connections undrawn.
+    let edges: Vec<_> = SOC_EDGES.iter().copied().filter(|e| e.0 != "e_dmem").collect();
+    let r = run(&[soc_page(soc_blocks(), &edges, clocks())], &soc_graph(""));
+    assert!(has(&r, "core", Rule::Undrawn, "bundle u_core.dmem (dmem_addr, dmem_rdata, dmem_ready, dmem_valid)"), "{}", show(&r));
+    assert!(has(&r, "mem", Rule::Undrawn, "bundle u_mem.s"), "{}", show(&r));
+    // An undrawn instance, then omitted.
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &soc_graph("extra"));
+    assert_eq!(rules(&r), [(String::new(), Rule::Undrawn)], "{}", show(&r));
+    let mut om = clocks();
+    om.push(omission("n_x", "u_extra"));
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, om)], &soc_graph("extra"));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+}
+
+#[test]
+fn system_direction() {
+    let mut edges = SOC_EDGES;
+    edges[2] = ("e_dmem", "mem", "core", "u_mem.s u_core.dmem");
+    let r = run(&[soc_page(soc_blocks(), &edges, clocks())], &soc_graph(""));
+    assert!(has(&r, "e_dmem", Rule::Direction, "drawn from u_mem.s to u_core.dmem, but values flow the other way"), "{}", show(&r));
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &soc_graph("ready_in"));
+    assert!(has(&r, "e_dmem", Rule::Direction, "neither u_core.dmem_ready nor u_mem.s_ready drives"), "{}", show(&r));
+}
+
+#[test]
+fn system_width() {
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &soc_graph("narrow"));
+    assert_eq!(rules(&r), [("e_dmem".to_string(), Rule::Width)], "{}", show(&r));
+    assert!(has(&r, "e_dmem", Rule::Width, "u_core.dmem_addr is 16 bits, u_mem.s_addr is 8"));
+}
+
+#[test]
+fn system_crossing() {
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &soc_graph("clk2"));
+    assert!(has(&r, "e_dmem", Rule::Crossing, "u_core.dmem is clocked by clk and u_mem.s by clk2"), "{}", show(&r));
+    // Edges into and out of the sync block are never crossings.
+    assert!(!r.findings.iter().any(|f| f.element == "e_sync" || f.element == "e_btn"));
+}
+
+const IFACE: &str = r#"
+[[interface]]
+name = "bus"
+clock = "clk"
+reset = "rst_n"
+reset_active = "low"
+signal = [
+  { name = "valid", role = "valid", dir = "out", width = 1 },
+  { name = "ready", role = "ready", dir = "in", width = 1 },
+  { name = "addr", role = "data", dir = "out", width = ADDR },
+  { name = "rdata", role = "data", dir = "in", width = 16 },
+]
+[[bundle]]
+module = "core"
+name = "dmem"
+interface = "bus"
+side = "initiator"
+prefix = "dmem_"
+[[bundle]]
+module = "mem"
+name = "s"
+interface = "bus"
+side = "SIDE"
+prefix = "s_"
+"#;
+
+fn ifaces(addr: u32, side: &str) -> InterfaceSet {
+    let text = IFACE.replace("ADDR", &addr.to_string()).replace("SIDE", side);
+    InterfaceSet::parse([("if/bus.toml", text.as_str())]).unwrap()
+}
+
+#[test]
+fn system_declared_bundles() {
+    let pages = [soc_page(soc_blocks(), &SOC_EDGES, clocks())];
+    let r = check(&pages, &soc_graph(""), &ifaces(16, "target"));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    // The interface type says addr is 32 bits.
+    let r = check(&pages, &soc_graph(""), &ifaces(32, "target"));
+    assert!(has(&r, "e_dmem", Rule::Width, "u_core.dmem_addr is 16 bits, but interface bus declares addr as 32"), "{}", show(&r));
+    // Both ends declared as initiators.
+    let r = check(&pages, &soc_graph(""), &ifaces(16, "initiator"));
+    assert!(has(&r, "e_dmem", Rule::Direction, "u_mem.s_valid is an input, but the initiator side of interface bus makes valid an output"), "{}", show(&r));
+}
+
+#[test]
+fn json_is_sorted_and_stable() {
+    let pages = [soc_page(soc_blocks(), &SOC_EDGES, vec![])];
+    let a = serde_json::to_string(&run(&pages, &soc_graph("extra"))).unwrap();
+    let b = serde_json::to_string(&run(&pages, &soc_graph("extra"))).unwrap();
+    assert_eq!(a, b);
+    let r: Report = serde_json::from_str(&a).unwrap();
+    assert_eq!(r.schema, SCHEMA);
+    let mut sorted = r.findings.clone();
+    sorted.sort();
+    assert_eq!(sorted, r.findings);
+}

@@ -129,6 +129,72 @@ with its `kind` data preset and an empty `rtl`. Its styles use stock draw.io
 shapes (rectangle, trapezoid, hexagon, note) so files open in any draw.io. The
 style never carries meaning: the viewer draws each block from its `kind`.
 
+## Interface type files
+
+TOML files listed in `circus.toml` under `[interfaces] paths` (globs relative
+to the manifest; default none). They declare interface types and port
+bundles once for `check`, `draft` and `scaffold`. Unknown keys are rejected.
+
+```toml
+[[interface]]
+name = "mem"             # interface type name; scaffold writes `interface mem`
+clock = "clk"            # clock role: an input on both sides
+reset = "rst_n"          # reset role: an input on both sides
+reset_active = "low"     # low | high
+signal = [
+  { name = "valid", role = "valid", dir = "out", width = 1 },
+  { name = "ready", role = "ready", dir = "in",  width = 1 },
+  { name = "addr",  role = "data",  dir = "out", width = 32 },
+  { name = "rdata", role = "data",  dir = "in",  width = 32 },
+]
+
+[[bundle]]
+module = "core"          # the module whose ports form the bundle
+name = "dmem"            # the name diagrams use: u_core.dmem
+interface = "mem"
+side = "initiator"       # initiator | target
+prefix = "dmem_"         # plain ports dmem_valid, dmem_addr, ...
+```
+
+- `dir` is seen from the initiator: `out` is driven by the initiator, `in`
+  by the target. A target-side bundle has every direction reversed.
+- `role` is `data`, `valid` or `ready`. The testbench template holds
+  `valid` low on the bundles it drives.
+- A bundle without `prefix` is a SystemVerilog interface port named `name`
+  of the declared interface type.
+- A name used in an edge's `rtl` that is not a declared bundle is a single
+  port of that module.
+
+## Binding names
+
+`rtl` data holds names separated by spaces (or commas). What a name means
+depends on the page level and the block kind.
+
+| Element | `system` level | `register` level |
+| --- | --- | --- |
+| `module` or `sync` block | One instance of the page module (`u_core`) | (`sync` only) signals, registers or instances |
+| `port` block | Bundles or ports of the page module (`dmem`, `irq`) | Ports of the page module |
+| Other blocks | (not legal) | Signals, registers or instances; `*` matches any characters (`ifid_*`) |
+| Edge | Two endpoints, source first: `u_core.dmem u_xbar.m0`; an endpoint on a `port` block is the bundle alone (`dmem`) | Two signals, source first: `pc_q imem_addr` |
+| `omit` block | Instances, ports, bundles (`u_core.dmem`) | Signals, registers, instances |
+
+When an edge's `rtl` is left out, the binder derives it if exactly one
+candidate pair connects: at register level a signal of the source block that
+reaches a signal of the target block; at system level a bundle or port of the
+source block wired to one of the target block. Otherwise the edge is
+`unbound`, and the finding lists the candidates.
+
+At system level a bundle name (`dmem` in `u_core.dmem`) resolves, in order, to
+a bundle declared in an interface type file, a port of that name, or the ports
+named `dmem_*`. Two bundles pair their signals by the part after the prefix
+(`dmem_valid` with `m_valid`) and connect when each pair shares a net in the
+page module (`assign a = b;` joins two nets).
+
+At register level an edge holds when its source signal reaches its
+destination within one clock cycle: through combinational assignments and
+combinational paths through child instances, optionally ending at a
+register's D input (the register's clock and reset excluded).
+
 ## Bound model and findings (`circus-check/1`)
 
 ```json
@@ -136,26 +202,62 @@ style never carries meaning: the viewer draws each block from its `kind`.
   "schema": "circus-check/1",
   "bindings": {
     "diagrams/core.drawio#fetch": {
-      "blocks": { "pc": { "signals": ["pc_q"] } },
-      "edges":  { "e1": { "from": "pc_q", "to": "imem_addr" } }
+      "blocks": { "pc": { "signals": ["pc_q"] }, "imem": { "ports": ["imem_addr", "imem_rdata"] } },
+      "edges":  { "e1": { "from": "pc_q", "to": "imem_addr" },
+                  "e2": { "from": "pc_plus4", "to": "pc_q", "derived": true } },
+      "omissions": { "n1": ["u_debug"] }
     },
     "diagrams/soc.drawio#soc": {
       "blocks": { "core": { "instance": "u_core", "module": "core" } },
-      "edges":  { "e3": { "from": "u_core.dmem", "to": "u_xbar.m0" } }
+      "edges":  { "e3": { "from": "u_core.dmem", "to": "u_xbar.m",
+                          "pairs": [["u_core.dmem_valid", "u_xbar.m_valid"]] } }
     }
   },
   "findings": [
-    { "rule": "unconnected", "file": "diagrams/core.drawio", "page": "fetch",
-      "element": "e1", "message": "pc_q does not reach imem_addr within one cycle",
+    { "file": "diagrams/core.drawio", "page": "fetch", "element": "e1",
+      "rule": "unconnected", "message": "pc_q does not reach imem_addr within one clock cycle",
       "rtl": ["pc_q", "imem_addr"], "source": { "file": "rtl/core.sv", "line": 40 } }
   ],
-  "not_checked": [ { "rule": "stage", "page": "fetch", "reason": "no blocks of kind bar" } ]
+  "not_checked": [
+    { "file": "diagrams/core.drawio", "page": "fetch", "rule": "stage", "reason": "no blocks of kind bar on this page" },
+    { "file": "diagrams/soc.drawio", "page": "soc", "element": "e4", "rule": "crossing",
+      "reason": "gpio_out has no clock domain in the RTL" }
+  ]
 }
 ```
 
+- Block bindings carry `instance` and `module` (system blocks), `signals` and
+  `instances` (register blocks) or `ports` (`port` blocks); empty fields are
+  left out. An unbound element has no binding and an `unbound` finding.
+- Edge bindings carry `pairs` at system level (each connected port pair,
+  source side first) and `derived: true` when the edge had no `rtl` data.
+- `element` is a cell id, or empty for a finding about the page or the
+  module as a whole (an undrawn register or instance).
+- `not_checked` lists checks that could not run, with the cell id when the
+  reason is one element. They are never counted as passed.
+
 Rules: `unbound`, `module`, `unconnected`, `undrawn`, `stage`, `direction`,
 `width`, `crossing` (see `docs/foundation.md` section 8). Findings are sorted
-by file, page, element, rule.
+by file, page, element, rule, then message.
+
+Coverage (`undrawn`) spans every page of a module at one level: a register
+or instance drawn on any of them counts. A module-wide finding is reported on
+the first such page (by file, then page name), so `--diagram` shows each page
+exactly the findings it has in a full run. At register level a path counts
+as drawn when any edge joins its two blocks in that direction.
+
+`stage` compares each register-level edge with the pipeline bars it crosses
+left to right (top to bottom for a horizontal bar) or ends at: a drawn
+register boundary the RTL does not register, a register the drawing does not
+show (an edge into a block that is not `reg`, `mem` or `bar`), or more than
+one boundary on one edge. Edges crossing a bar backwards (bypass and
+feedback) are not compared. A page without bars is `not_checked`.
+
+`crossing` compares clock domains: at register level the clocks of the
+registers in each signal's combinational fan-in; at system level the nets on
+each instance's clock ports. An edge touching a `sync` block is never a
+crossing; an end with no clock (a port, or a module without registers) makes
+the edge `not_checked`.
 
 ## View bundle (`circus-view/1`)
 

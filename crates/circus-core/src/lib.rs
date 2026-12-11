@@ -10,3 +10,8 @@ pub mod graph;
 pub mod eval;
 pub mod trace;
 pub mod waves;
+pub mod diagram;
+pub mod bind;
+pub mod draft;
+pub mod scaffold;
+pub mod check;
