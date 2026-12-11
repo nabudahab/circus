@@ -99,8 +99,15 @@ fn basic_graph_header_and_ports() {
     check_ids(&g);
     let m = &g.modules["basic"];
     assert_eq!(m.source.as_ref().unwrap().file, "rtl/basic.sv");
-    assert_eq!(m.ports.len(), 18);
-    assert_eq!(m.ports[0].name, "clk");
+    // basic.sv declares 16 ports; they keep declaration order.
+    let names: Vec<_> = m.ports.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "clk", "rst_n", "srst", "en", "d", "sel", "a", "b", "q_async", "q_sync", "y_if", "y_case", "y_tern",
+            "y_assign", "y_part", "word",
+        ]
+    );
     assert_eq!(port_dir(m, "clk"), (Direction::In, 1));
     assert_eq!(port_dir(m, "d"), (Direction::In, 8));
     assert_eq!(port_dir(m, "sel"), (Direction::In, 2));
