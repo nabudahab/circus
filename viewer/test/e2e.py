@@ -33,10 +33,10 @@ def check(cond, msg):
 class Browser:
     """One Chrome with a page per view file; collects every page error."""
 
-    def __init__(self, pw, pages_dir):
+    def __init__(self, pw, pages_dir, theme="light"):
         self.dir = Path(pages_dir)
         self.browser = pw.chromium.launch(channel="chrome")
-        self.ctx = self.browser.new_context(viewport=VIEWPORT, color_scheme="light")
+        self.ctx = self.browser.new_context(viewport=VIEWPORT, color_scheme=theme)
         self.errors = []
 
     def open(self, name):
@@ -235,32 +235,33 @@ def clean_value(clean, path, time):
     return clean.evaluate("([p, t]) => window.circus.engine.values([p], t)[0]", [path, time])["value"]
 
 
-def trace_bug(br, clean, bug, expect):
-    """(d) Trace gpio_out back to the seeded line, choosing inputs that differ from the clean run."""
-    page = br.open(bug)
-    times = page.evaluate("window.circus.times")
-    first = None
-    for i, t in enumerate(times):
-        if page.evaluate("(t) => window.circus.engine.values(['soc.gpio_out'], t)[0].value", t) != clean_value(clean, "soc.gpio_out", t):
-            first = i
-            break
-    check(first is not None, f"{bug}: gpio_out never differs from the clean run")
-    check(times[first] == expect["start"], f"{bug}: gpio_out first differs at {times[first]}, want {expect['start']}")
+def first_difference(page, clean, path):
+    """The first cycle at which path differs from the clean run, or None."""
+    for i, t in enumerate(page.evaluate("window.circus.times")):
+        if page.evaluate("([p, t]) => window.circus.engine.values([p], t)[0].value", [path, t]) != clean_value(clean, path, t):
+            return i
+    return None
 
+
+def goto_cycle(page, n):
+    """Step to cycle n with the first-cycle button and the right arrow key."""
     page.click("#first")
     page.focus("#stage .stage")
-    for _ in range(first):
+    for _ in range(n):
         page.keyboard.press("ArrowRight")
-    check(cycle_of(page) == first, f"{bug}: stepped to {readout(page)!r}, want cycle {first}")
-    check(view_key(page) == SYSTEM, f"{bug}: not on the system page")
-    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
-    page.wait_for_selector("#trace-body .tr-head")
-    step = current_step(page)
-    check(step["path"] == "soc.gpio_out" and step["time"] == expect["start"], f"{bug}: first step is {step['path']} @{step['time']}")
+    check(cycle_of(page) == n, f"stepped to {readout(page)!r}, want cycle {n}")
 
+
+def walk_back(page, clean, until=None):
+    """Follow the trace back from its current step: at each step click the
+    "step back" button of the first input whose value differs from the clean
+    run (a register's held conditions first, then its inputs), until no input
+    differs or the step's path is `until`. Returns the steps and the first
+    u_core path shown on the datapath."""
+    step = current_step(page)
     walk = [step]
     entered = None
-    while True:
+    while step["path"] != until:
         cands = [("held", i) for i in (step.get("held") or {}).get("inputs", [])] + [("inputs", i) for i in step.get("inputs") or []]
         pick = next(((w, i) for w, i in cands if clean_value(clean, i["path"], i["time"]) != i["value"]), None)
         if not pick:
@@ -269,17 +270,34 @@ def trace_bug(br, clean, bug, expect):
         scope = "#trace-body .held-box ul.inputs" if where == "held" else "#trace-body > ul.inputs"
         title = f"Step back to {inp['path']} at {inp['time']}"
         buttons = page.locator(f'{scope} button.step-back[title="{title}"]')
-        check(buttons.count() >= 1, f"{bug}: no step-back button for {inp['path']} @{inp['time']} in {where}")
+        check(buttons.count() >= 1, f"no step-back button for {inp['path']} @{inp['time']} in {where}")
         n = len(walk)
         buttons.first.click()
         page.wait_for_function("(n) => window.circus.trail.length === n + 1", arg=n)
         step = current_step(page)
-        check(step["path"] == inp["path"], f"{bug}: stepped to {step['path']}, clicked {inp['path']}")
+        check(step["path"] == inp["path"], f"stepped to {step['path']}, clicked {inp['path']}")
         walk.append(step)
         if entered is None and step["path"].startswith("soc.u_core.") and view_key(page) == DATAPATH:
             entered = step["path"]
-        check(len(walk) < 60, f"{bug}: trace did not end within 60 steps")
+        check(len(walk) < 60, "trace did not end within 60 steps")
+    return walk, entered
 
+
+def trace_bug(br, clean, bug, expect):
+    """(d) Trace gpio_out back to the seeded line, choosing inputs that differ from the clean run."""
+    page = br.open(bug)
+    first = first_difference(page, clean, "soc.gpio_out")
+    check(first is not None, f"{bug}: gpio_out never differs from the clean run")
+    start = page.evaluate("window.circus.times")[first]
+    check(start == expect["start"], f"{bug}: gpio_out first differs at {start}, want {expect['start']}")
+    goto_cycle(page, first)
+    check(view_key(page) == SYSTEM, f"{bug}: not on the system page")
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    step = current_step(page)
+    check(step["path"] == "soc.gpio_out" and step["time"] == expect["start"], f"{bug}: first step is {step['path']} @{step['time']}")
+
+    walk, entered = walk_back(page, clean)
     last = walk[-1]
     for k, v in expect["last"].items():
         got = last.get(k) if k != "reset" else (last.get("load") or {}).get("reset")
@@ -294,6 +312,12 @@ def trace_bug(br, clean, bug, expect):
     hit = page.locator("#source-body .src-line.hit")
     check(hit.count() == 1, f"{bug}: {hit.count()} highlighted source lines")
     check(hit.locator(".ln").inner_text() == str(expect["line"]), f"{bug}: highlighted line is {hit.locator('.ln').inner_text()}")
+    shown = page.evaluate("""() => {
+      const r = document.querySelector('#source-body .src-line.hit').getBoundingClientRect();
+      const b = document.querySelector('#source-body .src-code').getBoundingClientRect();
+      return r.top >= b.top && r.bottom <= b.bottom;
+    }""")
+    check(shown, f"{bug}: the highlighted source line is scrolled out of view")
     code = hit.locator(".code").inner_text()
     check(expect["code"] in code, f"{bug}: highlighted line {code!r} lacks {expect['code']!r}")
     if expect.get("reset"):
