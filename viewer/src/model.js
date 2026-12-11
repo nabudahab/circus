@@ -116,6 +116,21 @@ export class Design {
     return { from: e.from ? this.resolve(inst, e.from) : [], to: e.to ? this.resolve(inst, e.to) : [] };
   }
 
+  // The port pairs the RTL connects for a system-level edge, as full paths
+  // ([[from, to]], source side first). A bound system edge without `pairs`
+  // connects none (the bundle leaves empty fields out). Null at register level.
+  edgePairs(page, inst, edgeId) {
+    const e = this.binding(page).edges[edgeId];
+    if (!e || page.level !== 'system' || !e.from || !e.to) return null;
+    return (e.pairs || []).map(([a, b]) => [inst + '.' + a, inst + '.' + b]);
+  }
+
+  // The `from` paths of an edge that the RTL connects, or null when unknown.
+  connectedFrom(page, inst, edgeId) {
+    const pairs = this.edgePairs(page, inst, edgeId);
+    return pairs ? new Set(pairs.map((p) => p[0])) : null;
+  }
+
   indexView(view) {
     const add = (path, entry) => {
       if (!this.index.has(path)) this.index.set(path, []);

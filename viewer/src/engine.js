@@ -31,6 +31,12 @@ export class Engine {
   edges(clockPath, start, end) { return JSON.parse(this.timed('edges', [clockPath, start, end], [1, 2])).map(Number); }
   values(paths, time) { return JSON.parse(this.timed('values', [JSON.stringify(paths), time], [1])); }
   trace(path, time) { return JSON.parse(this.timed('trace', [path, time], [1])); }
+  // { last, next, missing } around a time, or null when the session has no such call.
+  changes(path, time) {
+    if (typeof this.session.changes !== 'function') return null;
+    const c = JSON.parse(this.timed('changes', [path, time], [1]));
+    return { ...c, last: c.last === null ? null : Number(c.last), next: c.next === null ? null : Number(c.next) };
+  }
 }
 
 // Errors thrown by wasm-bindgen are strings or Error objects.

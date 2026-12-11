@@ -30,21 +30,26 @@
 </header>
 <div id="status" class="status" role="status"></div>
 <div class="main">
-  <aside class="side">
+  <aside class="side" aria-label="Pages and findings">
+    <button type="button" id="collapse-side" class="icon collapse" aria-controls="side-panels" aria-expanded="true">‹</button>
+    <div id="side-panels" class="side-panels">
     <section class="panel">
       <h2>Pages</h2>
       <ul id="pages" class="pages"></ul>
     </section>
     <section class="panel findings-panel">
-      <h2>Findings <span id="findings-count" class="count">0</span></h2>
+      <h2>Findings <span id="findings-count" class="count">0</span> <span id="not-checked-count" class="nc-count" hidden></span></h2>
       <div id="findings" class="findings"></div>
     </section>
+    </div>
+    <div id="resize-side" class="resize" role="separator" aria-orientation="vertical" aria-label="Resize pages and findings" tabindex="0"></div>
   </aside>
   <section class="canvas">
     <div class="canvas-head">
       <div id="page-head" class="page-head"></div>
       <div id="stage-controls"></div>
     </div>
+    <div id="time-note" class="time-note" role="status" hidden></div>
     <div id="stage" class="stage-host"></div>
     <div class="wave-hint">
       <p><strong>No waveform open.</strong> Open the testbench's VCD, FST or GHW file, or drop it on the page, to play the run on this diagram.</p>
@@ -54,19 +59,23 @@
       <span class="lg lg-lit">changed this cycle</span>
       <span class="lg lg-trace">trace</span>
       <span class="lg lg-reset">reset branch</span>
-      <span class="lg lg-x">x / z</span>
+      <span class="lg lg-x" title="Shown as the waveform records them. A two-state simulator records no x or z.">x / z (as recorded)</span>
       <span class="lg lg-nd">no data</span>
     </div>
   </section>
-  <aside class="inspect">
+  <aside class="inspect" aria-label="Trace and source">
+    <div id="resize-inspect" class="resize" role="separator" aria-orientation="vertical" aria-label="Resize trace and source" tabindex="0"></div>
+    <button type="button" id="collapse-inspect" class="icon collapse" aria-controls="inspect-panels" aria-expanded="true">›</button>
+    <div id="inspect-panels" class="inspect-panels">
     <section class="panel trace-panel">
       <h2>Trace</h2>
       <div id="trace-body"></div>
     </section>
     <section class="panel source-panel">
-      <h2>Source</h2>
+      <h2>Source <button type="button" id="source-expand" class="link small" aria-pressed="false" title="Give the source the whole column">Expand</button></h2>
       <div id="source-body"></div>
     </section>
+    </div>
   </aside>
 </div>
 <div class="drop-overlay" aria-hidden="true"><div>Drop the waveform to open it</div></div>
