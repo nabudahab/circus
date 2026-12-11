@@ -1,0 +1,747 @@
+//! System level: blocks bind instances of the page module, `port` blocks
+//! bind its ports and bundles, and an edge binds two port bundles that
+//! connect through wiring in the page module.
+//!
+//! A bundle name resolves, in order, to a bundle declared in an interface
+//! type file, a single port of that name, or the ports named `<name>_*`
+//! (signals matched by the part after the prefix).
+
+use super::register::similar;
+use super::{BlockBinding, Ctx, EdgeBinding, Rule, Sink};
+use crate::bind::iface::{BundleDecl, Side, SignalDir};
+use crate::bind::net::{suggest, ModNet};
+use crate::diagram::Kind;
+use crate::graph::{Direction, Module};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// An instance in the page module and its module.
+    Inst(String, String),
+    /// The page module itself (a `port` block).
+    Page,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct UPort {
+    /// Signal name inside the bundle (the part after the prefix).
+    pub key: String,
+    pub port: String,
+    pub dir: Direction,
+    pub width: u32,
+    /// Alias roots of the page-module nets on this port.
+    pub nets: BTreeSet<String>,
+    /// Interface type's expectation for declared bundles: (driven by this side, width).
+    expect: Option<(bool, u32)>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Unit {
+    pub display: String,
+    pub owner: Owner,
+    pub decl: Option<BundleDecl>,
+    pub single: bool,
+    pub ports: Vec<UPort>,
+}
+
+impl Unit {
+    /// Whether this port drives the page-module net it is on.
+    pub fn drives(&self, p: &UPort) -> Option<bool> {
+        match (p.dir, &self.owner) {
+            (Direction::Inout, _) => None,
+            (Direction::Out, Owner::Inst(..)) | (Direction::In, Owner::Page) => Some(true),
+            _ => Some(false),
+        }
+    }
+
+    /// Initiator or target, as seen from inside the page module.
+    pub fn role(&self) -> Option<Side> {
+        if let Some(d) = &self.decl {
+            return Some(match self.owner {
+                Owner::Inst(..) => d.side,
+                Owner::Page => d.side.other(),
+            });
+        }
+        let valid = self.ports.iter().find(|p| p.key == "valid")?;
+        self.drives(valid).map(|d| if d { Side::Initiator } else { Side::Target })
+    }
+
+    fn full(&self, p: &UPort) -> String {
+        match &self.owner {
+            Owner::Inst(i, _) => format!("{i}.{}", p.port),
+            Owner::Page => p.port.clone(),
+        }
+    }
+}
+
+pub(crate) struct SysCtx<'a> {
+    pub ctx: &'a Ctx<'a>,
+    pub module: &'a str,
+    pub m: &'a Module,
+    pub net: &'a ModNet,
+}
+
+impl SysCtx<'_> {
+    fn module_def<'s>(&'s self, owner: &'s Owner) -> Result<(&'s str, &'s Module), String> {
+        match owner {
+            Owner::Page => Ok((self.module, self.m)),
+            Owner::Inst(_, mname) => self
+                .ctx
+                .graph
+                .modules
+                .get(mname)
+                .map(|md| (mname.as_str(), md))
+                .ok_or_else(|| format!("module {mname} is not in this elaboration")),
+        }
+    }
+
+    fn nets_of(&self, owner: &Owner, port: &str) -> BTreeSet<String> {
+        match owner {
+            Owner::Page => [self.net.root(port).to_string()].into_iter().collect(),
+            Owner::Inst(i, _) => self
+                .m
+                .instance(i)
+                .and_then(|inst| inst.connections.iter().find(|c| c.port == port))
+                .map(|c| c.sources.iter().map(|s| self.net.root(s).to_string()).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Resolves a bundle or port name on `owner`.
+    pub fn unit(&self, owner: &Owner, name: &str) -> Result<Unit, String> {
+        let (mname, md) = self.module_def(owner)?;
+        let display = match owner {
+            Owner::Inst(i, _) => format!("{i}.{name}"),
+            Owner::Page => name.to_string(),
+        };
+        let mk = |key: &str, pname: &str, expect: Option<(bool, u32)>| -> Option<UPort> {
+            let p = md.ports.iter().find(|p| p.name == pname)?;
+            Some(UPort {
+                key: key.to_string(),
+                port: pname.to_string(),
+                dir: p.dir,
+                width: p.width,
+                nets: self.nets_of(owner, pname),
+                expect,
+            })
+        };
+        if let Some(decl) = self.ctx.ifaces.bundle(mname, name) {
+            let iface = self.ctx.ifaces.interface_of(decl);
+            let Some(prefix) = &decl.prefix else {
+                let port = mk(name, name, None)
+                    .ok_or_else(|| format!("bundle {mname}.{name} is an interface port, but {mname} has no port {name}"))?;
+                return Ok(Unit { display, owner: owner.clone(), decl: Some(decl.clone()), single: true, ports: vec![port] });
+            };
+            let mut ports = Vec::new();
+            let mut missing = Vec::new();
+            for s in &iface.signals {
+                let driven_by_initiator = s.dir == SignalDir::Out;
+                let drives = driven_by_initiator == (decl.side == Side::Initiator);
+                match mk(&s.name, &format!("{prefix}{}", s.name), Some((drives, s.width))) {
+                    Some(p) => ports.push(p),
+                    None => missing.push(format!("{prefix}{}", s.name)),
+                }
+            }
+            if !missing.is_empty() {
+                return Err(format!(
+                    "bundle {mname}.{name} (interface {}) needs port{} {} that {mname} does not have",
+                    decl.interface,
+                    if missing.len() == 1 { "" } else { "s" },
+                    missing.join(", ")
+                ));
+            }
+            return Ok(Unit { display, owner: owner.clone(), decl: Some(decl.clone()), single: false, ports });
+        }
+        if let Some(p) = mk(name, name, None) {
+            return Ok(Unit { display, owner: owner.clone(), decl: None, single: true, ports: vec![p] });
+        }
+        let prefix = format!("{name}_");
+        let ports: Vec<UPort> = md
+            .ports
+            .iter()
+            .filter_map(|p| p.name.strip_prefix(&prefix).and_then(|k| mk(k, &p.name, None)))
+            .collect();
+        if !ports.is_empty() {
+            return Ok(Unit { display, owner: owner.clone(), decl: None, single: false, ports });
+        }
+        let names = unit_names(self.ctx, mname, md);
+        let hint = suggest(name, names.iter());
+        Err(format!(
+            "{mname} has no bundle or port {name}{}",
+            if hint.is_empty() { format!("; its bundles and ports: {}", names.join(", ")) } else { similar(&hint) }
+        ))
+    }
+}
+
+/// The bundle and port names of a module, for candidates and drafts: declared
+/// bundles, then `<prefix>_*` groups of two or more ports, then single ports.
+pub(crate) fn unit_names(ctx: &Ctx, mname: &str, md: &Module) -> Vec<String> {
+    unit_groups(ctx.ifaces, mname, md).into_iter().map(|(n, _)| n).collect()
+}
+
+/// Each bundle or single port of a module with the ports it holds.
+pub(crate) fn unit_groups(ifaces: &crate::bind::iface::InterfaceSet, mname: &str, md: &Module) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    for b in ifaces.bundles_of(mname) {
+        let ports: Vec<String> = match &b.prefix {
+            Some(p) => ifaces
+                .interface_of(b)
+                .signals
+                .iter()
+                .map(|s| format!("{p}{}", s.name))
+                .filter(|n| md.ports.iter().any(|q| &q.name == n))
+                .collect(),
+            None => md.ports.iter().filter(|q| q.name == b.name).map(|q| q.name.clone()).collect(),
+        };
+        taken.extend(ports.iter().cloned());
+        out.push((b.name.clone(), ports));
+    }
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in &md.ports {
+        if taken.contains(&p.name) {
+            continue;
+        }
+        if let Some((prefix, _)) = p.name.split_once('_') {
+            groups.entry(prefix.to_string()).or_default().push(p.name.clone());
+        }
+    }
+    let mut prefixed: BTreeSet<String> = BTreeSet::new();
+    for (prefix, ports) in groups {
+        // A group needs two ports, and the prefix must not itself be a port.
+        if ports.len() >= 2 && !md.ports.iter().any(|q| q.name == prefix) {
+            prefixed.extend(ports.iter().cloned());
+            out.push((prefix, ports));
+        }
+    }
+    for p in &md.ports {
+        if !taken.contains(&p.name) && !prefixed.contains(&p.name) {
+            out.push((p.name.clone(), vec![p.name.clone()]));
+        }
+    }
+    out
+}
+
+pub(crate) type Pairs<'u> = Vec<(&'u UPort, &'u UPort)>;
+
+/// Pairs the ports of two units by signal name. Errors when the shapes differ.
+pub(crate) fn pair<'u>(a: &'u Unit, b: &'u Unit) -> Result<(Pairs<'u>, Vec<String>), String> {
+    if a.single || b.single || a.ports.len() == 1 || b.ports.len() == 1 {
+        if a.ports.len() == 1 && b.ports.len() == 1 {
+            return Ok((vec![(&a.ports[0], &b.ports[0])], vec![]));
+        }
+        let (bundle, one) = if a.ports.len() > 1 { (a, b) } else { (b, a) };
+        return Err(format!("{} is a bundle of {} signals, but {} is one port", bundle.display, bundle.ports.len(), one.display));
+    }
+    let mut pairs = Vec::new();
+    let mut missing = Vec::new();
+    let keys: BTreeSet<&str> = a.ports.iter().chain(b.ports.iter()).map(|p| p.key.as_str()).collect();
+    for k in keys {
+        match (a.ports.iter().find(|p| p.key == k), b.ports.iter().find(|p| p.key == k)) {
+            (Some(x), Some(y)) => pairs.push((x, y)),
+            (Some(x), None) => missing.push(format!("{} has no signal matching {}", b.display, a.full(x))),
+            (None, Some(y)) => missing.push(format!("{} has no signal matching {}", a.display, b.full(y))),
+            (None, None) => {}
+        }
+    }
+    Ok((pairs, missing))
+}
+
+pub(crate) fn wired(a: &UPort, b: &UPort) -> bool {
+    !a.nets.is_disjoint(&b.nets)
+}
+
+/// True when the edge is drawn against the flow its ports declare.
+pub(crate) fn reversed(src: &Unit, dst: &Unit, pairs: &Pairs) -> bool {
+    if let (Some(rs), Some(rd)) = (src.role(), dst.role()) {
+        return rs == Side::Target && rd == Side::Initiator;
+    }
+    if pairs.len() == 1 {
+        let (a, b) = pairs[0];
+        return src.drives(a) == Some(false) && dst.drives(b) == Some(true);
+    }
+    false
+}
+
+fn nets_text(n: &BTreeSet<String>) -> String {
+    if n.is_empty() {
+        "nothing".into()
+    } else {
+        n.iter().cloned().collect::<Vec<_>>().join(", ")
+    }
+}
+
+struct EndPoint {
+    owner: Owner,
+    /// Units a port block stands for; empty for instance blocks.
+    units: Vec<Unit>,
+    kind: Kind,
+}
+
+#[derive(Default)]
+struct Coverage {
+    /// Instance to the block that draws it, per page index.
+    drawn: BTreeMap<String, (usize, String)>,
+    edge_ports: BTreeSet<(String, String)>,
+    omitted_instances: BTreeSet<String>,
+    omitted_ports: BTreeSet<(String, String)>,
+    omitted_nets: BTreeSet<String>,
+}
+
+pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
+    let m = &ctx.graph.modules[module];
+    let Some(net) = ctx.nets.get(module) else {
+        for s in sinks.iter_mut() {
+            s.not_checked("", Rule::Unconnected, format!("module {module} instantiates itself; it was not analysed"));
+        }
+        return;
+    };
+    let sc = SysCtx { ctx, module, m, net };
+    let mut cov = Coverage::default();
+    for (pi, sink) in sinks.iter_mut().enumerate() {
+        check_page(&sc, pi, sink, &mut cov);
+    }
+    undrawn(&sc, sinks, &cov);
+}
+
+fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
+    let page = sink.page;
+    let mut ends: BTreeMap<String, EndPoint> = BTreeMap::new();
+    for b in &page.blocks {
+        match b.kind {
+            Kind::Module | Kind::Sync => {
+                let insts: Vec<&String> = sc.m.instances.iter().map(|i| &i.name).collect();
+                let cands = |module: Option<&String>| -> String {
+                    let list: Vec<&str> = sc
+                        .m
+                        .instances
+                        .iter()
+                        .filter(|i| module.map_or(true, |mm| &i.module == mm))
+                        .map(|i| i.name.as_str())
+                        .collect();
+                    if list.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; instances{}: {}", module.map(|mm| format!(" of {mm}")).unwrap_or_default(), list.join(", "))
+                    }
+                };
+                if b.rtl.len() != 1 {
+                    let what = if b.rtl.is_empty() { "has no rtl data".to_string() } else { format!("names {} instances", b.rtl.len()) };
+                    sink.finding(
+                        &b.id,
+                        Rule::Unbound,
+                        format!("{} {what}; a system block binds one instance of {}{}", sink.name(&b.id), sc.module, cands(b.module.as_ref())),
+                        b.rtl.clone(),
+                        None,
+                    );
+                    continue;
+                }
+                let name = &b.rtl[0];
+                let Some(inst) = sc.m.instance(name) else {
+                    let hint = suggest(name, insts.iter().copied());
+                    let rest = if hint.is_empty() { cands(None) } else { similar(&hint) };
+                    sink.finding(
+                        &b.id,
+                        Rule::Unbound,
+                        format!("{}: {} has no instance {name}{rest}", sink.name(&b.id), sc.module),
+                        vec![name.clone()],
+                        None,
+                    );
+                    continue;
+                };
+                if let Some(mm) = &b.module {
+                    if mm != &inst.module {
+                        sink.finding(
+                            &b.id,
+                            Rule::Module,
+                            format!("{} has module {mm}, but {name} is an instance of {}", sink.name(&b.id), inst.module),
+                            vec![name.clone()],
+                            inst.source.as_ref(),
+                        );
+                    }
+                }
+                cov.drawn.entry(name.clone()).or_insert((pi, b.id.clone()));
+                sink.bindings.blocks.insert(
+                    b.id.clone(),
+                    BlockBinding { instance: Some(name.clone()), module: Some(inst.module.clone()), ..Default::default() },
+                );
+                ends.insert(b.id.clone(), EndPoint { owner: Owner::Inst(name.clone(), inst.module.clone()), units: vec![], kind: b.kind });
+            }
+            Kind::Port => {
+                if b.rtl.is_empty() {
+                    sink.finding(
+                        &b.id,
+                        Rule::Unbound,
+                        format!("{} has no rtl data; name the ports or bundles of {} it stands for", sink.name(&b.id), sc.module),
+                        vec![],
+                        None,
+                    );
+                    continue;
+                }
+                let mut units = Vec::new();
+                let mut ok = true;
+                for name in &b.rtl {
+                    match sc.unit(&Owner::Page, name) {
+                        Ok(u) => units.push(u),
+                        Err(e) => {
+                            ok = false;
+                            sink.finding(&b.id, Rule::Unbound, format!("{}: {e}", sink.name(&b.id)), vec![name.clone()], None);
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let ports: BTreeSet<String> = units.iter().flat_map(|u| u.ports.iter().map(|p| p.port.clone())).collect();
+                sink.bindings.blocks.insert(b.id.clone(), BlockBinding { ports: ports.into_iter().collect(), ..Default::default() });
+                ends.insert(b.id.clone(), EndPoint { owner: Owner::Page, units, kind: b.kind });
+            }
+            _ => {}
+        }
+    }
+    // Omissions.
+    for o in &page.omissions {
+        let mut names = Vec::new();
+        for name in &o.rtl {
+            let res: Result<(), String> = if let Some((i, rest)) = name.split_once('.') {
+                match sc.m.instance(i) {
+                    None => Err(format!("{} has no instance {i}", sc.module)),
+                    Some(inst) => sc.unit(&Owner::Inst(i.into(), inst.module.clone()), rest).map(|u| {
+                        for p in &u.ports {
+                            cov.omitted_ports.insert((i.to_string(), p.port.clone()));
+                        }
+                    }),
+                }
+            } else if sc.m.instance(name).is_some() {
+                cov.omitted_instances.insert(name.clone());
+                Ok(())
+            } else {
+                sc.unit(&Owner::Page, name).map(|u| {
+                    for p in &u.ports {
+                        cov.omitted_nets.extend(p.nets.iter().cloned());
+                    }
+                })
+            };
+            match res {
+                Ok(()) => names.push(name.clone()),
+                Err(e) => sink.finding(&o.id, Rule::Unbound, format!("omission: {e}"), vec![name.clone()], None),
+            }
+        }
+        sink.bindings.omissions.insert(o.id.clone(), names);
+    }
+    // Edges.
+    for e in &page.edges {
+        let (Some(se), Some(de)) = (ends.get(&e.source), ends.get(&e.target)) else {
+            let both_blocks = page.block(&e.source).is_some() && page.block(&e.target).is_some();
+            if both_blocks {
+                sink.not_checked(&e.id, Rule::Unconnected, "an end block is unbound or not of kind module, sync or port".into());
+            }
+            continue;
+        };
+        let resolve_end = |end: &EndPoint, name: &str, which: &str, block: &str| -> Result<Unit, String> {
+            match &end.owner {
+                Owner::Inst(i, _) => {
+                    let rest = name.strip_prefix(&format!("{i}.")).ok_or_else(|| {
+                        format!("edge {which} {name} must name a bundle or port of {i}, the instance of {block}: {i}.<bundle>")
+                    })?;
+                    sc.unit(&end.owner, rest)
+                }
+                Owner::Page => {
+                    let u = sc.unit(&Owner::Page, name)?;
+                    let mine: BTreeSet<&str> = end.units.iter().flat_map(|u| u.ports.iter().map(|p| p.port.as_str())).collect();
+                    if u.ports.iter().all(|p| mine.contains(p.port.as_str())) {
+                        Ok(u)
+                    } else {
+                        Err(format!("edge {which} {name} is not one of the ports of {block}"))
+                    }
+                }
+            }
+        };
+        let units_of_end = |end: &EndPoint| -> Vec<Unit> {
+            match &end.owner {
+                Owner::Page => end.units.clone(),
+                Owner::Inst(_, mname) => match sc.ctx.graph.modules.get(mname) {
+                    Some(md) => unit_names(sc.ctx, mname, md).iter().filter_map(|n| sc.unit(&end.owner, n).ok()).collect(),
+                    None => vec![],
+                },
+            }
+        };
+        let (src, dst, derived) = if e.rtl.is_empty() {
+            let mut cands = Vec::new();
+            for a in units_of_end(se) {
+                for b in units_of_end(de) {
+                    let ok = match pair(&a, &b) {
+                        Ok((pairs, missing)) => {
+                            missing.is_empty()
+                                && pairs.iter().all(|(x, y)| wired(x, y))
+                                && pairs.iter().any(|(x, _)| a.drives(x) == Some(true))
+                                && !reversed(&a, &b, &pairs)
+                        }
+                        Err(_) => false,
+                    };
+                    if ok {
+                        cands.push((a.clone(), b));
+                    }
+                }
+            }
+            if cands.len() == 1 {
+                let (a, b) = cands.remove(0);
+                (a, b, true)
+            } else {
+                let list: Vec<String> = cands.iter().map(|(a, b)| format!("{} {}", a.display, b.display)).collect();
+                let msg = if cands.is_empty() {
+                    format!(
+                        "edge has no rtl data and no bundle of {} is wired to a bundle of {}; set rtl to the two bundles, source first",
+                        sink.name(&e.source),
+                        sink.name(&e.target)
+                    )
+                } else {
+                    format!("edge has no rtl data and {} bundle pairs connect its ends; set rtl to one of: {}", cands.len(), list.join("; "))
+                };
+                sink.finding(&e.id, Rule::Unbound, msg, vec![], None);
+                continue;
+            }
+        } else if e.rtl.len() != 2 {
+            sink.finding(
+                &e.id,
+                Rule::Unbound,
+                format!("edge rtl names {} endpoints; it names two, source first (u_core.dmem u_xbar.m)", e.rtl.len()),
+                e.rtl.clone(),
+                None,
+            );
+            continue;
+        } else {
+            let a = resolve_end(se, &e.rtl[0], "source", &sink.name(&e.source));
+            let b = resolve_end(de, &e.rtl[1], "destination", &sink.name(&e.target));
+            match (a, b) {
+                (Ok(a), Ok(b)) => (a, b, false),
+                (a, b) => {
+                    for (r, n) in [(a.err(), &e.rtl[0]), (b.err(), &e.rtl[1])] {
+                        if let Some(msg) = r {
+                            sink.finding(&e.id, Rule::Unbound, msg, vec![n.clone()], None);
+                        }
+                    }
+                    continue;
+                }
+            }
+        };
+        let (pairs, missing) = match pair(&src, &dst) {
+            Ok(p) => p,
+            Err(msg) => {
+                sink.finding(&e.id, Rule::Unconnected, msg, vec![src.display.clone(), dst.display.clone()], None);
+                continue;
+            }
+        };
+        for u in [&src, &dst] {
+            if let Owner::Inst(i, _) = &u.owner {
+                for p in &u.ports {
+                    cov.edge_ports.insert((i.clone(), p.port.clone()));
+                }
+            }
+        }
+        sink.bindings.edges.insert(
+            e.id.clone(),
+            EdgeBinding {
+                from: src.display.clone(),
+                to: dst.display.clone(),
+                pairs: pairs.iter().map(|(a, b)| [src.full(a), dst.full(b)]).collect(),
+                derived,
+            },
+        );
+        let rtl = vec![src.display.clone(), dst.display.clone()];
+        let inst_source = |u: &Unit| match &u.owner {
+            Owner::Inst(i, _) => sc.m.instance(i).and_then(|x| x.source.as_ref()),
+            Owner::Page => None,
+        };
+        // unconnected
+        let mut problems: Vec<String> = missing;
+        for (a, b) in &pairs {
+            if !wired(a, b) {
+                problems.push(format!("{} is on {}, {} on {}", src.full(a), nets_text(&a.nets), dst.full(b), nets_text(&b.nets)));
+            }
+        }
+        if !problems.is_empty() {
+            sink.finding(
+                &e.id,
+                Rule::Unconnected,
+                format!("{} does not connect to {}: {}", src.display, dst.display, problems.join("; ")),
+                rtl.clone(),
+                inst_source(&dst).or(inst_source(&src)),
+            );
+        }
+        // direction
+        let mut dirs = Vec::new();
+        for (a, b) in &pairs {
+            match (src.drives(a), dst.drives(b)) {
+                (Some(true), Some(true)) => dirs.push(format!("{} and {} both drive the connection", src.full(a), dst.full(b))),
+                (Some(false), Some(false)) => dirs.push(format!("neither {} nor {} drives the connection", src.full(a), dst.full(b))),
+                _ => {}
+            }
+        }
+        if reversed(&src, &dst, &pairs) {
+            dirs.push(format!("the edge is drawn from {} to {}, but values flow the other way", src.display, dst.display));
+        } else if let (Some(rs), Some(rd)) = (src.role(), dst.role()) {
+            if rs == rd {
+                dirs.push(format!("both {} and {} are {} sides", src.display, dst.display, rs.name()));
+            }
+        }
+        for u in [&src, &dst] {
+            for p in &u.ports {
+                if let (Some((drives, _)), Some(d)) = (p.expect, u.drives(p)) {
+                    let expected = match u.owner {
+                        Owner::Inst(..) => drives,
+                        Owner::Page => !drives,
+                    };
+                    if d != expected {
+                        let decl = u.decl.as_ref().map(|d| format!("{} side of interface {}", d.side.name(), d.interface)).unwrap_or_default();
+                        dirs.push(format!(
+                            "{} is {}, but the {decl} makes {} {}",
+                            u.full(p),
+                            dir_word(p.dir),
+                            p.key,
+                            match p.dir {
+                                Direction::In => "an output",
+                                _ => "an input",
+                            }
+                        ));
+                    }
+                }
+            }
+        }
+        if !dirs.is_empty() {
+            sink.finding(&e.id, Rule::Direction, dirs.join("; "), rtl.clone(), inst_source(&src).or(inst_source(&dst)));
+        }
+        // width
+        let mut widths = Vec::new();
+        for (a, b) in &pairs {
+            if a.width != b.width {
+                widths.push(format!("{} is {} bits, {} is {}", src.full(a), a.width, dst.full(b), b.width));
+            }
+        }
+        for u in [&src, &dst] {
+            for p in &u.ports {
+                if let Some((_, w)) = p.expect {
+                    if w != p.width {
+                        let iface = u.decl.as_ref().map(|d| d.interface.clone()).unwrap_or_default();
+                        widths.push(format!("{} is {} bits, but interface {iface} declares {} as {w}", u.full(p), p.width, p.key));
+                    }
+                }
+            }
+        }
+        if !widths.is_empty() {
+            sink.finding(&e.id, Rule::Width, widths.join("; "), rtl.clone(), inst_source(&src).or(inst_source(&dst)));
+        }
+        // crossing
+        if se.kind == Kind::Sync || de.kind == Kind::Sync {
+            continue;
+        }
+        let dom = |u: &Unit| -> BTreeSet<String> {
+            let Owner::Inst(i, mname) = &u.owner else { return BTreeSet::new() };
+            let (Some(child), Some(inst)) = (sc.ctx.nets.get(mname), sc.m.instance(i)) else { return BTreeSet::new() };
+            inst.connections
+                .iter()
+                .filter(|c| child.clock_ports.contains(&c.port))
+                .flat_map(|c| c.sources.iter().map(|s| sc.net.root(s).to_string()))
+                .collect()
+        };
+        let (da, db) = (dom(&src), dom(&dst));
+        if da.is_empty() || db.is_empty() {
+            let which = if da.is_empty() { &src.display } else { &dst.display };
+            sink.not_checked(&e.id, Rule::Crossing, format!("{which} has no clock domain in the RTL"));
+        } else if da.is_disjoint(&db) {
+            sink.finding(
+                &e.id,
+                Rule::Crossing,
+                format!(
+                    "{} is clocked by {} and {} by {}, with no block of kind sync on the edge",
+                    src.display,
+                    nets_text(&da),
+                    dst.display,
+                    nets_text(&db)
+                ),
+                rtl,
+                None,
+            );
+        }
+    }
+}
+
+fn dir_word(d: Direction) -> &'static str {
+    match d {
+        Direction::In => "an input",
+        Direction::Out => "an output",
+        Direction::Inout => "an inout",
+    }
+}
+
+fn undrawn(sc: &SysCtx, sinks: &mut [Sink], cov: &Coverage) {
+    if sinks.is_empty() {
+        return;
+    }
+    for inst in &sc.m.instances {
+        if cov.omitted_instances.contains(&inst.name) {
+            continue;
+        }
+        let Some((pi, block)) = cov.drawn.get(&inst.name) else {
+            sinks[0].finding(
+                "",
+                Rule::Undrawn,
+                format!("instance {} (module {}) is neither drawn nor omitted on any system page of {}", inst.name, inst.module, sc.module),
+                vec![inst.name.clone()],
+                inst.source.as_ref(),
+            );
+            continue;
+        };
+        let mut open: BTreeSet<String> = BTreeSet::new();
+        for c in &inst.connections {
+            if c.sources.is_empty() {
+                continue;
+            }
+            let key = (inst.name.clone(), c.port.clone());
+            if cov.edge_ports.contains(&key) || cov.omitted_ports.contains(&key) {
+                continue;
+            }
+            if c.sources.iter().any(|s| cov.omitted_nets.contains(sc.net.root(s))) {
+                continue;
+            }
+            open.insert(c.port.clone());
+        }
+        if open.is_empty() {
+            continue;
+        }
+        let groups = match sc.ctx.graph.modules.get(&inst.module) {
+            Some(md) => unit_groups(sc.ctx.ifaces, &inst.module, md),
+            None => open.iter().map(|p| (p.clone(), vec![p.clone()])).collect(),
+        };
+        let mut reported: BTreeSet<String> = BTreeSet::new();
+        for (name, ports) in groups {
+            let mut hit: Vec<String> = ports.iter().filter(|p| open.contains(*p)).cloned().collect();
+            hit.sort();
+            if hit.is_empty() {
+                continue;
+            }
+            reported.extend(hit.iter().cloned());
+            let what = if ports.len() == 1 && ports[0] == name {
+                format!("port connection {}.{name}", inst.name)
+            } else {
+                format!("bundle {}.{name} ({})", inst.name, hit.join(", "))
+            };
+            sinks[*pi].finding(
+                block,
+                Rule::Undrawn,
+                format!("{what} is connected in the RTL but neither drawn nor omitted"),
+                hit.iter().map(|p| format!("{}.{p}", inst.name)).collect(),
+                inst.source.as_ref(),
+            );
+        }
+        for p in open.difference(&reported) {
+            sinks[*pi].finding(
+                block,
+                Rule::Undrawn,
+                format!("port connection {}.{p} is connected in the RTL but neither drawn nor omitted", inst.name),
+                vec![format!("{}.{p}", inst.name)],
+                inst.source.as_ref(),
+            );
+        }
+    }
+}

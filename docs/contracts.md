@@ -184,6 +184,17 @@ reaches a signal of the target block; at system level a bundle or port of the
 source block wired to one of the target block. Otherwise the edge is
 `unbound`, and the finding lists the candidates.
 
+At system level a bundle name (`dmem` in `u_core.dmem`) resolves, in order, to
+a bundle declared in an interface type file, a port of that name, or the ports
+named `dmem_*`. Two bundles pair their signals by the part after the prefix
+(`dmem_valid` with `m_valid`) and connect when each pair shares a net in the
+page module (`assign a = b;` joins two nets).
+
+At register level an edge holds when its source signal reaches its
+destination within one clock cycle: through combinational assignments and
+combinational paths through child instances, optionally ending at a
+register's D input (the register's clock and reset excluded).
+
 ## Bound model and findings (`circus-check/1`)
 
 ```json
@@ -191,26 +202,62 @@ source block wired to one of the target block. Otherwise the edge is
   "schema": "circus-check/1",
   "bindings": {
     "diagrams/core.drawio#fetch": {
-      "blocks": { "pc": { "signals": ["pc_q"] } },
-      "edges":  { "e1": { "from": "pc_q", "to": "imem_addr" } }
+      "blocks": { "pc": { "signals": ["pc_q"] }, "imem": { "ports": ["imem_addr", "imem_rdata"] } },
+      "edges":  { "e1": { "from": "pc_q", "to": "imem_addr" },
+                  "e2": { "from": "pc_plus4", "to": "pc_q", "derived": true } },
+      "omissions": { "n1": ["u_debug"] }
     },
     "diagrams/soc.drawio#soc": {
       "blocks": { "core": { "instance": "u_core", "module": "core" } },
-      "edges":  { "e3": { "from": "u_core.dmem", "to": "u_xbar.m0" } }
+      "edges":  { "e3": { "from": "u_core.dmem", "to": "u_xbar.m",
+                          "pairs": [["u_core.dmem_valid", "u_xbar.m_valid"]] } }
     }
   },
   "findings": [
-    { "rule": "unconnected", "file": "diagrams/core.drawio", "page": "fetch",
-      "element": "e1", "message": "pc_q does not reach imem_addr within one cycle",
+    { "file": "diagrams/core.drawio", "page": "fetch", "element": "e1",
+      "rule": "unconnected", "message": "pc_q does not reach imem_addr within one clock cycle",
       "rtl": ["pc_q", "imem_addr"], "source": { "file": "rtl/core.sv", "line": 40 } }
   ],
-  "not_checked": [ { "rule": "stage", "page": "fetch", "reason": "no blocks of kind bar" } ]
+  "not_checked": [
+    { "file": "diagrams/core.drawio", "page": "fetch", "rule": "stage", "reason": "no blocks of kind bar on this page" },
+    { "file": "diagrams/soc.drawio", "page": "soc", "element": "e4", "rule": "crossing",
+      "reason": "gpio_out has no clock domain in the RTL" }
+  ]
 }
 ```
 
+- Block bindings carry `instance` and `module` (system blocks), `signals` and
+  `instances` (register blocks) or `ports` (`port` blocks); empty fields are
+  left out. An unbound element has no binding and an `unbound` finding.
+- Edge bindings carry `pairs` at system level (each connected port pair,
+  source side first) and `derived: true` when the edge had no `rtl` data.
+- `element` is a cell id, or empty for a finding about the page or the
+  module as a whole (an undrawn register or instance).
+- `not_checked` lists checks that could not run, with the cell id when the
+  reason is one element. They are never counted as passed.
+
 Rules: `unbound`, `module`, `unconnected`, `undrawn`, `stage`, `direction`,
 `width`, `crossing` (see `docs/foundation.md` section 8). Findings are sorted
-by file, page, element, rule.
+by file, page, element, rule, then message.
+
+Coverage (`undrawn`) spans every page of a module at one level: a register
+or instance drawn on any of them counts. A module-wide finding is reported on
+the first such page (by file, then page name), so `--diagram` shows each page
+exactly the findings it has in a full run. At register level a path counts
+as drawn when any edge joins its two blocks in that direction.
+
+`stage` compares each register-level edge with the pipeline bars it crosses
+left to right (top to bottom for a horizontal bar) or ends at: a drawn
+register boundary the RTL does not register, a register the drawing does not
+show (an edge into a block that is not `reg`, `mem` or `bar`), or more than
+one boundary on one edge. Edges crossing a bar backwards (bypass and
+feedback) are not compared. A page without bars is `not_checked`.
+
+`crossing` compares clock domains: at register level the clocks of the
+registers in each signal's combinational fan-in; at system level the nets on
+each instance's clock ports. An edge touching a `sync` block is never a
+crossing; an end with no clock (a port, or a module without registers) makes
+the edge `not_checked`.
 
 ## View bundle (`circus-view/1`)
 

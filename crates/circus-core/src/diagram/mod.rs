@@ -11,7 +11,7 @@ pub mod styles;
 pub mod xml;
 
 pub use decode::{compress, decompress};
-pub use route::{Rect, Term};
+pub use route::{route, Rect, Term};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

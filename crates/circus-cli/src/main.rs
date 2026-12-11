@@ -4,8 +4,11 @@ mod check;
 mod draft;
 mod elab_adapter;
 mod scaffold;
+mod view;
 
 use clap::{Parser, Subcommand};
+use std::io::Write;
+use std::path::Path;
 
 #[derive(Parser)]
 #[command(name = "circus", about = "Compare block diagrams with RTL and trace simulation values on them")]
@@ -23,10 +26,17 @@ enum Verb {
     /// Compare diagrams with the RTL and report findings.
     Check(check::Args),
     /// Write a static page that plays a run on the diagrams.
-    View {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-        args: Vec<String>,
-    },
+    View(view::Args),
+}
+
+/// Writes `text` to a file that must not exist yet.
+pub(crate) fn write_new(path: &Path, text: &str) -> Result<(), String> {
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn main() {
@@ -35,12 +45,12 @@ fn main() {
         Verb::Draft(a) => draft::run(a),
         Verb::Scaffold(a) => scaffold::run(a),
         Verb::Check(a) => check::run(a),
-        Verb::View { .. } => Err("circus view: not implemented yet".to_string()),
+        Verb::View(a) => view::run(a),
     };
     match result {
         Ok(code) => std::process::exit(code),
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("circus: {e}");
             std::process::exit(2);
         }
     }

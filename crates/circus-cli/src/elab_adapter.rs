@@ -1,9 +1,9 @@
 //! The one place the CLI meets the elaborator and the manifest.
 //!
-//! Integration with `circus-elab`: replace the body of [`elaborate`] with
-//! `circus_elab::load_manifest(path)` and `circus_elab::elaborate(&manifest)`.
-//! Until then, the graph is read from the JSON file named by the
-//! `CIRCUS_IMPL_GRAPH` environment variable (used by tests).
+//! Elaboration goes through `elab::load_manifest` and `elab::elaborate`,
+//! which have the signatures of `circus_elab`'s. Until `circus-elab` lands on
+//! this branch, `elab` is the stand-in module at the end of this file; to
+//! integrate, delete it and write `use circus_elab as elab;`.
 //!
 //! The manifest sections read here are `[diagrams] paths` (default
 //! `diagrams/*.drawio*`) and `[interfaces] paths` (default none). Paths are
@@ -62,7 +62,8 @@ impl Project {
 
     /// Elaborates the design.
     pub fn graph(&self) -> Result<ImplGraph, String> {
-        elaborate(&self.manifest)
+        let manifest = elab::load_manifest(&self.manifest).map_err(|e| e.to_string())?;
+        elab::elaborate(&manifest).map_err(|e| e.to_string())
     }
 
     /// True when `[design] sources` matches at least one file. `scaffold`
@@ -135,11 +136,39 @@ pub fn select<'a>(pages: &'a [Page], name: Option<&str>) -> Result<Vec<&'a Page>
     }
 }
 
-fn elaborate(manifest: &Path) -> Result<ImplGraph, String> {
-    let _ = manifest;
-    let Some(path) = std::env::var_os("CIRCUS_IMPL_GRAPH") else {
-        return Err("the elaborator is not integrated yet; set CIRCUS_IMPL_GRAPH to an implementation graph JSON file".into());
-    };
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", PathBuf::from(&path).display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: not an implementation graph: {e}", PathBuf::from(&path).display()))
+/// Stand-in for `circus_elab` (same signatures) until it lands on this branch.
+/// It reads the implementation graph from the JSON file named by the
+/// `CIRCUS_IMPL_GRAPH` environment variable.
+mod elab {
+    use circus_core::graph::ImplGraph;
+    use std::fmt;
+    use std::path::{Path, PathBuf};
+
+    pub struct Manifest {
+        pub path: PathBuf,
+    }
+
+    #[derive(Debug)]
+    pub struct Error(String);
+
+    impl fmt::Display for Error {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    pub fn load_manifest(path: impl AsRef<Path>) -> Result<Manifest, Error> {
+        Ok(Manifest { path: path.as_ref().to_path_buf() })
+    }
+
+    pub fn elaborate(manifest: &Manifest) -> Result<ImplGraph, Error> {
+        let Some(path) = std::env::var_os("CIRCUS_IMPL_GRAPH").map(PathBuf::from) else {
+            return Err(Error(format!(
+                "{}: the elaborator is not part of this build; set CIRCUS_IMPL_GRAPH to an implementation graph JSON file",
+                manifest.path.display()
+            )));
+        };
+        let text = std::fs::read_to_string(&path).map_err(|e| Error(format!("{}: {e}", path.display())))?;
+        serde_json::from_str(&text).map_err(|e| Error(format!("{}: not an implementation graph: {e}", path.display())))
+    }
 }

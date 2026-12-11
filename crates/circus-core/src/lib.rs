@@ -11,3 +11,4 @@ pub mod diagram;
 pub mod bind;
 pub mod draft;
 pub mod scaffold;
+pub mod check;

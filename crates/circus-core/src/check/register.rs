@@ -1,0 +1,496 @@
+//! Register level: blocks bind signals, registers and instances; an edge
+//! holds when its source signal reaches its destination within one clock
+//! cycle (combinational logic, optionally ending at a register's D input).
+
+use super::{BlockBinding, Ctx, EdgeBinding, Rule, Sink};
+use crate::bind::net::{glob_match, suggest, Hop, ModNet};
+use crate::diagram::{Block, Kind, Page};
+use crate::graph::{Direction, Module};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// What one block binds.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Bound {
+    pub signals: BTreeSet<String>,
+    /// Nets feeding bound instances' inputs.
+    pub inputs: BTreeSet<String>,
+    pub instances: BTreeSet<String>,
+}
+
+/// Resolves one `rtl` name. Ports only for `port` blocks.
+fn resolve(m: &Module, net: &ModNet, module: &str, name: &str, ports_only: bool) -> Result<(Vec<String>, Vec<String>), String> {
+    let ports: BTreeSet<&String> = m.ports.iter().map(|p| &p.name).collect();
+    if name.contains('*') {
+        let sigs: Vec<String> = if ports_only {
+            ports.iter().filter(|p| glob_match(name, p)).map(|p| p.to_string()).collect()
+        } else {
+            net.names.iter().filter(|s| glob_match(name, s)).cloned().collect()
+        };
+        let insts: Vec<String> =
+            if ports_only { Vec::new() } else { net.instances.iter().filter(|i| glob_match(name, i)).cloned().collect() };
+        if sigs.is_empty() && insts.is_empty() {
+            return Err(format!("pattern {name} matches no {} of {module}", if ports_only { "port" } else { "signal or instance" }));
+        }
+        return Ok((sigs, insts));
+    }
+    if ports_only {
+        if ports.contains(&name.to_string()) {
+            return Ok((vec![name.to_string()], Vec::new()));
+        }
+        if net.names.contains(name) {
+            return Err(format!("{name} is a signal of {module}, not a port; a port block binds ports of the page module"));
+        }
+        let hint = suggest(name, ports.iter().copied());
+        return Err(format!("{module} has no port {name}{}", similar(&hint)));
+    }
+    if net.names.contains(name) {
+        return Ok((vec![name.to_string()], Vec::new()));
+    }
+    if net.instances.contains(name) {
+        return Ok((Vec::new(), vec![name.to_string()]));
+    }
+    let hint = suggest(name, net.names.iter().chain(net.instances.iter()));
+    Err(format!("{module} has no signal, register or instance named {name}{}", similar(&hint)))
+}
+
+pub(crate) fn similar(hint: &[String]) -> String {
+    if hint.is_empty() {
+        String::new()
+    } else {
+        format!("; similar: {}", hint.join(", "))
+    }
+}
+
+pub(crate) fn instance_nets(ctx: &Ctx, m: &Module, inst: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut outs = BTreeSet::new();
+    let mut ins = BTreeSet::new();
+    let Some(i) = m.instance(inst) else { return (outs, ins) };
+    let child = ctx.graph.modules.get(&i.module);
+    for c in &i.connections {
+        let dir = child.and_then(|cm| cm.ports.iter().find(|p| p.name == c.port)).map(|p| p.dir);
+        match dir {
+            Some(Direction::Out) => outs.extend(c.sources.iter().cloned()),
+            Some(Direction::In) => ins.extend(c.sources.iter().cloned()),
+            _ => {
+                outs.extend(c.sources.iter().cloned());
+            }
+        }
+    }
+    (outs, ins)
+}
+
+/// The blocks of one page, which block owns each signal, and what is omitted.
+#[derive(Debug, Default)]
+pub(crate) struct PageState {
+    pub blocks: BTreeMap<String, Bound>,
+    pub owner: BTreeMap<String, String>,
+    pub input_owner: BTreeMap<String, String>,
+    pub omitted: BTreeSet<String>,
+    pub omitted_patterns: Vec<String>,
+}
+
+impl PageState {
+    fn is_omitted(&self, s: &str) -> bool {
+        self.omitted.contains(s) || self.omitted_patterns.iter().any(|p| glob_match(p, s))
+    }
+
+    /// Fills the owner maps: the first block (by id) that binds a signal owns it.
+    pub fn assign_owners(&mut self) {
+        for (id, b) in &self.blocks {
+            for s in &b.signals {
+                self.owner.entry(s.clone()).or_insert_with(|| id.clone());
+            }
+        }
+        for (id, b) in &self.blocks {
+            for s in &b.inputs {
+                if !self.owner.contains_key(s) {
+                    self.input_owner.entry(s.clone()).or_insert_with(|| id.clone());
+                }
+            }
+        }
+    }
+}
+
+fn bind_blocks(ctx: &Ctx, m: &Module, net: &ModNet, module: &str, sink: &mut Sink) -> PageState {
+    let page = sink.page;
+    let mut st = PageState::default();
+    for b in &page.blocks {
+        if b.rtl.is_empty() {
+            sink.finding(&b.id, Rule::Unbound, format!("{} has no rtl data; name the signals it stands for", sink.name(&b.id)), vec![], None);
+            continue;
+        }
+        let ports_only = b.kind == Kind::Port;
+        let mut bound = Bound::default();
+        let mut ok = true;
+        for name in &b.rtl {
+            match resolve(m, net, module, name, ports_only) {
+                Ok((sigs, insts)) => {
+                    bound.signals.extend(sigs);
+                    for i in insts {
+                        let (outs, ins) = instance_nets(ctx, m, &i);
+                        bound.signals.extend(outs);
+                        bound.inputs.extend(ins);
+                        bound.instances.insert(i);
+                    }
+                }
+                Err(e) => {
+                    ok = false;
+                    sink.finding(&b.id, Rule::Unbound, format!("{}: {e}", sink.name(&b.id)), vec![name.clone()], None);
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let binding = BlockBinding {
+            signals: if ports_only { vec![] } else { bound.signals.iter().cloned().collect() },
+            ports: if ports_only { bound.signals.iter().cloned().collect() } else { vec![] },
+            instances: bound.instances.iter().cloned().collect(),
+            ..Default::default()
+        };
+        sink.bindings.blocks.insert(b.id.clone(), binding);
+        st.blocks.insert(b.id.clone(), bound);
+    }
+    st.assign_owners();
+    for o in &page.omissions {
+        let mut names = Vec::new();
+        for name in &o.rtl {
+            match resolve(m, net, module, name, false) {
+                Ok((sigs, insts)) => {
+                    if name.contains('*') {
+                        st.omitted_patterns.push(name.clone());
+                    }
+                    st.omitted.extend(sigs.iter().cloned());
+                    names.extend(sigs);
+                    for i in insts {
+                        let (outs, _) = instance_nets(ctx, m, &i);
+                        st.omitted.extend(outs);
+                        names.push(i);
+                    }
+                }
+                Err(e) => sink.finding(&o.id, Rule::Unbound, format!("omission: {e}"), vec![name.clone()], None),
+            }
+        }
+        names.sort();
+        names.dedup();
+        sink.bindings.omissions.insert(o.id.clone(), names);
+    }
+    st
+}
+
+struct BoundEdge<'p> {
+    id: &'p str,
+    src: &'p Block,
+    dst: &'p Block,
+    from: String,
+    to: String,
+    hop: Option<Hop>,
+}
+
+fn bind_edges<'p>(net: &ModNet, page: &'p Page, st: &PageState, sink: &mut Sink) -> Vec<BoundEdge<'p>> {
+    let mut out = Vec::new();
+    for e in &page.edges {
+        let (Some(src), Some(dst)) = (page.block(&e.source), page.block(&e.target)) else { continue };
+        let (Some(sb), Some(db)) = (st.blocks.get(&src.id), st.blocks.get(&dst.id)) else {
+            sink.not_checked(&e.id, Rule::Unconnected, "an end block is unbound".into());
+            continue;
+        };
+        let dst_all: BTreeSet<&String> = db.signals.iter().chain(db.inputs.iter()).collect();
+        let (from, to, derived) = if e.rtl.is_empty() {
+            if sb.signals.len() == 1 && dst_all.len() == 1 {
+                (sb.signals.iter().next().cloned().unwrap_or_default(), dst_all.iter().next().map(|s| s.to_string()).unwrap_or_default(), true)
+            } else {
+                let mut cands = Vec::new();
+                for s in &sb.signals {
+                    for t in &dst_all {
+                        if net.reach(s, t).is_some() {
+                            cands.push((s.clone(), t.to_string()));
+                        }
+                    }
+                }
+                if cands.len() == 1 {
+                    let (s, t) = cands.remove(0);
+                    (s, t, true)
+                } else {
+                    let list: Vec<String> = cands.iter().take(8).map(|(s, t)| format!("{s} {t}")).collect();
+                    let msg = if cands.is_empty() {
+                        format!(
+                            "edge has no rtl data and no signal of {} reaches a signal of {} within one cycle; set rtl to the source and destination signals",
+                            sink.name(&src.id),
+                            sink.name(&dst.id)
+                        )
+                    } else {
+                        format!(
+                            "edge has no rtl data and {} signal pairs connect {} to {}; set rtl to one of: {}{}",
+                            cands.len(),
+                            sink.name(&src.id),
+                            sink.name(&dst.id),
+                            list.join("; "),
+                            if cands.len() > 8 { "; ..." } else { "" }
+                        )
+                    };
+                    sink.finding(&e.id, Rule::Unbound, msg, vec![], None);
+                    continue;
+                }
+            }
+        } else if e.rtl.len() != 2 {
+            sink.finding(
+                &e.id,
+                Rule::Unbound,
+                format!("edge rtl names {} signals; it names two, source first (pc_q imem_addr)", e.rtl.len()),
+                e.rtl.clone(),
+                None,
+            );
+            continue;
+        } else {
+            let (f, t) = (&e.rtl[0], &e.rtl[1]);
+            let mut bad = false;
+            if !sb.signals.contains(f) {
+                bad = true;
+                let why = if net.names.contains(f) { "is not bound by the source block" } else { "is not a signal of the page module" };
+                sink.finding(&e.id, Rule::Unbound, format!("edge source {f} {why} {}", sink.name(&src.id)), vec![f.clone()], None);
+            }
+            if !dst_all.contains(t) {
+                bad = true;
+                let why = if net.names.contains(t) { "is not bound by the target block" } else { "is not a signal of the page module" };
+                sink.finding(&e.id, Rule::Unbound, format!("edge destination {t} {why} {}", sink.name(&dst.id)), vec![t.clone()], None);
+            }
+            if bad {
+                continue;
+            }
+            (f.clone(), t.clone(), false)
+        };
+        let hop = net.reach(&from, &to);
+        if hop.is_none() {
+            sink.finding(
+                &e.id,
+                Rule::Unconnected,
+                format!("{from} does not reach {to} within one clock cycle"),
+                vec![from.clone(), to.clone()],
+                net.driver.get(&to),
+            );
+        }
+        sink.bindings.edges.insert(e.id.clone(), EdgeBinding { from: from.clone(), to: to.clone(), pairs: vec![], derived });
+        out.push(BoundEdge { id: &e.id, src, dst, from, to, hop });
+    }
+    out
+}
+
+/// Direct paths between blocks, through unbound, unomitted signals only:
+/// (source block, target block) to the first (source signal, target signal) found.
+pub(crate) fn direct_paths(net: &ModNet, st: &PageState) -> BTreeMap<(String, String), (String, String)> {
+    let owner = |s: &str| st.owner.get(s).or_else(|| st.input_owner.get(s)).map(String::as_str);
+    let mut found: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
+    for (a, bound) in &st.blocks {
+        for s in &bound.signals {
+            if st.is_omitted(s) {
+                continue;
+            }
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut queue = VecDeque::new();
+            seen.insert(s.clone());
+            queue.push_back(s.clone());
+            let record = |b: &str, t: &str, found: &mut BTreeMap<(String, String), (String, String)>| {
+                if b != a {
+                    found.entry((a.clone(), b.to_string())).or_insert_with(|| (s.clone(), t.to_string()));
+                }
+            };
+            while let Some(v) = queue.pop_front() {
+                if let Some(regs) = net.seq.get(&v) {
+                    for r in regs {
+                        if st.is_omitted(r) {
+                            continue;
+                        }
+                        if let Some(b) = owner(r) {
+                            record(b, r, &mut found);
+                        }
+                    }
+                }
+                let Some(next) = net.comb.get(&v) else { continue };
+                for t in next {
+                    if !seen.insert(t.clone()) || st.is_omitted(t) {
+                        continue;
+                    }
+                    match owner(t) {
+                        Some(b) => record(b, t, &mut found),
+                        None => queue.push_back(t.clone()),
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn undrawn_paths(net: &ModNet, page: &Page, st: &PageState, sink: &mut Sink) {
+    let drawn: BTreeSet<(&str, &str)> = page.edges.iter().map(|e| (e.source.as_str(), e.target.as_str())).collect();
+    for ((a, b), (s, t)) in direct_paths(net, st) {
+        if drawn.contains(&(a.as_str(), b.as_str())) {
+            continue;
+        }
+        sink.finding(
+            &a,
+            Rule::Undrawn,
+            format!("{s} reaches {t} within one cycle, but no edge is drawn from {} to {}", sink.name(&a), sink.name(&b)),
+            vec![s, t.clone()],
+            net.driver.get(&t),
+        );
+    }
+}
+
+/// Counts where a polyline crosses the bar's centre line: (forward, backward).
+fn crossings(points: &[[f64; 2]], bar: &Block) -> (usize, usize) {
+    let vertical = bar.h >= bar.w;
+    let (mut fwd, mut back) = (0, 0);
+    for w in points.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        let (a, b, lo, hi, c, pa, qa) = if vertical {
+            (p[0], q[0], bar.y, bar.y + bar.h, bar.x + bar.w / 2.0, p[1], q[1])
+        } else {
+            (p[1], q[1], bar.x, bar.x + bar.w, bar.y + bar.h / 2.0, p[0], q[0])
+        };
+        if (a - c) * (b - c) >= 0.0 {
+            continue;
+        }
+        let at = pa + (qa - pa) * (c - a) / (b - a);
+        if at < lo || at > hi {
+            continue;
+        }
+        if b > a {
+            fwd += 1;
+        } else {
+            back += 1;
+        }
+    }
+    (fwd, back)
+}
+
+fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
+    let bars: Vec<&Block> = page.blocks.iter().filter(|b| b.kind == Kind::Bar).collect();
+    if bars.is_empty() {
+        sink.not_checked("", Rule::Stage, "no blocks of kind bar on this page".into());
+        return;
+    }
+    for e in edges {
+        let Some(hop) = e.hop else {
+            sink.not_checked(e.id, Rule::Stage, format!("{} does not reach {}", e.from, e.to));
+            continue;
+        };
+        let Some(de) = page.edges.iter().find(|x| x.id == e.id) else { continue };
+        let mut crossed = Vec::new();
+        for bar in &bars {
+            if bar.id == e.src.id || bar.id == e.dst.id {
+                continue;
+            }
+            let (f, _) = crossings(&de.points, bar);
+            for _ in 0..f {
+                crossed.push(sink.name(&bar.id));
+            }
+        }
+        let into_bar = e.dst.kind == Kind::Bar;
+        let boundaries = crossed.len() + usize::from(into_bar);
+        let rtl = vec![e.from.clone(), e.to.clone()];
+        if boundaries >= 2 {
+            sink.finding(
+                e.id,
+                Rule::Stage,
+                format!(
+                    "edge is drawn across {boundaries} register boundaries ({}), but one cycle holds at most one register",
+                    crossed.iter().cloned().chain(into_bar.then(|| sink.name(&e.dst.id))).collect::<Vec<_>>().join(", ")
+                ),
+                rtl,
+                None,
+            );
+        } else if boundaries == 1 && hop == Hop::Comb {
+            let at = crossed.first().cloned().unwrap_or_else(|| sink.name(&e.dst.id));
+            sink.finding(
+                e.id,
+                Rule::Stage,
+                format!("edge is drawn through pipeline bar {at}, but {} reaches {} combinationally: the RTL does not register it", e.from, e.to),
+                rtl,
+                None,
+            );
+        } else if boundaries == 0 && hop == Hop::Seq && !matches!(e.dst.kind, Kind::Reg | Kind::Mem) {
+            sink.finding(
+                e.id,
+                Rule::Stage,
+                format!(
+                    "the RTL registers {} from {}, but the edge crosses no pipeline bar and ends at a block of kind {}",
+                    e.to, e.from, e.dst.kind
+                ),
+                rtl,
+                None,
+            );
+        }
+    }
+}
+
+fn crossing(net: &ModNet, edges: &[BoundEdge], sink: &mut Sink) {
+    for e in edges {
+        if e.src.kind == Kind::Sync || e.dst.kind == Kind::Sync {
+            continue;
+        }
+        let Some(hop) = e.hop else { continue };
+        let from = net.domain(&e.from);
+        let to = match (hop, net.reg_clock.get(&e.to)) {
+            (Hop::Seq, Some(c)) => [c.clone()].into_iter().collect(),
+            _ => net.domain(&e.to),
+        };
+        if from.is_empty() || to.is_empty() {
+            let which = if from.is_empty() { &e.from } else { &e.to };
+            sink.not_checked(e.id, Rule::Crossing, format!("{which} has no clock domain: no register drives it in this module"));
+            continue;
+        }
+        if from != to {
+            let list = |d: &BTreeSet<String>| d.iter().cloned().collect::<Vec<_>>().join(", ");
+            sink.finding(
+                e.id,
+                Rule::Crossing,
+                format!(
+                    "{} (clock {}) reaches {} (clock {}) with no block of kind sync on the edge",
+                    e.from,
+                    list(&from),
+                    e.to,
+                    list(&to)
+                ),
+                vec![e.from.clone(), e.to.clone()],
+                None,
+            );
+        }
+    }
+}
+
+pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
+    let m = &ctx.graph.modules[module];
+    let Some(net) = ctx.nets.get(module) else {
+        for s in sinks.iter_mut() {
+            s.not_checked("", Rule::Unconnected, format!("module {module} instantiates itself; it was not analysed"));
+        }
+        return;
+    };
+    let mut states = Vec::new();
+    for sink in sinks.iter_mut() {
+        let st = bind_blocks(ctx, m, net, module, sink);
+        let page = sink.page;
+        let edges = bind_edges(net, page, &st, sink);
+        undrawn_paths(net, page, &st, sink);
+        stage(page, &edges, sink);
+        crossing(net, &edges, sink);
+        states.push(st);
+    }
+    // Registers: drawn or omitted on some register page of the module.
+    if let Some(first) = sinks.first_mut() {
+        for r in &m.registers {
+            let covered = states.iter().any(|st| st.owner.contains_key(&r.signal) || st.is_omitted(&r.signal));
+            if !covered {
+                first.finding(
+                    "",
+                    Rule::Undrawn,
+                    format!("register {} is neither drawn nor omitted on any register page of {module}", r.signal),
+                    vec![r.signal.clone()],
+                    r.source.as_ref(),
+                );
+            }
+        }
+    }
+}
