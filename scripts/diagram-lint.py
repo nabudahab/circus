@@ -6,7 +6,10 @@
 Routes every connector the way the Circus loader does
 (crates/circus-core/src/diagram/route.rs) and reports, per page:
 
-  overlap    two blocks, or a block and a note, overlap
+  overlap    two blocks, or a block and a note, overlap; a block that a
+             pipeline bar runs straight across (the bar reaches past both
+             of its ends) is drawn on the bar, which stands for a component
+             that registers its output (docs/contracts.md), and is allowed
   through    a wire runs through a block that is not one of its ends; a
              wire may cross a pipeline bar (kind bar) straight through in
              the direction of flow (left to right, or top to bottom for a
@@ -427,7 +430,7 @@ def lint(page):
         for b in ids[i + 1 :]:
             if a in notes and b in notes:
                 continue
-            if inter(allr[a], allr[b]):
+            if inter(allr[a], allr[b]) and not on_bar(page, a, b, allr):
                 add_p("overlap", f"{a} {fmt(allr[a])} overlaps {b} {fmt(allr[b])}")
     # through
     for e in page.edges:
@@ -461,7 +464,7 @@ def lint(page):
     for i, a in enumerate(bids):
         for b in bids[i + 1 :]:
             ra, rb = blocks[a], blocks[b]
-            if inter(ra, rb):
+            if inter(ra, rb) or on_bar(page, a, b, allr):
                 continue
             xov = ra[0] < rb[0] + rb[2] and rb[0] < ra[0] + ra[2]
             yov = ra[1] < rb[1] + rb[3] and rb[1] < ra[1] + ra[3]
@@ -483,6 +486,19 @@ def lint(page):
             if c.label.strip() and font(c) < MIN_FONT:
                 add_p("font", f"{c.id} uses fontSize {font(c):g}")
     return probs, len(crossings)
+
+
+def on_bar(page, a, b, allr):
+    """Whether one of two blocks is a bar that runs straight across the other."""
+    for bar, blk in ((a, b), (b, a)):
+        if page.kind.get(bar) != "bar" or page.kind.get(blk) in (None, "", "bar"):
+            continue
+        (bx, by, bw, bh), (x, y, w, h) = allr[bar], allr[blk]
+        if bh >= bw and x < bx and bx + bw < x + w and by < y and y + h < by + bh:
+            return True
+        if bw > bh and y < by and by + bh < y + h and bx < x and x + w < bx + bw:
+            return True
+    return False
 
 
 def crosses_forward(p, q, bar):
