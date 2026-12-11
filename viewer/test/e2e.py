@@ -156,9 +156,9 @@ def test_render(br, name):
 
 
 def shown_values(page):
-    """[(path, text, kind)] of every value drawn on the diagram."""
+    """[(path, text, kind)] of every value drawn on the diagram (hidden slots hold none)."""
     return page.eval_on_selector_all(
-        "svg.diagram g.badge, svg.diagram g.wire-value",
+        "svg.diagram g.badge:not(.empty):not(.unplaced), svg.diagram g.wire-value:not(.empty):not(.unplaced)",
         "gs => gs.map(g => [g.dataset.path, g.querySelector('text').textContent, g.classList.contains('badge') ? 'badge' : 'wire'])",
     )
 
@@ -775,11 +775,18 @@ def test_clock_switch(br):
 
 
 def test_spectrum_findings(br):
-    """(B8) Not-checked entries are collapsed and grouped per rule; findings stay listed."""
+    """(B8) Not-checked and not-applicable entries are collapsed and grouped
+    per rule, each listed only when the engine reports some; findings stay listed."""
     page = br.open("clean")
-    nc = page.locator("#findings details.not-checked")
-    check(nc.count() == 1 and nc.get_attribute("open") is None, "spectrum clean: not-checked list missing or open")
-    check(page.locator("#findings details.nc-rule").count() >= 1, "spectrum clean: not-checked not grouped by rule")
+    for cls, key in (("not-checked", "not_checked"), ("not-applicable", "not_applicable")):
+        n = page.evaluate(f"(window.circus.design.check.{key} || []).length")
+        box = page.locator(f"#findings details.{cls}")
+        if n:
+            check(box.count() == 1 and box.get_attribute("open") is None, f"spectrum clean: {cls} list missing or open")
+            check(box.locator("details.nc-rule").count() >= 1, f"spectrum clean: {cls} not grouped by rule")
+        else:
+            check(box.count() == 0, f"spectrum clean: an empty {cls} list is shown")
+    check(page.evaluate("(window.circus.design.check.not_applicable || []).length") > 0, "spectrum clean: no not-applicable entries to show")
     page.close()
     page = br.open("cdc-bridge-bypassed")
     n = int(page.inner_text("#findings-count"))
@@ -787,7 +794,7 @@ def test_spectrum_findings(br):
     first = page.locator("#findings .finding").first
     check(first.is_visible(), "cdc-bridge-bypassed: first finding not visible")
     page.close()
-    print(f"ok   spectrum findings: not checked collapsed and grouped; {n} findings listed")
+    print(f"ok   spectrum findings: not checked and not applicable collapsed and grouped; {n} findings listed")
 
 
 SPECTRUM_BUGS = {

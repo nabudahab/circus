@@ -416,7 +416,9 @@ def prove_checks(run, tally, name, order):
 
 
 def clicks(page, where, tally):
-    """A click on each overlay starts a trace of its own signal."""
+    """A click on each overlay starts a trace of its own signal; a value that
+    stands for a bundle (a "+N" tag or badge row) opens the bundle's member
+    list instead, which holds that signal, and its Trace button traces it."""
     n = page.evaluate("document.querySelectorAll('svg.diagram g.wire-value, svg.diagram g.badge').length")
     tried = 0
     for i in range(n):
@@ -426,12 +428,20 @@ def clicks(page, where, tally):
         path = target.get_attribute("data-path")
         target.locator("rect").first.click()
         got = page.evaluate("window.circus.trail.length ? window.circus.trail[0].step.path : null")
+        members = page.evaluate("window.circus.card && window.circus.card.kind === 'members' ? window.circus.card.group.members.map((m) => m.path) : null")
+        if got is None and members is not None:
+            if path not in members:
+                tally.fail(f"{where}: the value of {path} opened a member list without it: {members}")
+            else:
+                page.locator(f'#trace-body .tr-card button.mem-trace[title^="Trace {path} at "]').first.click()
+                got = page.evaluate("window.circus.trail.length ? window.circus.trail[0].step.path : null")
         tried += 1
         if got != path:
             tally.fail(f"{where}: clicking the value of {path} traced {got}")
         page.keyboard.press("Escape")
         if page.evaluate("window.circus.trail.length"):
             page.evaluate("window.circus.clearTrace()")
+        page.evaluate("window.circus.card && window.circus.setCard(null)")
     return tried
 
 

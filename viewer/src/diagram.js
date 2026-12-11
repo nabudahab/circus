@@ -976,17 +976,19 @@ export class DiagramView {
     }
   }
 
-  // Writes a frame's values into the placed slots; hides slots without one.
+  // Writes a frame's values into the placed slots; hides slots without one
+  // and clears them, so no value of an earlier frame or run stays behind.
   paint(frame) {
     const s = this.slots;
-    for (const { rows } of s.badges.values()) rows.forEach((r) => r.g.classList.add('empty'));
+    const blank = (r) => { r.g.classList.add('empty'); r.text.textContent = ''; r.title.textContent = ''; };
+    for (const { rows } of s.badges.values()) rows.forEach(blank);
     const done = new Set();
     for (const t of s.tags.values()) {
       if (done.has(t.item)) continue;
       done.add(t.item);
       const f = frame && frame.edges[t.lead];
       const r = t.rows[0];
-      if (!f || f.text === undefined) { r.g.classList.add('empty'); continue; }
+      if (!f || f.text === undefined) { blank(r); continue; }
       const lit = t.item.edges.some((e) => frame.edges[e] && frame.edges[e].lit);
       this.fill(r, f.text, `v-${f.cls}` + (lit ? ' lit' : ''), f.title + (t.item.edges.length > 1 ? `\nshown once for ${t.item.edges.join(', ')}` : ''));
       r.g.dataset.path = f.path;

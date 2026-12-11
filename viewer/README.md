@@ -45,7 +45,8 @@ through their visible controls:
 - every page renders with its labels inside their blocks; the cycle steps by
   button and arrow key with values matching the engine;
 - the findings panel lists and highlights the swapped-bundle edges, a canvas
-  mark selects its finding, and the not-checked list is collapsed;
+  mark selects its finding, and the not-checked list and the per-rule
+  not-applicable counts are collapsed;
 - opening a refused file keeps the run; a waveform whose scope matches
   nothing (`test/fixtures/wrong-scope.vcd`), or whose scope choice is
   cancelled (`ambiguous.vcd`), leaves no value, time or trace of the
@@ -73,7 +74,8 @@ step back, with a trace active and after a reload, it checks that value tags,
 badges and finding marks overlap no other overlay, block, label or wire of
 another signal; that every wire ends on its block's drawn outline; that
 everything drawn lies inside the page's extent; that a click on each value
-traces that value; and that values stay at the same place. It first draws
+traces that value (a value that stands for a bundle opens its member list,
+whose Trace button traces it); and that values stay at the same place. It first draws
 each of these mistakes into a page and expects its check to report it.
 Overlaps already in the authored draw.io geometry are listed per page and do
 not fail the test:
