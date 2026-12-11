@@ -315,7 +315,10 @@ Coverage (`undrawn`) spans every page of a module at one level: a register
 or instance drawn on any of them counts. A module-wide finding is reported on
 the first such page (by file, then page name), so `--diagram` shows each page
 exactly the findings it has in a full run. At register level a path counts
-as drawn when any edge joins its two blocks in that direction.
+as drawn when any edge joins its two blocks in that direction. At system
+level an input port that reaches an output port through the module's own
+assignments, with no instance between, needs an edge between their `port`
+blocks or an omission of either port.
 
 `stage` compares each register-level edge with the pipeline bars it crosses
 left to right (top to bottom for a horizontal bar) or ends at: a drawn

@@ -932,3 +932,19 @@ fn system_direction_exempts_a_shared_clock() {
     assert!(has(&r, "e", Rule::Direction, "neither u_s.o_b nor u_d.i_b drives the connection"), "{}", show(&r));
     assert!(!r.findings.iter().any(|f| f.message.contains("o_clk")), "{}", show(&r));
 }
+
+#[test]
+fn system_undrawn_port_to_port_path() {
+    // `assign y = a;` in the page module itself: no instance carries it.
+    let g = graph("top", vec![M::new("top").input("a", 1).output("y", 1).comb("y", &["a"])]);
+    let blocks = || vec![block("a", Kind::Port, "a", 0.0, 100.0), block("y", Kind::Port, "y", 200.0, 100.0)];
+    let p = page("top", Level::System, blocks(), &[("e_ay", "a", "y", "a y")], vec![]);
+    let r = run(&[p], &g);
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    let p = page("top", Level::System, blocks(), &[], vec![]);
+    let r = run(&[p], &g);
+    assert!(has(&r, "", Rule::Undrawn, "a reaches y through top without an instance"), "{}", show(&r));
+    let p = page("top", Level::System, blocks(), &[], vec![omission("n_a", "a")]);
+    let r = run(&[p], &g);
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Undrawn), "{}", show(&r));
+}

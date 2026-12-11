@@ -11,7 +11,7 @@ use super::{BlockBinding, Ctx, EdgeBinding, Rule, Sink};
 use crate::bind::iface::{BundleDecl, Side, SignalDir};
 use crate::bind::net::{suggest, Clocks, ModNet, Nets};
 use crate::diagram::Kind;
-use crate::graph::{Direction, Expr, Module, Op};
+use crate::graph::{AssignKind, Direction, Expr, Module, Op};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,6 +371,32 @@ fn shared_input(src: &Unit, a: &UPort, dst: &Unit, b: &UPort) -> bool {
     a.clock_or_reset && b.clock_or_reset && src.drives(a) == Some(false) && dst.drives(b) == Some(false)
 }
 
+/// Each (input port, output port) pair joined by combinational assignments
+/// of `m` alone, sorted.
+fn port_to_port(m: &Module) -> Vec<(String, String)> {
+    let mut fwd: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for a in m.assignments.iter().filter(|a| a.kind == AssignKind::Comb) {
+        for s in &a.sources {
+            fwd.entry(s.as_str()).or_default().insert(a.target.as_str());
+        }
+    }
+    let outputs: BTreeSet<&str> = m.ports.iter().filter(|p| p.dir == Direction::Out).map(|p| p.name.as_str()).collect();
+    let mut out = Vec::new();
+    for p in m.ports.iter().filter(|p| p.dir == Direction::In) {
+        let mut seen: BTreeSet<&str> = [p.name.as_str()].into_iter().collect();
+        let mut stack = vec![p.name.as_str()];
+        while let Some(v) = stack.pop() {
+            for t in fwd.get(v).into_iter().flatten() {
+                if seen.insert(t) {
+                    stack.push(t);
+                }
+            }
+        }
+        out.extend(seen.into_iter().filter(|s| outputs.contains(s)).map(|o| (p.name.clone(), o.to_string())));
+    }
+    out
+}
+
 /// The nets a port is on: its bits, most significant first, as `net` or
 /// `net[hi:lo]` parts, or its net names without a bit mapping.
 fn port_text(m: &Module, p: &UPort) -> String {
@@ -422,6 +448,8 @@ struct Coverage {
     omitted_instances: BTreeSet<String>,
     omitted_ports: BTreeSet<(String, String)>,
     omitted_nets: BTreeSet<String>,
+    /// Page-port pairs an edge joins, both orders.
+    port_edges: BTreeSet<(String, String)>,
 }
 
 pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
@@ -676,6 +704,12 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                 }
             }
         }
+        if src.owner == Owner::Page && dst.owner == Owner::Page {
+            for (a, b) in &pairs {
+                cov.port_edges.insert((a.port.clone(), b.port.clone()));
+                cov.port_edges.insert((b.port.clone(), a.port.clone()));
+            }
+        }
         sink.bindings.edges.insert(
             e.id.clone(),
             EdgeBinding {
@@ -863,6 +897,21 @@ fn dir_word(d: Direction) -> &'static str {
 fn undrawn(sc: &SysCtx, sinks: &mut [Sink], cov: &Coverage) {
     if sinks.is_empty() {
         return;
+    }
+    // Paths from an input port to an output port through this module's own
+    // logic, no instance between: drawn as an edge between their port
+    // blocks, or omitted.
+    for (input, output) in port_to_port(sc.m) {
+        let omitted = [&input, &output].iter().any(|p| cov.omitted_nets.contains(sc.net.root(p)));
+        if !omitted && !cov.port_edges.contains(&(input.clone(), output.clone())) {
+            sinks[0].finding(
+                "",
+                Rule::Undrawn,
+                format!("{input} reaches {output} through {} without an instance, but no edge joins them and neither is omitted", sc.module),
+                vec![input.clone(), output.clone()],
+                sc.m.assignments_to(&output).next().and_then(|a| a.source.as_ref()).or(sc.m.source.as_ref()),
+            );
+        }
     }
     for inst in &sc.m.instances {
         if cov.omitted_instances.contains(&inst.name) {
