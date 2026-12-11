@@ -463,7 +463,7 @@ pub(crate) fn plan(page: &Page, ifaces: &InterfaceSet, graph: Option<&ImplGraph>
             ports.extend(b.plan.top_ports.order.iter().filter(|p| *p == n || p.starts_with(&prefix)).cloned());
         }
         if !ports.is_empty() {
-            let label = if blk.label.is_empty() { blk.id.clone() } else { blk.label.clone() };
+            let label = if blk.label.is_empty() { blk.id.clone() } else { crate::diagram::one_line(&blk.label) };
             b.plan.externals.push((label, ports));
         }
     }

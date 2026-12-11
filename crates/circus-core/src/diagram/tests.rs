@@ -50,7 +50,7 @@ fn loads_plain_file() {
     assert_eq!(ids, ["imem", "inc", "m1", "pc"]);
     let imem = p.block("imem").unwrap();
     assert_eq!(imem.kind, Kind::Port);
-    assert_eq!(imem.label, "Instruction memory");
+    assert_eq!(imem.label, "Instruction\nmemory");
     assert_eq!(imem.rtl, ["imem_addr", "imem_rdata"]);
     let pc = p.block("pc").unwrap();
     assert_eq!((pc.x, pc.y, pc.w, pc.h), (40.0, 80.0, 60.0, 90.0));
@@ -233,7 +233,12 @@ fn edge_label_child_is_joined() {
 #[test]
 fn helpers() {
     assert_eq!(split_names(" a, b\tc "), ["a", "b", "c"]);
-    assert_eq!(plain_label("<div>A&nbsp;<b>B</b></div><div>C</div>"), "A B C");
+    assert_eq!(plain_label("<div>A&nbsp;<b>B</b></div><div>C</div>", true), "A B\nC");
+    assert_eq!(plain_label("xbar\nu_xbar\n  dmem_addr[7]   selects ", true), "xbar\nu_xbar\ndmem_addr[7] selects");
+    assert_eq!(plain_label("a<br>b<br/><br>c", true), "a\nb\nc");
+    assert_eq!(plain_label("\nop  rd\n   rs1 \n\nimm\n", false), "op  rd\n   rs1\n\nimm");
+    assert!(looks_html("<b>A</b>") && looks_html("a<br/>b") && !looks_html("a<b") && !looks_html("x <= y"));
+    assert_eq!(one_line("a\nb  c"), "a b c");
     let s = parse_style("ellipse;fillColor=#fff;");
     assert_eq!(s.get("ellipse").map(String::as_str), Some(""));
     assert_eq!(s.get("fillColor").map(String::as_str), Some("#fff"));
