@@ -3,6 +3,7 @@
 
 use crate::manifest::Manifest;
 use crate::Error;
+use std::path::Path;
 use std::process::Command;
 
 /// The slang executable. It must be on `PATH`.
@@ -52,5 +53,45 @@ pub fn run(manifest: &Manifest, sources: &[String]) -> Result<serde_json::Value,
         )));
     }
     let text = std::fs::read_to_string(&out).map_err(|e| Error::io(&out, e))?;
-    serde_json::from_str(&text).map_err(|e| Error::Slang(format!("slang wrote unreadable AST JSON: {e}")))
+    let mut ast: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| Error::Slang(format!("slang wrote unreadable AST JSON: {e}")))?;
+    let root = manifest.root.canonicalize().unwrap_or_else(|_| manifest.root.clone());
+    relativize(&mut ast, &root);
+    Ok(ast)
+}
+
+/// Rewrites every source file name in the AST relative to `root`, with `/`
+/// separators, so names match the `files` keys.
+fn relativize(v: &mut serde_json::Value, root: &Path) {
+    use serde_json::Value as J;
+    match v {
+        J::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                if matches!(k.as_str(), "source_file" | "source_file_start" | "source_file_end") {
+                    if let J::String(f) = x {
+                        *f = relative_name(f, root);
+                    }
+                } else {
+                    relativize(x, root);
+                }
+            }
+        }
+        J::Array(a) => a.iter_mut().for_each(|x| relativize(x, root)),
+        _ => {}
+    }
+}
+
+fn relative_name(f: &str, root: &Path) -> String {
+    let p = Path::new(f);
+    let p = if p.is_absolute() {
+        let canon = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        match canon.strip_prefix(root) {
+            Ok(r) => r.to_path_buf(),
+            Err(_) => return f.replace('\\', "/"),
+        }
+    } else {
+        p.to_path_buf()
+    };
+    let s = p.to_string_lossy().replace('\\', "/");
+    s.trim_start_matches("./").to_string()
 }

@@ -64,11 +64,25 @@ pub fn convert(ast: &J, top: &str, mut files: BTreeMap<String, String>, root: &P
     let mut index = HashMap::new();
     index_symbols(ast, &mut index);
     let lines = files.iter().map(|(k, v)| (k.clone(), line_starts(v))).collect();
+    let mut iface_targets = HashSet::new();
+    collect_iface_targets(ast, &mut iface_targets);
+    let mut aliases = HashMap::new();
+    let mut by_addr: Vec<(&u64, &&J)> = index.iter().collect();
+    by_addr.sort_by_key(|(a, _)| **a);
+    for (_, sym) in by_addr {
+        if kind(sym) == "TypeAlias" {
+            if let Some(t) = s(sym, "target") {
+                aliases.entry(name(sym).to_string()).or_insert(t);
+            }
+        }
+    }
     let mut cx = Cx {
         index,
         files: &files,
         lines,
         modules: BTreeMap::new(),
+        iface_targets,
+        aliases,
     };
     let top_inst = design
         .get("members")
@@ -141,6 +155,19 @@ fn collect_files(v: &J, out: &mut BTreeSet<String>) {
             }
         }
         J::Array(a) => a.iter().for_each(|x| collect_files(x, out)),
+        _ => {}
+    }
+}
+
+fn collect_iface_targets(v: &J, out: &mut HashSet<u64>) {
+    match v {
+        J::Object(o) => {
+            if let Some((a, _)) = o.get("ifaceInstance").and_then(J::as_str).and_then(sym_ref) {
+                out.insert(a);
+            }
+            o.values().for_each(|x| collect_iface_targets(x, out));
+        }
+        J::Array(a) => a.iter().for_each(|x| collect_iface_targets(x, out)),
         _ => {}
     }
 }
@@ -239,6 +266,11 @@ struct Cx<'a> {
     files: &'a BTreeMap<String, String>,
     lines: HashMap<String, Vec<usize>>,
     modules: BTreeMap<String, Module>,
+    /// Addresses of interface instances some connection names.
+    iface_targets: HashSet<u64>,
+    /// Typedef name (unqualified) → target type string, for types slang
+    /// prints by name.
+    aliases: HashMap<String, &'a str>,
 }
 
 /// The interface instance and modport a parent connects to an interface port.
@@ -286,11 +318,30 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn definition_kind(&self, body: &J) -> &'a str {
-        s(body, "definition")
-            .and_then(|r| self.lookup(r))
-            .and_then(|d| s(d, "definitionKind"))
-            .unwrap_or("Module")
+    /// The port a connection names: slang writes it as a `"<addr> <name>"`
+    /// link; older output inlines the symbol.
+    fn port_of<'b>(&self, c: &'b J) -> Option<(&'b str, Option<&'a J>)>
+    where
+        'a: 'b,
+    {
+        match c.get("port")? {
+            J::String(r) => {
+                let (_, n) = sym_ref(r)?;
+                Some((n, self.lookup(r)))
+            }
+            p => Some((name(p), None)).filter(|(n, _)| !n.is_empty()),
+        }
+    }
+
+    /// An instance of an interface: by its definition's kind, or, when the
+    /// definition is not in the AST, by having modports or being connected
+    /// to an interface port.
+    fn is_interface(&self, inst: &J, body: &J) -> bool {
+        if let Some(k) = s(body, "definition").and_then(|r| self.lookup(r)).and_then(|d| s(d, "definitionKind")) {
+            return k == "Interface";
+        }
+        arr(body, "members").iter().any(|m| kind(m) == "Modport")
+            || inst.get("addr").and_then(J::as_u64).is_some_and(|a| self.iface_targets.contains(&a))
     }
 
     fn definition_name<'b>(&self, body: &'b J) -> &'b str {
@@ -349,6 +400,14 @@ impl<'a> Cx<'a> {
         let mut t = t.trim().to_string();
         for _ in 0..16 {
             let Some((addr, _)) = sym_ref(&t).filter(|(_, n)| !n.is_empty()) else {
+                // A typedef printed by name alone.
+                if !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':') {
+                    let short = t.rsplit("::").next().unwrap_or(&t);
+                    if let Some(target) = self.aliases.get(short).filter(|x| x.trim() != t) {
+                        t = target.trim().to_string();
+                        continue;
+                    }
+                }
                 break;
             };
             let Some(sym) = self.index.get(&addr) else { break };
@@ -399,7 +458,17 @@ impl<'a> Cx<'a> {
             "shortint" => 16,
             "int" | "integer" => 32,
             "longint" | "time" => 64,
-            _ => return None,
+            _ => {
+                // A typedef printed by name, `pkg::name[3:0]`.
+                let ident = t.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':')).unwrap_or(t.len());
+                let (full, dims) = t.split_at(ident);
+                let short = full.rsplit("::").next().unwrap_or(full);
+                let target = *self.aliases.get(short)?;
+                if target.trim() == t.trim() {
+                    return None;
+                }
+                return Some(self.type_width(target)? * dims_product(dims.trim())?);
+            }
         };
         Some(w * dims_product(dims.trim())?)
     }
@@ -476,6 +545,12 @@ impl<'a> Cx<'a> {
         scope: &mut Scope,
         module: &mut Module,
     ) {
+        // A port's internal variable is the port, wherever slang lists it.
+        let port_internal: HashSet<u64> = members
+            .iter()
+            .filter(|p| kind(p) == "Port")
+            .filter_map(|p| s(p, "internalSymbol").and_then(sym_ref).map(|(a, _)| a))
+            .collect();
         for m in members {
             match kind(m) {
                 "Port" if !in_iface && prefix.is_empty() => {
@@ -495,7 +570,7 @@ impl<'a> Cx<'a> {
                 }
                 "Net" | "Variable" => {
                     let a = m.get("addr").and_then(J::as_u64);
-                    if a.is_some_and(|a| scope.names.contains_key(&a)) {
+                    if a.is_some_and(|a| port_internal.contains(&a) || scope.names.contains_key(&a)) {
                         continue; // a port's internal symbol
                     }
                     self.signal(scope, module, format!("{prefix}{}", name(m)), m);
@@ -530,7 +605,7 @@ impl<'a> Cx<'a> {
                 }
                 "Instance" => {
                     let Some(body) = self.body_of(m) else { continue };
-                    if self.definition_kind(body) != "Interface" {
+                    if !self.is_interface(m, body) {
                         continue;
                     }
                     let inner = format!("{prefix}{}.", name(m));
@@ -591,8 +666,8 @@ impl<'a> Cx<'a> {
                 .iter()
                 .find(|p| kind(p) == "Parameter" && name(p) == var)
                 .and_then(|p| s(p, "value"))
-                .map(str::to_string)
-                .or_else(|| blk.get("constructIndex").map(|v| v.to_string()))
+                .map(|v| parse_int(v).map(|i| i.to_string()).unwrap_or_else(|| v.to_string()))
+                .or_else(|| blk.get("arrayIndex").or_else(|| blk.get("constructIndex")).map(|v| v.to_string()))
                 .unwrap_or_default();
             out.push((blk, format!("{prefix}{}[{idx}].", name(m))));
         }
@@ -673,7 +748,7 @@ impl<'a> Cx<'a> {
                 "ProceduralBlock" => self.procedural(m, scope, module),
                 "Instance" => {
                     let Some(body) = self.body_of(m) else { continue };
-                    if self.definition_kind(body) == "Interface" {
+                    if self.is_interface(m, body) {
                         self.iface_instance(m, body, prefix, scope, module, children);
                     } else {
                         let (inst, conns) = self.module_instance(m, body, prefix, scope);
@@ -729,10 +804,10 @@ impl<'a> Cx<'a> {
         let scope = &own;
         // Port connections of an interface instance drive its port signals.
         for c in arr(m, "connections") {
-            let (Some(port), Some(e)) = (c.get("port"), c.get("expr")) else { continue };
+            let (Some((port_name, _)), Some(e)) = (self.port_of(c), c.get("expr")) else { continue };
             let e = if kind(e) == "Assignment" { e.get("left").unwrap_or(e) } else { e };
             let raw = Raw {
-                target: format!("{inner}{}", name(port)),
+                target: format!("{inner}{port_name}"),
                 bits: None,
                 rhs: self.expr(e, scope),
                 conditions: vec![],
@@ -757,8 +832,8 @@ impl<'a> Cx<'a> {
         let mut conns = HashMap::new();
         let mut connections = Vec::new();
         for c in arr(m, "connections") {
-            let Some(port) = c.get("port") else { continue };
-            if kind(port) == "InterfacePort" {
+            let Some((port_name, port)) = self.port_of(c) else { continue };
+            if c.get("ifaceInstance").is_some() || port.is_some_and(|p| kind(p) == "InterfacePort") {
                 let Some((inst_addr, inst_name)) = s(c, "ifaceInstance").and_then(sym_ref) else {
                     continue;
                 };
@@ -766,12 +841,12 @@ impl<'a> Cx<'a> {
                     instance: inst_addr,
                     modport: s(c, "modport").and_then(sym_ref).map(|(a, _)| a),
                 };
-                conns.insert(name(port).to_string(), conn);
+                conns.insert(port_name.to_string(), conn);
                 let local = scope.ifaces.get(&inst_addr).cloned().unwrap_or_else(|| inst_name.to_string());
                 for (sig, _, _, _) in self.iface_members(conn) {
                     let parent = format!("{local}.{sig}");
                     connections.push(Connection {
-                        port: format!("{}.{sig}", name(port)),
+                        port: format!("{port_name}.{sig}"),
                         expr: Some(Expr::Sig {
                             sig: parent.clone(),
                             bits: None,
@@ -787,7 +862,7 @@ impl<'a> Cx<'a> {
             });
             let sources = expr.as_ref().map(|e| sources_of([e])).unwrap_or_default();
             connections.push(Connection {
-                port: name(port).to_string(),
+                port: port_name.to_string(),
                 expr,
                 sources,
             });
