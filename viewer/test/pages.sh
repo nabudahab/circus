@@ -51,13 +51,11 @@ case "$example" in
     (cd "$dir" && ./run.sh > /dev/null)
     "$circus" view "$dir/circus.toml" --wave "$dir/out/clean/tb_soc.vcd" --out "$out/clean.html"
     for bug in ${BUGS:-forward-ex-disconnected ex-reset-polarity cdc-bridge-bypassed}; do
-      # The view shows the patched source, so simulate and view a patched copy.
-      copy="$(mktemp -d)"
-      cp -r "$dir/circus.toml" "$dir/rtl" "$dir/tb" "$dir/diagrams" "$dir/run.sh" "$copy/"
-      (cd "$copy" && patch -s -p1 < "$dir/bugs/$bug.patch" && ./run.sh > /dev/null) || true
-      [ -f "$copy/out/clean/tb_soc.vcd" ] || { echo "pages.sh: bug $bug wrote no tb_soc.vcd" >&2; exit 1; }
-      "$circus" view "$copy/circus.toml" --wave "$copy/out/clean/tb_soc.vcd" --out "$out/$bug.html"
-      rm -rf "$copy"
+      # run.sh keeps the patched copy in out/BUG/; the view shows its source.
+      # A bug's bench prints FAIL and run.sh exits 1; the run is still written.
+      (cd "$dir" && ./run.sh bug "$bug" > /dev/null) || true
+      [ -f "$dir/out/$bug/tb_soc.vcd" ] || { echo "pages.sh: bug $bug wrote no tb_soc.vcd" >&2; exit 1; }
+      "$circus" view "$dir/out/$bug/circus.toml" --wave "$dir/out/$bug/tb_soc.vcd" --out "$out/$bug.html"
     done
     ;;
   *)

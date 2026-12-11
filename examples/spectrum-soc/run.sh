@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Build and run tb_soc with Verilator, writing a VCD and an FST waveform.
 #   ./run.sh              clean design        -> out/clean/
-#   ./run.sh bug <name>   bugs/<name>.patch applied to a temporary copy -> out/<name>/
-# Exits 0 when the bench prints PASS, 1 when it prints FAIL.
+#   ./run.sh bug <name>   copy circus.toml, rtl/, tb/ and diagrams/ to out/<name>/,
+#                         apply bugs/<name>.patch there and simulate the copy
+#                         -> out/<name>/ (check and view the copy's circus.toml)
+# Exits 0 when the bench prints PASS, 1 when it prints FAIL, 2 on a build error.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,18 +18,25 @@ if [ "${1:-}" = bug ]; then
         echo "unknown bug '$name'; choose one of:" $(cd "$here/bugs" && ls *.patch | sed 's/\.patch$//') >&2
         exit 2
     fi
-    src=$(mktemp -d)
-    trap 'rm -rf "$src"' EXIT
-    cp -r "$here/rtl" "$here/tb" "$src/"
-    (cd "$src" && git apply "$patch")
+    # Apply the patch outside any Git work tree, so git apply reads its
+    # paths relative to the copy; then keep the copy beside its waveforms.
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp -r "$here/circus.toml" "$here/rtl" "$here/tb" "$here/diagrams" "$tmp/"
+    (cd "$tmp" && git apply "$patch")
+    out=$here/out/$name
+    rm -rf "$out"
+    mkdir -p "$here/out"
+    cp -r "$tmp" "$out"
+    src=$out
 elif [ $# -gt 0 ]; then
     echo "usage: run.sh [bug <name>]" >&2
     exit 2
+else
+    out=$here/out/clean
+    rm -rf "$out"
+    mkdir -p "$out"
 fi
-
-out=$here/out/$name
-rm -rf "$out"
-mkdir -p "$out"
 
 spectrum=$src/rtl/spectrum
 sources=(
