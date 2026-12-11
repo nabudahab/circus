@@ -364,4 +364,3 @@ const check = {
 };
 
 export const bundle = { schema: 'circus-view/1', graph, diagrams, check, manifest: { top: 'soc' } };
-

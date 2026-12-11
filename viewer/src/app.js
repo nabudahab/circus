@@ -572,4 +572,3 @@ class App {
 }
 
 function hasFiles(e) { return e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'); }
-
