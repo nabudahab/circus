@@ -1301,8 +1301,11 @@ impl<'a> Cx<'a> {
         match n {
             J::Object(o) => {
                 if matches!(kind(n), "NamedValue" | "HierarchicalValue") {
-                    if let Some(sig) = self.local_sig(n, scope) {
-                        out.insert(sig);
+                    // Resolve the name directly: going through `expr` would
+                    // come back here for a name that is not a signal (a
+                    // procedural loop variable) and never end.
+                    if n.get("constant").is_none() {
+                        out.extend(self.named(n, scope));
                     }
                     return;
                 }
@@ -1311,6 +1314,21 @@ impl<'a> Cx<'a> {
             J::Array(a) => a.iter().for_each(|x| self.reads(x, scope, out)),
             _ => {}
         }
+    }
+
+    /// The module-local signal a `NamedValue` or `HierarchicalValue` names,
+    /// if it names one. A hierarchical reference (`out.valid`) is resolved by
+    /// its text first: slang shares symbols between identical bodies.
+    fn named(&self, n: &J, scope: &Scope) -> Option<String> {
+        if kind(n) == "HierarchicalValue" {
+            if let Some(t) = self.text(n).map(|t| t.split_whitespace().collect::<String>()) {
+                if scope.locals.contains(&t) {
+                    return Some(t);
+                }
+            }
+        }
+        let (a, _) = s(n, "symbol").and_then(sym_ref)?;
+        scope.names.get(&a).cloned()
     }
 
     fn expr(&self, n: &J, scope: &Scope) -> Expr {
@@ -1327,23 +1345,10 @@ impl<'a> Cx<'a> {
                 None => self.opaque_of(n, scope),
             },
             "NamedValue" | "HierarchicalValue" => {
-                // A hierarchical reference (`out.valid`) is resolved by its
-                // text first: slang shares symbols between identical bodies.
-                if kind(n) == "HierarchicalValue" {
-                    if let Some(t) = self.text(n).map(|t| t.split_whitespace().collect::<String>()) {
-                        if scope.locals.contains(&t) {
-                            return Expr::Sig { sig: t, bits: None };
-                        }
-                    }
+                if let Some(sig) = self.named(n, scope) {
+                    return Expr::Sig { sig, bits: None };
                 }
-                let r = s(n, "symbol").and_then(sym_ref);
-                if let Some(local) = r.and_then(|(a, _)| scope.names.get(&a)) {
-                    return Expr::Sig {
-                        sig: local.clone(),
-                        bits: None,
-                    };
-                }
-                let sym = r.and_then(|(a, _)| self.index.get(&a));
+                let sym = s(n, "symbol").and_then(sym_ref).and_then(|(a, _)| self.index.get(&a));
                 if let Some(v) = sym.filter(|s| matches!(kind(s), "EnumValue" | "Parameter")).and_then(|s| s.get("value")) {
                     if let Some(v) = v.as_str() {
                         return konst(v);
