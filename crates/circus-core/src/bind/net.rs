@@ -224,7 +224,9 @@ impl Nets {
 }
 
 fn alias_classes(m: &Module) -> BTreeMap<String, String> {
-    // Union-find over `assign a = b;` with no select and no condition.
+    // Union-find over `assign a = b;` with no select and no condition,
+    // between signals of the same declared width: only then is each bit of
+    // one the same bit of the other.
     let mut parent: BTreeMap<String, String> = BTreeMap::new();
     fn find(parent: &mut BTreeMap<String, String>, x: &str) -> String {
         let mut r = x.to_string();
@@ -241,6 +243,9 @@ fn alias_classes(m: &Module) -> BTreeMap<String, String> {
             continue;
         }
         if let Expr::Sig { sig, bits: None } = &a.rhs {
+            if m.signal_width(&a.target).is_none() || m.signal_width(&a.target) != m.signal_width(sig) {
+                continue;
+            }
             let ra = find(&mut parent, &a.target);
             let rb = find(&mut parent, sig);
             if ra != rb {

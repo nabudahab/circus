@@ -290,6 +290,15 @@ Rules: `unbound`, `module`, `unconnected`, `undrawn`, `stage`, `direction`,
 `width`, `crossing` (see `docs/foundation.md` section 8). Findings are sorted
 by file, page, element, rule, then message.
 
+`unconnected` at system level compares each port pair bit by bit: each bit
+of the narrower port must be the same net bit as the wider port's bit in
+that position, so disjoint or overlapping slices of one net and
+concatenations in another order are not connected (a width difference is
+the `width` rule's). A port wired to anything but signals, slices and
+concatenations is a value of its own and connects to nothing. Two signals
+are one net only through `assign a = b;` with no select, no condition and
+the same declared width. Bit indices are the declared ones.
+
 Coverage (`undrawn`) spans every page of a module at one level: a register
 or instance drawn on any of them counts. A module-wide finding is reported on
 the first such page (by file, then page name), so `--diagram` shows each page

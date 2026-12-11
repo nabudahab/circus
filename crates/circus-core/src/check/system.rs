@@ -31,6 +31,10 @@ pub(crate) struct UPort {
     pub width: u32,
     /// Alias roots of the page-module nets on this port.
     pub nets: BTreeSet<String>,
+    /// The page-module net bit on each port bit, least significant first,
+    /// when the port is wired to signals, slices and concatenations of
+    /// known width.
+    pub bits: Option<Vec<(String, u32)>>,
     /// A clock or reset input of its module, derived from the RTL. A
     /// plain-port bundle may hold one that the other side lacks.
     pub clock_or_reset: bool,
@@ -122,6 +126,48 @@ impl SysCtx<'_> {
         }
     }
 
+    /// The page-module net bit on each bit of `port`, least significant
+    /// first. None when the connection is not signals, slices and
+    /// concatenations of known width.
+    fn bits_of(&self, owner: &Owner, port: &str) -> Option<Vec<(String, u32)>> {
+        let expr = match owner {
+            Owner::Page => Expr::Sig { sig: port.to_string(), bits: None },
+            Owner::Inst(i, _) => {
+                let c = self.m.instance(i)?.connections.iter().find(|c| c.port == port)?;
+                match (&c.expr, c.sources.as_slice()) {
+                    (Some(e), _) => e.clone(),
+                    (None, [s]) => Expr::Sig { sig: s.clone(), bits: None },
+                    _ => return None,
+                }
+            }
+        };
+        let mut out = Vec::new();
+        self.expr_bits(&expr, &mut out)?;
+        Some(out)
+    }
+
+    fn expr_bits(&self, e: &Expr, out: &mut Vec<(String, u32)>) -> Option<()> {
+        match e {
+            Expr::Sig { sig, bits } => {
+                let width = self.m.signal_width(sig)?;
+                let [hi, lo] = bits.unwrap_or([width.checked_sub(1)?, 0]);
+                if hi < lo || hi >= width {
+                    return None;
+                }
+                let root = self.net.root(sig);
+                out.extend((lo..=hi).map(|b| (root.to_string(), b)));
+            }
+            // A concatenation lists its most significant part first.
+            Expr::Op { op: Op::Concat, args } => {
+                for a in args.iter().rev() {
+                    self.expr_bits(a, out)?;
+                }
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     /// Resolves a bundle or port name on `owner`.
     pub fn unit(&self, owner: &Owner, name: &str) -> Result<Unit, String> {
         let (mname, md) = self.module_def(owner)?;
@@ -139,6 +185,7 @@ impl SysCtx<'_> {
                 dir: p.dir,
                 width: p.width,
                 nets: self.nets_of(owner, pname),
+                bits: self.bits_of(owner, pname),
                 clock_or_reset,
                 expect,
             })
@@ -291,8 +338,18 @@ pub(crate) fn pair<'u>(a: &'u Unit, b: &'u Unit) -> Result<(Pairs<'u>, Vec<Strin
     Ok((pairs, missing))
 }
 
+/// Whether two ports are on the same bits: each bit of the narrower port is
+/// the same net bit as the wider port's bit in that position. A width
+/// difference is the width rule's. Without a bit mapping, whether they
+/// share a net.
 pub(crate) fn wired(a: &UPort, b: &UPort) -> bool {
-    !a.nets.is_disjoint(&b.nets)
+    match (&a.bits, &b.bits) {
+        (Some(x), Some(y)) => {
+            let n = x.len().min(y.len());
+            n > 0 && x[..n] == y[..n]
+        }
+        _ => !a.nets.is_disjoint(&b.nets),
+    }
 }
 
 /// True when the edge is drawn against the flow its ports declare.
@@ -305,6 +362,34 @@ pub(crate) fn reversed(src: &Unit, dst: &Unit, pairs: &Pairs) -> bool {
         return src.drives(a) == Some(false) && dst.drives(b) == Some(true);
     }
     false
+}
+
+/// The nets a port is on: its bits, most significant first, as `net` or
+/// `net[hi:lo]` parts, or its net names without a bit mapping.
+fn port_text(m: &Module, p: &UPort) -> String {
+    let Some(bits) = &p.bits else { return nets_text(&p.nets) };
+    let mut parts: Vec<(String, u32, u32)> = Vec::new();
+    for (net, b) in bits {
+        match parts.last_mut() {
+            Some((n, _, hi)) if n == net && *hi + 1 == *b => *hi = *b,
+            _ => parts.push((net.clone(), *b, *b)),
+        }
+    }
+    let text: Vec<String> =
+        parts
+            .iter()
+            .rev()
+            .map(|(n, lo, hi)| match m.signal_width(n) {
+                Some(w) if *lo == 0 && *hi + 1 == w => n.clone(),
+                _ if lo == hi => format!("{n}[{lo}]"),
+                _ => format!("{n}[{hi}:{lo}]"),
+            })
+            .collect();
+    if text.len() == 1 {
+        text[0].clone()
+    } else {
+        format!("{{{}}}", text.join(", "))
+    }
 }
 
 fn nets_text(n: &BTreeSet<String>) -> String {
@@ -603,7 +688,7 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
         let mut problems: Vec<String> = missing;
         for (a, b) in &pairs {
             if !wired(a, b) {
-                problems.push(format!("{} is on {}, {} on {}", src.full(a), nets_text(&a.nets), dst.full(b), nets_text(&b.nets)));
+                problems.push(format!("{} is on {}, {} on {}", src.full(a), port_text(sc.m, a), dst.full(b), port_text(sc.m, b)));
             }
         }
         if !problems.is_empty() {
@@ -854,6 +939,7 @@ mod pair_tests {
             dir: Direction::In,
             width: 1,
             nets: BTreeSet::new(),
+            bits: None,
             clock_or_reset,
             expect: None,
         }

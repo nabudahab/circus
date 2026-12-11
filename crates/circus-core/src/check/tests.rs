@@ -3,7 +3,7 @@
 use super::fixture::*;
 use super::*;
 use crate::diagram::{Block, Kind, Level, Omission};
-use crate::graph::{Connection, Direction, Port};
+use crate::graph::{Connection, Direction, Expr, Port};
 
 fn run(pages: &[Page], graph: &ImplGraph) -> Report {
     check(pages, graph, &InterfaceSet::default())
@@ -650,6 +650,85 @@ fn system_crossing_through_a_comb_instance() {
     // Compared through the mux, so only the page port's edge does not apply.
     let na: Vec<&String> = r.not_applicable.iter().filter(|n| n.rule == Rule::Crossing).flat_map(|n| &n.elements).collect();
     assert_eq!(na, vec!["e_o"], "{}", show(&r));
+}
+
+/// u_a drives `a_expr` from its 4-bit output; u_b reads `b_expr` on its
+/// 4-bit input. `top` declares bus (8), x and y (2), n4 (4) and w8 (8),
+/// with `assign w8 = n4;`.
+fn slice_graph(a_expr: Expr, b_expr: Expr) -> ImplGraph {
+    let a = M::new("a").output("o", 4).comb("o", &[]);
+    let b = M::new("b").input("i", 4);
+    let top = M::new("top")
+        .signal("bus", 8)
+        .signal("x", 2)
+        .signal("y", 2)
+        .signal("n4", 4)
+        .signal("w8", 8)
+        .comb("w8", &["n4"])
+        .inst("u_a", "a", &[("o", &["bus"])])
+        .inst("u_b", "b", &[("i", &["bus"])]);
+    let mut g = graph("top", vec![a, b, top]);
+    let top = g.modules.get_mut("top").unwrap();
+    for (inst, e) in [("u_a", a_expr), ("u_b", b_expr)] {
+        let c = &mut top.instances.iter_mut().find(|i| i.name == inst).unwrap().connections[0];
+        c.sources = sig_names(&e);
+        c.expr = Some(e);
+    }
+    g
+}
+
+fn slice_page() -> Page {
+    let blocks = vec![module_block("a", "u_a", "a", 0.0, 100.0), module_block("b", "u_b", "b", 200.0, 100.0)];
+    page("top", Level::System, blocks, &[("e_ab", "a", "b", "u_a.o u_b.i")], vec![])
+}
+
+fn sig_names(e: &Expr) -> Vec<String> {
+    match e {
+        Expr::Sig { sig, .. } => vec![sig.clone()],
+        Expr::Op { args, .. } => {
+            let mut v: Vec<String> = args.iter().flat_map(sig_names).collect();
+            v.sort();
+            v.dedup();
+            v
+        }
+        _ => vec![],
+    }
+}
+
+fn sig(name: &str, bits: Option<[u32; 2]>) -> Expr {
+    Expr::Sig { sig: name.into(), bits }
+}
+
+fn cat(args: Vec<Expr>) -> Expr {
+    Expr::Op { op: crate::graph::Op::Concat, args }
+}
+
+#[test]
+fn system_unconnected_compares_bits() {
+    let low = || sig("bus", Some([3, 0]));
+    let r = run(&[slice_page()], &slice_graph(low(), low()));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Unconnected), "{}", show(&r));
+    // Two slices of one net, with no bit in common.
+    let r = run(&[slice_page()], &slice_graph(low(), sig("bus", Some([7, 4]))));
+    assert!(has(&r, "e_ab", Rule::Unconnected, "u_a.o is on bus[3:0], u_b.i on bus[7:4]"), "{}", show(&r));
+    // Partial overlap.
+    let r = run(&[slice_page()], &slice_graph(low(), sig("bus", Some([5, 2]))));
+    assert!(has(&r, "e_ab", Rule::Unconnected, "u_b.i on bus[5:2]"), "{}", show(&r));
+    // The same parts in another order.
+    let (xy, yx) = (cat(vec![sig("x", None), sig("y", None)]), cat(vec![sig("y", None), sig("x", None)]));
+    let r = run(&[slice_page()], &slice_graph(xy.clone(), xy.clone()));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Unconnected), "{}", show(&r));
+    let r = run(&[slice_page()], &slice_graph(xy, yx));
+    assert!(has(&r, "e_ab", Rule::Unconnected, "u_a.o is on {x, y}, u_b.i on {y, x}"), "{}", show(&r));
+}
+
+#[test]
+fn alias_joins_only_signals_of_one_width() {
+    // `assign w8 = n4;` zero-extends: w8[7:4] is not n4.
+    let r = run(&[slice_page()], &slice_graph(sig("n4", None), sig("w8", Some([7, 4]))));
+    assert!(has(&r, "e_ab", Rule::Unconnected, "u_a.o is on n4, u_b.i on w8[7:4]"), "{}", show(&r));
+    let r = run(&[slice_page()], &slice_graph(sig("n4", None), sig("n4", None)));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Unconnected), "{}", show(&r));
 }
 
 const IFACE: &str = r#"
