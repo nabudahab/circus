@@ -12,8 +12,8 @@
   "title": "Port"
  },
  {
-  "xml": "dVHLbsMgEPwa7thIqXqN2+bUU74AwzrQYLCWbWz36wvGbmKpOSDt7Mw+mGWi6acTysF8Bg2OiXcmGgyBStRPDTjHam41E2+srnl6rP54wlYLyweJ4OmfgtB+gaKkcLLNw7LgPHtlMHj7A1jKr9av/WLiSg5plRe4DVzgfpdIs4PCYvj2GrKUM3EcjSU4D1JldkxfTjlDfe5bpVDLaBZtBp11rgku4NJIdB0clEr5SBiu8MDol9eW5+5lrxsgwfTUjOph3ROEHgjnJBmtJlMUh+IXN2AvhvY5GQu+/FXenU3B6sAGV683eL/pIt2d/Bc=",
-  "w": 60.0,
+  "xml": "dVHLbsMgEPwa7thIqXqt2+bUU74AwzrQYGMt29ru15eXm0RqDkg7O7MPZpnoxvWIcjYfXoNj4o2JDr2nEo1rB86xllvNxCtrWx4fa98fsE1m+SwRJvqnwPefoCgqnOzTsCQ4bZMy6Cf7A1jKL3aq/ULkSg6pygvcB2Z4v0ugzUFh0X9NGpKUM/GyGEtwmqVK7BK/HHOGxtS3iaGWwWRtAoN1rvPOY24khgEOSsV8IPQXuGH003PPU/ey1zcgwfrQjOZm3SP4EQi3KFmsJlMV1TBuwJ5NLTvUnAwFn/9Kr9bGoFqww2r2Dq9HzdK7m/8C",
+  "w": 120.0,
   "h": 60.0,
   "title": "Synchronizer"
  },
@@ -30,14 +30,14 @@
   "title": "Register"
  },
  {
-  "xml": "dVHLbsIwEPwa351YBXFtaDlx6hc4eItdnGy02ZLQr69fKUQqB0u7M7OvsVBNNx9ID/aIBrxQb0I1hMg56uYGvBe1dEaovahrGZ6o35+wVWLloAl6/qcA2y84cVB43cZh+0TGkovrS49WU4aIV4plRkrX40e+ecgs4XdvIEqlUK+TdQwfgz5FdgpXBsxyF/tWMURyP9iz9kX/6bxv0COlZgoq8wLbgI9MeIEHZrfZKr0JTN7tCsQwP/Wgelj5ANgB0y1IJmfYlqOyTdKCO9tSpWQB9ZiB81/p3dEQFBuWtHi8pPe/TNLVV/8C",
+  "xml": "dVHLUsMwDPwa3514aIcrAXrixBcotYhNnSijCJLy9dixQ9sZevCMtLt6rZVp+uXAMLo3shiUeVGmYSLJUb80GIKqtbfKPKu61vGp+vUOW62sHoFxkH8KqP3Eo0RFgDYNS4JJoMNcd/JDadQCZ4ilyHK6DVrT2x0mOQfMLNPXYDFJtTJPs/OC7yMcEzvHUyPmpE99qxQS+x8aBELRf/gQGgrEazODlX3AfcQnYTrhFfO42xvYRSbv9o0suNw1orpa+YDUo/A5SmZvxZWjslfaoe9cqTK6gDBloPsrvdgag2LDlhajt/Tyoav05r9/AQ==",
   "w": 20.0,
   "h": 300.0,
   "title": "Pipeline bar"
  },
  {
-  "xml": "dVLBboMwDP2a3IFsFeeyradKlfoFoXGbrIEg4w7ar59DwqDSeojk9/yeYzsRsmrGHarO7L0GJ+SnkBV6TzFqxgqcE0VmtZAfoigyPqL4epHNp2zWKYSW/jH4+htOxAqn6nBZEOxvY3RdbZvKNDOFlEQRztdM8LmDnu4OYrY3qgsh8VTw8MG07QBtAwS45g8LuT3bEfTRPoIxZ9ynMONYW+SurW+Z6P2NDHODsQTHTp2CauCKzBlqXLKfrXOVdx6nlqR+h1K/hbKE/gqrTFnUcrPhTJzwB5BgfLnMfDX4Djw3j3eWDFaHpoJCxn1nBuzFJFeZONVHfPlzLi/DQdrlDNNbzXD5E5P06cv8Ag==",
-  "w": 30.0,
+  "xml": "dVLBboMwDP2a3CnZEOeyradKlfoFoXGbrAGj4A7ar59DwqDSeojk9/yeYzsRsmrGnVed2aMGJ+SnkJVHpBg1YwXOiTyzWsgPkecZH5F/vchupmzWKQ8t/WPA+htOxAqn6nBZEOxvY3RdbZvKNDPlKYkinK+Z4HMHPd0dxGxvVBdC4qnggcG07cDbBgj8mj8s5PZsR9BH+wjGDeM+hRnH2nru2mLLRI83MswNxhIcO3UKqoErMmeoccl+ts5V6NBPLUn9DqV+C2XJ4xVWmTKvZVFwJk74A55gfLnMzWrwHSA37+8sGawOTQVFEfedGbAXk1xl4lQf8eXPubwMB2mXM0xvNcPlT0zSpy/zCw==",
+  "w": 60.0,
   "h": 80.0,
   "title": "Mux"
  },

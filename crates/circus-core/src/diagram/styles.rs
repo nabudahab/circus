@@ -15,11 +15,11 @@ pub struct Shape {
 pub const SHAPES: [Shape; 11] = [
     Shape { kind: Kind::Module, title: "Module", style: "rounded=1;arcSize=6;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;fontStyle=1;", w: 160.0, h: 100.0 },
     Shape { kind: Kind::Port, title: "Port", style: "shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=10;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;", w: 100.0, h: 40.0 },
-    Shape { kind: Kind::Sync, title: "Synchronizer", style: "rounded=0;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;", w: 60.0, h: 60.0 },
+    Shape { kind: Kind::Sync, title: "Synchronizer", style: "rounded=0;whiteSpace=wrap;html=1;dashed=1;fillColor=#ffe6cc;strokeColor=#d79b00;", w: 120.0, h: 60.0 },
     Shape { kind: Kind::Omit, title: "Omission", style: "shape=note;size=14;whiteSpace=wrap;html=1;align=left;spacingLeft=6;fillColor=#fff2cc;strokeColor=#d6b656;", w: 160.0, h: 60.0 },
     Shape { kind: Kind::Reg, title: "Register", style: "rounded=0;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;", w: 60.0, h: 80.0 },
     Shape { kind: Kind::Bar, title: "Pipeline bar", style: "rounded=0;whiteSpace=wrap;html=1;horizontal=0;fillColor=#e1d5e7;strokeColor=#9673a6;", w: 20.0, h: 300.0 },
-    Shape { kind: Kind::Mux, title: "Mux", style: "shape=trapezoid;perimeter=trapezoidPerimeter;fixedSize=1;size=10;direction=south;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;", w: 30.0, h: 80.0 },
+    Shape { kind: Kind::Mux, title: "Mux", style: "shape=trapezoid;perimeter=trapezoidPerimeter;fixedSize=1;size=10;direction=south;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;", w: 60.0, h: 80.0 },
     Shape { kind: Kind::Add, title: "Adder", style: "ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#d5e8d4;strokeColor=#82b366;", w: 40.0, h: 40.0 },
     Shape { kind: Kind::Alu, title: "ALU", style: "shape=trapezoid;perimeter=trapezoidPerimeter;fixedSize=1;size=20;direction=south;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;", w: 60.0, h: 100.0 },
     Shape { kind: Kind::Logic, title: "Logic", style: "rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;", w: 80.0, h: 50.0 },
