@@ -40,6 +40,13 @@ pub struct Args {
 
 /// Runs the verb on the arguments after `view`.
 pub fn run(args: Args) -> Result<i32, String> {
+    if let Some(out) = &args.out {
+        let mut inputs = Project::load(&args.manifest)?.inputs()?;
+        inputs.extend(args.wave.iter().cloned());
+        if let Some(input) = inputs.iter().find(|i| same_file(i, out)) {
+            return Err(format!("circus view: --out {} is the input {}; write the page elsewhere", out.display(), input.display()));
+        }
+    }
     let dist = dist_dir()?;
     let template = read_text(&dist.join("template.html"))?;
     let wasm = read_bytes(&dist.join("circus_wasm_bg.wasm"))?;
@@ -75,6 +82,21 @@ pub fn run(args: Args) -> Result<i32, String> {
     Ok(0)
 }
 
+/// True when `a` and `b` name the same existing file, through links too.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ma.dev() == mb.dev() && ma.ino() == mb.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (ma, mb);
+        matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+    }
+}
+
 /// The directory holding the built page template and engine.
 fn dist_dir() -> Result<PathBuf, String> {
     let dir = match std::env::var_os("CIRCUS_VIEW_DIST") {
@@ -95,17 +117,15 @@ fn dist_dir() -> Result<PathBuf, String> {
 /// check ran on every diagram, so the kept findings equal those of a full run.
 pub fn select_diagram(bundle: &mut serde_json::Value, name: &str) -> Result<(), String> {
     let pages = bundle["diagrams"]["pages"].as_array().cloned().unwrap_or_default();
-    let mut names: Vec<String> = pages.iter().filter_map(|p| p["page"].as_str().map(String::from)).collect();
-    let keep: Vec<serde_json::Value> = pages.into_iter().filter(|p| p["page"] == name).collect();
+    let key = |p: &serde_json::Value| format!("{}#{}", p["file"].as_str().unwrap_or(""), p["page"].as_str().unwrap_or(""));
+    let keep: Vec<serde_json::Value> = pages.iter().filter(|p| p["page"] == name || key(p) == name).cloned().collect();
     if keep.is_empty() {
+        let mut names: Vec<String> = pages.iter().map(key).collect();
         names.sort();
         names.dedup();
         return Err(format!("circus view: no diagram named {name}; diagrams: {}", names.join(", ")));
     }
-    let keys: Vec<String> = keep
-        .iter()
-        .map(|p| format!("{}#{}", p["file"].as_str().unwrap_or(""), p["page"].as_str().unwrap_or("")))
-        .collect();
+    let keys: Vec<String> = keep.iter().map(key).collect();
     bundle["diagrams"]["pages"] = serde_json::Value::Array(keep);
     let check = &mut bundle["check"];
     if let Some(b) = check["bindings"].as_object_mut() {
@@ -113,7 +133,7 @@ pub fn select_diagram(bundle: &mut serde_json::Value, name: &str) -> Result<(), 
     }
     for list in ["findings", "not_checked"] {
         if let Some(items) = check[list].as_array_mut() {
-            items.retain(|f| f.get("page").is_none_or(|p| p == name));
+            items.retain(|f| f.get("page").is_none() || keys.contains(&key(f)));
         }
     }
     Ok(())
@@ -226,8 +246,11 @@ mod tests {
             "diagrams": { "pages": [ { "file": "d/soc.drawio", "page": "soc" }, { "file": "d/core.drawio", "page": "fetch" } ] },
             "check": {
                 "bindings": { "d/soc.drawio#soc": {}, "d/core.drawio#fetch": {} },
-                "findings": [ { "page": "soc", "rule": "crossing" }, { "page": "fetch", "rule": "unbound" } ],
-                "not_checked": [ { "page": "soc", "rule": "width" } ]
+                "findings": [
+                    { "file": "d/soc.drawio", "page": "soc", "rule": "crossing" },
+                    { "file": "d/core.drawio", "page": "fetch", "rule": "unbound" }
+                ],
+                "not_checked": [ { "file": "d/soc.drawio", "page": "soc", "rule": "width" } ]
             }
         });
         select_diagram(&mut b, "fetch").unwrap();
@@ -237,5 +260,27 @@ mod tests {
         assert_eq!(b["check"]["not_checked"].as_array().unwrap().len(), 0);
         let e = select_diagram(&mut b, "decode").unwrap_err();
         assert!(e.contains("no diagram named decode") && e.contains("fetch"), "{e}");
+    }
+
+    #[test]
+    fn select_diagram_by_file_and_page() {
+        let bundle = serde_json::json!({
+            "diagrams": { "pages": [ { "file": "a.drawio", "page": "main" }, { "file": "b.drawio", "page": "main" } ] },
+            "check": {
+                "bindings": { "a.drawio#main": {}, "b.drawio#main": {} },
+                "findings": [ { "file": "a.drawio", "page": "main" }, { "file": "b.drawio", "page": "main" } ],
+                "not_checked": []
+            }
+        });
+        let mut one = bundle.clone();
+        select_diagram(&mut one, "b.drawio#main").unwrap();
+        assert_eq!(one["diagrams"]["pages"].as_array().unwrap().len(), 1);
+        assert_eq!(one["check"]["findings"], serde_json::json!([{ "file": "b.drawio", "page": "main" }]));
+        assert!(one["check"]["bindings"].get("a.drawio#main").is_none());
+        let mut both = bundle.clone();
+        select_diagram(&mut both, "main").unwrap();
+        assert_eq!(both["check"]["findings"].as_array().unwrap().len(), 2);
+        let err = select_diagram(&mut bundle.clone(), "c.drawio#main").unwrap_err();
+        assert!(err.contains("a.drawio#main, b.drawio#main"), "{err}");
     }
 }

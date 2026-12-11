@@ -55,6 +55,16 @@ impl Project {
         Ok(out)
     }
 
+    /// Every file the project reads: the manifest, the sources, the diagrams
+    /// and the interface types.
+    pub fn inputs(&self) -> Result<Vec<PathBuf>, String> {
+        let mut out = vec![self.manifest.path.clone()];
+        for globs in [&self.manifest.design.sources, &self.manifest.diagrams.paths, &self.manifest.interfaces.paths] {
+            out.extend(self.expand(globs)?.into_iter().map(|(_, p)| p));
+        }
+        Ok(out)
+    }
+
     /// Loads every diagram page, sorted by file then page.
     pub fn diagrams(&self) -> Result<Vec<Page>, Vec<String>> {
         let files = self.expand(&self.manifest.diagrams.paths).map_err(|e| vec![e])?;

@@ -111,3 +111,14 @@ fn scaffold_writes_once() {
     // Refused either because the files exist or because the modules now do.
     assert!(text(&o).contains("exist"), "{}", text(&o));
 }
+
+#[test]
+fn view_never_writes_over_an_input() {
+    let dir = project("view_out", "u_a.y u_b.x");
+    for out in ["rtl/top.sv", "circus.toml", "diagrams/top.drawio"] {
+        let o = circus(&dir, &["view", "circus.toml", "--out", out]);
+        assert_eq!(o.status.code(), Some(2), "{out}: {}", text(&o));
+        assert!(text(&o).contains("is the input"), "{}", text(&o));
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("rtl/top.sv")).unwrap(), RTL);
+}
