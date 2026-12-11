@@ -469,3 +469,15 @@ fn spectrum_soc_example_elaborates() {
     assert_eq!(g.modules.len(), 16, "{:?}", g.modules.keys());
     check_ids(&g);
 }
+
+#[test]
+fn a_call_lists_the_signals_its_function_reads() {
+    let g = graph("func");
+    let m = &g.modules["func"];
+    // `sel ? mix() : a` is two assignments; the taken side calls `mix()`,
+    // which takes no arguments but reads `a` and `b`.
+    let y = assigns(m, "y");
+    let call = y.iter().find(|a| a.conditions.first().is_some_and(|c| c.taken)).expect("the sel side");
+    assert_eq!(call.sources, vec!["a".to_string(), "b".to_string(), "sel".to_string()]);
+    assert!(matches!(&call.rhs, Expr::Opaque { sources, .. } if sources == &vec!["a".to_string(), "b".to_string()]), "{:?}", call.rhs);
+}

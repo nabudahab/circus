@@ -1325,12 +1325,20 @@ impl<'a> Cx<'a> {
         )
     }
 
-    /// Signals read anywhere under a node.
+    /// Signals read anywhere under a node, including the module signals a
+    /// called function reads in its body.
     fn reads(&self, n: &J, scope: &Scope, out: &mut BTreeSet<String>) {
         let mut stack = vec![n];
+        let mut called = BTreeSet::new();
         while let Some(n) = stack.pop() {
             match n {
                 J::Object(o) => {
+                    if kind(n) == "Call" {
+                        let sub = s(n, "subroutine").and_then(sym_ref).map(|(a, _)| a);
+                        if let Some(body) = sub.filter(|a| called.insert(*a)).and_then(|a| self.index.get(&a)) {
+                            stack.push(body);
+                        }
+                    }
                     if matches!(kind(n), "NamedValue" | "HierarchicalValue") {
                         // Resolve the name directly: going through `expr`
                         // would come back here for a name that is not a
