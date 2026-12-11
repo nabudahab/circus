@@ -31,6 +31,9 @@ pub(crate) struct UPort {
     pub width: u32,
     /// Alias roots of the page-module nets on this port.
     pub nets: BTreeSet<String>,
+    /// A clock or reset input of its module, derived from the RTL. A
+    /// plain-port bundle may hold one that the other side lacks.
+    pub clock_or_reset: bool,
     /// Interface type's expectation for declared bundles: (driven by this side, width).
     expect: Option<(bool, u32)>,
 }
@@ -116,12 +119,15 @@ impl SysCtx<'_> {
         };
         let mk = |key: &str, pname: &str, expect: Option<(bool, u32)>| -> Option<UPort> {
             let p = md.ports.iter().find(|p| p.name == pname)?;
+            let net = self.ctx.nets.get(mname);
+            let clock_or_reset = net.is_some_and(|n| n.clock_ports.contains(pname) || n.reset_ports.contains(pname));
             Some(UPort {
                 key: key.to_string(),
                 port: pname.to_string(),
                 dir: p.dir,
                 width: p.width,
                 nets: self.nets_of(owner, pname),
+                clock_or_reset,
                 expect,
             })
         };
@@ -239,6 +245,8 @@ pub(crate) fn pair<'u>(a: &'u Unit, b: &'u Unit) -> Result<(Pairs<'u>, Vec<Strin
     for k in keys {
         match (a.ports.iter().find(|p| p.key == k), b.ports.iter().find(|p| p.key == k)) {
             (Some(x), Some(y)) => pairs.push((x, y)),
+            (Some(x), None) if x.clock_or_reset => {}
+            (None, Some(y)) if y.clock_or_reset => {}
             (Some(x), None) => missing.push(format!("{} has no signal matching {}", b.display, a.full(x))),
             (None, Some(y)) => missing.push(format!("{} has no signal matching {}", a.display, b.full(y))),
             (None, None) => {}
