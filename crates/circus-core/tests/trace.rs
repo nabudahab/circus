@@ -77,7 +77,7 @@ fn waveform_basics() {
 #[test]
 fn ambiguous_scope_lists_candidates() {
     let waves = Waves::open(fixture("two_duts.vcd")).unwrap();
-    let choice = waves.derive_scope("trace_inv", &["i", "o"], &["i", "o"]);
+    let choice = waves.derive_scope("trace_inv", &[("i", 8), ("o", 8)], &["i", "o"]);
     assert_eq!(choice.scope, None);
     assert_eq!(choice.candidates, vec!["tb.dut0".to_string(), "tb.dut1".to_string()]);
 }

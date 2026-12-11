@@ -31,12 +31,31 @@ struct ClockOut {
     waveform: Option<String>,
 }
 
+/// One sample of a design path. `waveform` is the variable looked up (the
+/// attempted name when it is missing), `range` its declared bit range and
+/// `recorded_width` its width in the waveform; `width` is the design's. The
+/// value is the recorded bits as they are: a width that differs from the
+/// design's is reported through the two widths, never padded or cut.
+/// `missing` says why there is no value.
 #[derive(Serialize)]
 struct ValueOut {
     path: String,
     waveform: Option<String>,
     value: String,
     width: Option<u32>,
+    range: Option<String>,
+    recorded_width: Option<u32>,
+    missing: Option<String>,
+}
+
+/// The changes of a path around a time: the last at or before it, the first after it.
+#[derive(Serialize)]
+struct ChangesOut {
+    path: String,
+    waveform: Option<String>,
+    last: Option<u64>,
+    next: Option<u64>,
+    missing: Option<String>,
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
@@ -164,7 +183,7 @@ impl Engine {
     }
 
     /// Values of design paths at `time`. A path the design or the waveform
-    /// does not have is `no-data`.
+    /// does not have is `no-data`, with the reason in `missing`.
     pub fn values(&mut self, paths_json: &str, time: u64) -> Result<String, String> {
         let paths: Vec<String> = serde_json::from_str(paths_json)
             .map_err(|e| format!("values: expected a JSON array of path strings: {e}"))?;
@@ -172,12 +191,48 @@ impl Engine {
         let mut out = Vec::with_capacity(paths.len());
         for path in paths {
             let width = trace::locate(&self.graph, &path).ok().and_then(|l| l.frame().module.signal_width(&l.signal));
-            let wf = self.wf(&path).filter(|_| width.is_some());
-            let value = match &wf {
-                Some(w) => self.waves.as_mut().unwrap().value_at(w, time).map(|v| v.display()).ok(),
-                None => None,
+            let wf = self.wf(&path);
+            let waves = self.waves.as_mut().unwrap();
+            let (value, missing) = match (&wf, width) {
+                (_, None) => (None, Some(format!("the design has no signal `{path}`"))),
+                (None, _) => (None, Some("no scope is set".to_string())),
+                (Some(w), Some(_)) => match waves.value_at(w, time) {
+                    Ok(v) => (Some(v.display()), None),
+                    Err(e) => (None, Some(e)),
+                },
             };
-            out.push(ValueOut { path, waveform: wf, value: value.unwrap_or_else(|| trace::NO_DATA.into()), width });
+            let (range, recorded_width) = match (&wf, width) {
+                (Some(w), Some(_)) => (waves.range(w), waves.width(w)),
+                _ => (None, None),
+            };
+            out.push(ValueOut {
+                path,
+                waveform: wf,
+                value: value.unwrap_or_else(|| trace::NO_DATA.into()),
+                width,
+                range,
+                recorded_width,
+                missing,
+            });
+        }
+        to_json(&out)
+    }
+
+    /// The last change of a design path at or before `time` and its first
+    /// change after `time`, for stepping a signal through its own history.
+    pub fn changes(&mut self, path: &str, time: u64) -> Result<String, String> {
+        self.ready()?;
+        let wf = self.wf(path);
+        let waves = self.waves.as_mut().unwrap();
+        let mut out =
+            ChangesOut { path: path.to_string(), waveform: wf.clone(), last: None, next: None, missing: None };
+        if trace::locate(&self.graph, path).is_err() {
+            out.missing = Some(format!("the design has no signal `{path}`"));
+        } else if let Some(w) = &wf {
+            match waves.last_change(w, time).and_then(|last| Ok((last, waves.next_change(w, time)?))) {
+                Ok((last, next)) => (out.last, out.next) = (last, next),
+                Err(e) => out.missing = Some(e),
+            }
         }
         to_json(&out)
     }
