@@ -1,0 +1,24 @@
+diff --git a/rtl/soc.sv b/rtl/soc.sv
+index 817188f..24af6d5 100644
+--- a/rtl/soc.sv
++++ b/rtl/soc.sv
+@@ -71,14 +71,11 @@ module soc #(
+         .clk(io_clk), .n_rst(rst_n), .sync_n_rst(io_rst_n)
+     );
+ 
+-    cdc_bridge #(.REQUEST_WIDTH(33), .RESPONSE_WIDTH(32)) u_bridge (
+-        .source_clk(clk), .source_n_rst(rst_n),
+-        .source_valid(io_valid), .source_write_data(io_write_data),
+-        .source_complete(io_complete), .source_read_data(io_read_data),
+-        .destination_clk(io_clk), .destination_n_rst(io_rst_n),
+-        .destination_valid(gpio_bus_valid), .destination_write_data(gpio_bus_write_data),
+-        .destination_ready(gpio_bus_ready), .destination_read_data(gpio_bus_read_data)
+-    );
++    // The GPIO register answers in one cycle, so its bus joins io directly.
++    assign gpio_bus_valid = io_valid;
++    assign gpio_bus_write_data = io_write_data;
++    assign io_complete = gpio_bus_ready;
++    assign io_read_data = gpio_bus_read_data;
+ 
+     gpio u_gpio (
+         .clk(io_clk), .rst_n(io_rst_n),

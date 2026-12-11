@@ -1,0 +1,15 @@
+diff --git a/rtl/core.sv b/rtl/core.sv
+index d97f013..e4fb55f 100644
+--- a/rtl/core.sv
++++ b/rtl/core.sv
+@@ -88,8 +88,8 @@ module core #(
+         case (id_opcode)
+             4'h1: begin alu_op = ALU_ADD; id_wen = 1'b1; end
+             4'h2: begin alu_op = ALU_SUB; id_wen = 1'b1; end
+-            4'h3: begin alu_op = ALU_AND; id_wen = 1'b1; end
+-            4'h4: begin alu_op = ALU_OR; id_wen = 1'b1; end
++            4'h3: begin alu_op = ALU_OR; id_wen = 1'b1; end
++            4'h4: begin alu_op = ALU_AND; id_wen = 1'b1; end
+             4'h5: begin alu_op = ALU_XOR; id_wen = 1'b1; end
+             4'h6: begin alu_op = ALU_SLT; id_wen = 1'b1; end
+             4'h8: begin use_imm = 1'b1; id_wen = 1'b1; id_used = 2'b01; end

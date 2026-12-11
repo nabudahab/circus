@@ -1,0 +1,15 @@
+diff --git a/rtl/soc.sv b/rtl/soc.sv
+index 817188f..e220afa 100644
+--- a/rtl/soc.sv
++++ b/rtl/soc.sv
+@@ -53,8 +53,8 @@ module soc #(
+ 
+     address_decoder #(
+         .ADDRESS_WIDTH(32), .WINDOWS(2),
+-        .BASES({32'hFFFF_FF00, 32'h0000_0000}),
+-        .SIZES({33'h100, 33'h400})
++        .BASES({32'h0000_0000, 32'hFFFF_FF00}),
++        .SIZES({33'h400, 33'h100})
+     ) u_dec (
+         .address(dec_addr), .hit(dec_hit)
+     );

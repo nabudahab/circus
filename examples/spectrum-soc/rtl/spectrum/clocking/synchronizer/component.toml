@@ -1,0 +1,3 @@
+top = "synchronizer"
+sources = ["rtl/synchronizer.sv"]
+testbench = "tb/synchronizer_tb.sv"

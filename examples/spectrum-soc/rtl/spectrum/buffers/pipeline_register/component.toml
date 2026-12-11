@@ -1,0 +1,3 @@
+top = "pipeline_register"
+sources = ["rtl/pipeline_register.sv"]
+testbench = "tb/pipeline_register_tb.sv"

@@ -1,0 +1,4 @@
+top = "cdc_bridge"
+sources = ["rtl/cdc_bridge.sv"]
+testbench = "tb/cdc_bridge_tb.sv"
+dependencies = ["../synchronizer"]
