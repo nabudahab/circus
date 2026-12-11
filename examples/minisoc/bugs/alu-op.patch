@@ -1,0 +1,11 @@
+--- a/rtl/core.sv
++++ b/rtl/core.sv
+@@ -146,7 +146,7 @@
+   always_comb begin
+     case (idex_op)
+       OP_ADD:  alu_y = idex_a + idex_b;
+-      OP_SUB:  alu_y = idex_a - idex_b;
++      OP_SUB:  alu_y = idex_a + ~idex_b;
+       OP_AND:  alu_y = idex_a & idex_b;
+       OP_OR:   alu_y = idex_a | idex_b;
+       OP_XOR:  alu_y = idex_a ^ idex_b;

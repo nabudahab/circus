@@ -1,0 +1,6 @@
+[design]
+sources = ["rtl/*.sv"]
+top = "soc"
+
+[diagrams]
+paths = ["diagrams/*.drawio"]
