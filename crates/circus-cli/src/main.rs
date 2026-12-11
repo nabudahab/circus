@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::Path;
 
 #[derive(Parser)]
-#[command(name = "circus", about = "Compare block diagrams with RTL and trace simulation values on them")]
+#[command(name = "circus", version, about = "Compare block diagrams with RTL and trace simulation values on them")]
 struct Cli {
     #[command(subcommand)]
     verb: Verb,
@@ -20,12 +20,17 @@ struct Cli {
 #[derive(Subcommand)]
 enum Verb {
     /// Start a diagram from the RTL: write a new one-page .drawio file.
+    #[command(after_help = "Exit status: 0 the draft is written; 2 an input error (nothing is written).")]
     Draft(draft::Args),
-    /// Start RTL from a system diagram: write new SystemVerilog files and a testbench.
+    /// Start RTL from a system diagram: write new SystemVerilog files and a testbench template.
+    #[command(after_help = "Exit status: 0 the files are written; 2 an input error or an existing file (nothing is written).")]
     Scaffold(scaffold::Args),
     /// Compare diagrams with the RTL and report findings.
+    #[command(after_help = "Exit status: 0 no findings; 1 at least one finding; 2 an input error (no report is written).\n\
+                            Checks that could not run are listed as \"not checked\" and never count as passed.")]
     Check(check::Args),
     /// Write a static page that plays a run on the diagrams.
+    #[command(after_help = "Exit status: 0 the page is written; 2 an input error (nothing is written).")]
     View(view::Args),
 }
 

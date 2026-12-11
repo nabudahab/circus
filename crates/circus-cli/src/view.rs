@@ -30,7 +30,8 @@ pub struct Args {
     /// The waveform scope of the design top, when it cannot be derived.
     #[arg(long, requires = "wave")]
     pub scope: Option<String>,
-    /// Show only this page (page name or file#page).
+    /// Show only this page: its page name, or FILE#PAGE with FILE relative to the manifest
+    /// (diagrams/core.drawio#datapath).
     #[arg(long)]
     pub diagram: Option<String>,
     /// Write the page here instead of standard output.

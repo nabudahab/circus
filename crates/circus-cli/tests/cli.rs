@@ -260,3 +260,16 @@ side = "target"
         assert!(e["pairs"].as_array().unwrap().contains(&serde_json::json!(["u_p.out.valid", "u_c.in.valid"])), "{name}: {e:#}");
     }
 }
+
+#[test]
+fn version_and_help_name_exit_status_and_page_keys() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let o = circus(dir, &["--version"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(text(&o).trim(), format!("circus {}", env!("CARGO_PKG_VERSION")));
+    let o = circus(dir, &["check", "--help"]);
+    let help = text(&o);
+    assert!(help.contains("Exit status: 0 no findings; 1 at least one finding; 2 an input error"), "{help}");
+    assert!(help.contains("FILE#PAGE with FILE relative to the manifest"), "{help}");
+    assert!(help.contains("not checked"), "{help}");
+}

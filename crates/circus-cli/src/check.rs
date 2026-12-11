@@ -10,7 +10,8 @@ use std::path::PathBuf;
 pub struct Args {
     /// The manifest, circus.toml.
     pub manifest: PathBuf,
-    /// Report only this page (page name or file#page). Coverage still counts every page.
+    /// Report only this page: its page name, or FILE#PAGE with FILE relative to the manifest
+    /// (diagrams/core.drawio#datapath). Coverage still counts every page.
     #[arg(long)]
     pub diagram: Option<String>,
     /// text, one finding per line; or json, the circus-check/2 document.

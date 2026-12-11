@@ -9,7 +9,8 @@ use std::path::PathBuf;
 pub struct Args {
     /// The manifest, circus.toml.
     pub manifest: PathBuf,
-    /// The system page to scaffold: its page name, or file#page.
+    /// The system page to scaffold: its page name, or FILE#PAGE with FILE relative to the
+    /// manifest (diagrams/soc.drawio#soc).
     #[arg(long)]
     pub diagram: String,
     /// The directory to write into.
