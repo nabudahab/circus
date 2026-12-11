@@ -7,3 +7,4 @@
 /viewer/dist
 /screenshots/raw
 !/crates/*/tests/fixtures/*.vcd
+__pycache__/

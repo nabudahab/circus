@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Circus view</title>
+<style>
+/*@@CIRCUS_STYLES@@*/
+</style>
+</head>
+<body class="no-wave">
+<header class="bar">
+  <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Circus</span></div>
+  <div class="group wave-group">
+    <button type="button" id="open-wave" class="primary" title="Open a VCD, FST or GHW waveform (or drop one on the page)">Open waveform</button>
+    <input type="file" id="wave-file" accept=".vcd,.fst,.ghw" hidden>
+    <span id="wave-name" class="mono wave-name"></span>
+  </div>
+  <div class="group run" role="group" aria-label="Cycle">
+    <label class="clock-label">Clock <select id="clock" aria-label="Clock domain to step"></select></label>
+    <button type="button" id="first" class="icon" title="First cycle (Home)" aria-label="First cycle">⏮</button>
+    <button type="button" id="prev" class="icon" title="Previous cycle (←)" aria-label="Previous cycle">◀</button>
+    <button type="button" id="play" aria-pressed="false" title="Play the run">Play</button>
+    <button type="button" id="next" class="icon" title="Next cycle (→)" aria-label="Next cycle">▶</button>
+    <button type="button" id="last" class="icon" title="Last cycle (End)" aria-label="Last cycle">⏭</button>
+    <input type="range" id="cycle" min="0" max="0" value="0" aria-label="Cycle">
+    <span id="cycle-readout" class="mono readout" aria-live="polite"></span>
+  </div>
+  <button type="button" id="theme" class="theme" title="Theme">Auto</button>
+</header>
+<div id="status" class="status" role="status"></div>
+<div class="main">
+  <aside class="side">
+    <section class="panel">
+      <h2>Pages</h2>
+      <ul id="pages" class="pages"></ul>
+    </section>
+    <section class="panel findings-panel">
+      <h2>Findings <span id="findings-count" class="count">0</span></h2>
+      <div id="findings" class="findings"></div>
+    </section>
+  </aside>
+  <section class="canvas">
+    <div class="canvas-head">
+      <div id="page-head" class="page-head"></div>
+      <div id="stage-controls"></div>
+    </div>
+    <div id="stage" class="stage-host"></div>
+    <div class="wave-hint">
+      <p><strong>No waveform open.</strong> Open the testbench's VCD, FST or GHW file, or drop it on the page, to play the run on this diagram.</p>
+      <button type="button" id="open-wave-hint" class="primary">Open waveform</button>
+    </div>
+    <div class="legend" aria-label="Legend">
+      <span class="lg lg-lit">changed this cycle</span>
+      <span class="lg lg-trace">trace</span>
+      <span class="lg lg-reset">reset branch</span>
+      <span class="lg lg-x">x / z</span>
+      <span class="lg lg-nd">no data</span>
+    </div>
+  </section>
+  <aside class="inspect">
+    <section class="panel trace-panel">
+      <h2>Trace</h2>
+      <div id="trace-body"></div>
+    </section>
+    <section class="panel source-panel">
+      <h2>Source</h2>
+      <div id="source-body"></div>
+    </section>
+  </aside>
+</div>
+<div class="drop-overlay" aria-hidden="true"><div>Drop the waveform to open it</div></div>
+<dialog id="scope-dialog" aria-labelledby="scope-title">
+  <form method="dialog">
+    <h2 id="scope-title">Choose the scope of <code id="scope-top"></code></h2>
+    <p>Several scopes in this waveform match the design top's ports. Pick the one that is the design under test.</p>
+    <div id="scope-list" class="scope-list"></div>
+    <div class="dialog-actions">
+      <button type="submit" value="cancel">Cancel</button>
+      <button type="submit" value="ok" class="primary">Use scope</button>
+    </div>
+  </form>
+</dialog>
+<script type="application/json" id="circus-view">@@CIRCUS_BUNDLE@@</script>
+<script type="application/json" id="circus-wave">@@CIRCUS_WAVE@@</script>
+<script type="application/octet-stream" id="circus-wasm">@@CIRCUS_WASM@@</script>
+<script type="text/plain" id="circus-glue">@@CIRCUS_GLUE@@</script>
+<script type="module">
+/*@@CIRCUS_SCRIPT@@*/
+</script>
+</body>
+</html>
