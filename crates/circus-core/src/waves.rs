@@ -38,12 +38,7 @@ impl Waves {
         let options = LoadOptions { multi_thread: false, remove_scopes_with_empty_name: false };
         let header = wellen::viewers::read_header(Cursor::new(bytes), &options).map_err(|e| e.to_string())?;
         let body = wellen::viewers::read_body(header.body, &header.hierarchy, None).map_err(|e| e.to_string())?;
-        Ok(Waves {
-            hierarchy: header.hierarchy,
-            source: body.source,
-            time_table: body.time_table,
-            loaded: BTreeMap::new(),
-        })
+        Ok(Waves { hierarchy: header.hierarchy, source: body.source, time_table: body.time_table, loaded: BTreeMap::new() })
     }
 
     pub fn start(&self) -> u64 {
@@ -79,8 +74,7 @@ impl Waves {
 
     /// Every scope's full name, sorted.
     pub fn scopes(&self) -> Vec<String> {
-        let mut out: Vec<String> =
-            self.hierarchy.all_scopes().map(|s| self.hierarchy[s].full_name(&self.hierarchy)).collect();
+        let mut out: Vec<String> = self.hierarchy.all_scopes().map(|s| self.hierarchy[s].full_name(&self.hierarchy)).collect();
         out.sort();
         out.dedup();
         out
@@ -113,13 +107,7 @@ impl Waves {
     /// states one. A one-bit signal with no index has none.
     pub fn range(&self, path: &str) -> Option<String> {
         let var = &self.hierarchy[self.var(path)?];
-        var.index().map(|i| {
-            if i.msb() == i.lsb() {
-                format!("[{}]", i.msb())
-            } else {
-                format!("[{}:{}]", i.msb(), i.lsb())
-            }
-        })
+        var.index().map(|i| if i.msb() == i.lsb() { format!("[{}]", i.msb()) } else { format!("[{}:{}]", i.msb(), i.lsb()) })
     }
 
     /// True when the waveform records `path`.
@@ -167,9 +155,7 @@ impl Waves {
     pub fn value_at(&mut self, path: &str, time: u64) -> Result<Value, String> {
         self.signal(path)?;
         let sig = self.loaded_signal(path);
-        let i = self
-            .change_at_or_before(sig, time)
-            .ok_or_else(|| format!("no data: `{path}` has no value at or before {time}"))?;
+        let i = self.change_at_or_before(sig, time).ok_or_else(|| format!("no data: `{path}` has no value at or before {time}"))?;
         Waves::decode(path, sig.data().get_value_at(i))
     }
 
@@ -261,9 +247,7 @@ impl Waves {
     pub fn changes(&mut self, path: &str) -> Result<Vec<Change>, String> {
         self.signal(path)?;
         let sig = self.loaded_signal(path);
-        (0..sig.time_indices().len())
-            .map(|i| Ok((self.change_time(sig, i), Waves::decode(path, sig.data().get_value_at(i))?)))
-            .collect()
+        (0..sig.time_indices().len()).map(|i| Ok((self.change_time(sig, i), Waves::decode(path, sig.data().get_value_at(i))?))).collect()
     }
 
     /// Finds the scope that corresponds to the design top: a scope whose

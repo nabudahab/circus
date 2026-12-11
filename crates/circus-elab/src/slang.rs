@@ -46,12 +46,7 @@ pub fn run(manifest: &Manifest, sources: &[String]) -> Result<Ast, Error> {
     if !output.status.success() {
         let mut msg = String::from_utf8_lossy(&output.stderr).into_owned();
         msg.push_str(&String::from_utf8_lossy(&output.stdout));
-        return Err(Error::Slang(format!(
-            "slang failed on top `{}` ({}):\n{}",
-            manifest.design.top,
-            output.status,
-            msg.trim_end()
-        )));
+        return Err(Error::Slang(format!("slang failed on top `{}` ({}):\n{}", manifest.design.top, output.status, msg.trim_end())));
     }
     let text = std::fs::read_to_string(&out).map_err(|e| Error::io(&out, e))?;
     let mut ast = parse(&text).map_err(|e| Error::Slang(format!("slang wrote unreadable AST JSON: {e}")))?;

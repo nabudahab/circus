@@ -230,11 +230,8 @@ impl SysCtx<'_> {
         }
         // Plain ports sharing a prefix (`dmem_addr`), or an interface port's members (`out.valid`).
         for prefix in [format!("{name}_"), format!("{name}.")] {
-            let ports: Vec<UPort> = md
-                .ports
-                .iter()
-                .filter_map(|p| p.name.strip_prefix(&prefix).and_then(|k| mk(k, &p.name, None)))
-                .collect();
+            let ports: Vec<UPort> =
+                md.ports.iter().filter_map(|p| p.name.strip_prefix(&prefix).and_then(|k| mk(k, &p.name, None))).collect();
             if !ports.is_empty() {
                 return Ok(Unit { display, owner: owner.clone(), decl: None, single: false, ports });
             }
@@ -408,16 +405,15 @@ fn port_text(m: &Module, p: &UPort) -> String {
             _ => parts.push((net.clone(), *b, *b)),
         }
     }
-    let text: Vec<String> =
-        parts
-            .iter()
-            .rev()
-            .map(|(n, lo, hi)| match m.signal_width(n) {
-                Some(w) if *lo == 0 && *hi + 1 == w => n.clone(),
-                _ if lo == hi => format!("{n}[{lo}]"),
-                _ => format!("{n}[{hi}:{lo}]"),
-            })
-            .collect();
+    let text: Vec<String> = parts
+        .iter()
+        .rev()
+        .map(|(n, lo, hi)| match m.signal_width(n) {
+            Some(w) if *lo == 0 && *hi + 1 == w => n.clone(),
+            _ if lo == hi => format!("{n}[{lo}]"),
+            _ => format!("{n}[{hi}:{lo}]"),
+        })
+        .collect();
     if text.len() == 1 {
         text[0].clone()
     } else {
@@ -476,13 +472,12 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
             Kind::Module | Kind::Sync => {
                 let insts: Vec<&String> = sc.m.instances.iter().map(|i| &i.name).collect();
                 let cands = |module: Option<&String>| -> String {
-                    let list: Vec<&str> = sc
-                        .m
-                        .instances
-                        .iter()
-                        .filter(|i| module.is_none_or(|mm| sc.ctx.graph.definition(&i.module) == mm))
-                        .map(|i| i.name.as_str())
-                        .collect();
+                    let list: Vec<&str> =
+                        sc.m.instances
+                            .iter()
+                            .filter(|i| module.is_none_or(|mm| sc.ctx.graph.definition(&i.module) == mm))
+                            .map(|i| i.name.as_str())
+                            .collect();
                     if list.is_empty() {
                         String::new()
                     } else {
@@ -494,7 +489,12 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                     sink.finding(
                         &b.id,
                         Rule::Unbound,
-                        format!("{} {what}; a system block binds one instance of {}{}", sink.name(&b.id), sc.module, cands(b.module.as_ref())),
+                        format!(
+                            "{} {what}; a system block binds one instance of {}{}",
+                            sink.name(&b.id),
+                            sc.module,
+                            cands(b.module.as_ref())
+                        ),
                         b.rtl.clone(),
                         None,
                     );
@@ -661,7 +661,11 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                         sink.name(&e.target)
                     )
                 } else {
-                    format!("edge has no rtl data and {} bundle pairs connect its ends; set rtl to one of: {}", cands.len(), list.join("; "))
+                    format!(
+                        "edge has no rtl data and {} bundle pairs connect its ends; set rtl to one of: {}",
+                        cands.len(),
+                        list.join("; ")
+                    )
                 };
                 sink.finding(&e.id, Rule::Unbound, msg, vec![], None);
                 continue;
@@ -767,7 +771,8 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                         Owner::Page => !drives,
                     };
                     if d != expected {
-                        let decl = u.decl.as_ref().map(|d| format!("{} side of interface {}", d.side.name(), d.interface)).unwrap_or_default();
+                        let decl =
+                            u.decl.as_ref().map(|d| format!("{} side of interface {}", d.side.name(), d.interface)).unwrap_or_default();
                         dirs.push(format!(
                             "{} is {}, but the {decl} makes {} {}",
                             u.full(p),
@@ -853,7 +858,13 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
             }
             compared = true;
             if !(l.clocks.len() == 1 && l.clocks == c.clocks) {
-                crossings.push(format!("{} is launched on {} and captured by {} on {}", from.full(fp), nets_text(&l.clocks), to.full(tp), nets_text(&c.clocks)));
+                crossings.push(format!(
+                    "{} is launched on {} and captured by {} on {}",
+                    from.full(fp),
+                    nets_text(&l.clocks),
+                    to.full(tp),
+                    nets_text(&c.clocks)
+                ));
                 let (fk, tk) = if forward { (&mut src_k, &mut dst_k) } else { (&mut dst_k, &mut src_k) };
                 fk.extend(l.clocks);
                 tk.extend(c.clocks);
@@ -907,7 +918,10 @@ fn undrawn(sc: &SysCtx, sinks: &mut [Sink], cov: &Coverage) {
             sinks[0].finding(
                 "",
                 Rule::Undrawn,
-                format!("{input} reaches {output} through {} without an instance, but no edge joins them and neither is omitted", sc.module),
+                format!(
+                    "{input} reaches {output} through {} without an instance, but no edge joins them and neither is omitted",
+                    sc.module
+                ),
                 vec![input.clone(), output.clone()],
                 sc.m.assignments_to(&output).next().and_then(|a| a.source.as_ref()).or(sc.m.source.as_ref()),
             );

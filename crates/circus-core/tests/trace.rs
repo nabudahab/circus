@@ -31,9 +31,7 @@ fn step(path: &str, time: u64) -> TraceStep {
 fn inputs(s: &TraceStep) -> Vec<(String, u64, String)> {
     s.inputs
         .iter()
-        .map(|InputValue { path, time, value }| {
-            (path.trim_start_matches("trace_top.").to_string(), *time, value.clone())
-        })
+        .map(|InputValue { path, time, value }| (path.trim_start_matches("trace_top.").to_string(), *time, value.clone()))
         .collect()
 }
 
@@ -130,8 +128,10 @@ fn register_with_enable_names_the_loading_edge() {
                 h.branch.iter().map(|b| (b.expr.as_str(), b.value.as_str())).collect::<Vec<_>>(),
                 vec![("!rst_n", "0x0"), ("en", "0x0")]
             );
-            assert_eq!(h.inputs.iter().map(|i| (i.path.as_str(), i.time, i.value.as_str())).collect::<Vec<_>>(),
-                vec![("trace_top.en", 34, "0x0"), ("trace_top.rst_n", 34, "0x1")]);
+            assert_eq!(
+                h.inputs.iter().map(|i| (i.path.as_str(), i.time, i.value.as_str())).collect::<Vec<_>>(),
+                vec![("trace_top.en", 34, "0x0"), ("trace_top.rst_n", 34, "0x1")]
+            );
             assert_eq!(s.notes, vec!["held at 35: no assignment to `q` applied; it last loaded at 25"]);
         }
     }
@@ -168,11 +168,7 @@ fn mis_polarized_reset_shows_the_wrong_branch() {
     assert_eq!((load.edge_time, load.reset), (25, true));
     assert_eq!(branch(&s), vec![("rst_n".into(), "0x1".into(), true)]);
     assert_eq!(s.reset.as_ref().unwrap().value, "0x1");
-    assert!(
-        has_note(&s, "the reset branch applied while `trace_top.rst_n` was 0x1, its inactive level (active low)"),
-        "{:?}",
-        s.notes
-    );
+    assert!(has_note(&s, "the reset branch applied while `trace_top.rst_n` was 0x1, its inactive level (active low)"), "{:?}", s.notes);
 
     // Asserting rst_n runs the block, which takes the data branch.
     let s = step("qb", 3);
@@ -195,13 +191,7 @@ fn case_and_if_branch_selection() {
     let s = step("m", 40);
     assert_eq!((s.value.as_str(), s.assignment.as_deref()), ("0x2a", Some("trace_top#13")));
     assert_eq!(s.source.as_ref().map(|s| s.line), Some(35));
-    assert_eq!(
-        branch(&s),
-        vec![
-            ("(sel === 2'd0) || (sel === 2'd1)".into(), "0x0".into(), false),
-            ("en".into(), "0x0".into(), false)
-        ]
-    );
+    assert_eq!(branch(&s), vec![("(sel === 2'd0) || (sel === 2'd1)".into(), "0x0".into(), false), ("en".into(), "0x0".into(), false)]);
     assert_eq!(inputs(&s), vec![input("en", 40, "0x0"), input("q", 40, "0x2a"), input("sel", 40, "0x2")]);
 
     let s = step("m", 44);

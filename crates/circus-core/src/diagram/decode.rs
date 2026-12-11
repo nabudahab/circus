@@ -5,11 +5,9 @@ use base64::Engine;
 
 pub fn decompress(text: &str) -> Result<String, String> {
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(compact.as_bytes())
-        .map_err(|e| format!("compressed page is not base64: {e}"))?;
-    let inflated = miniz_oxide::inflate::decompress_to_vec(&bytes)
-        .map_err(|e| format!("compressed page does not inflate: {e:?}"))?;
+    let bytes =
+        base64::engine::general_purpose::STANDARD.decode(compact.as_bytes()).map_err(|e| format!("compressed page is not base64: {e}"))?;
+    let inflated = miniz_oxide::inflate::decompress_to_vec(&bytes).map_err(|e| format!("compressed page does not inflate: {e:?}"))?;
     let encoded = String::from_utf8(inflated).map_err(|_| "compressed page is not UTF-8".to_string())?;
     percent_encoding::percent_decode_str(&encoded)
         .decode_utf8()

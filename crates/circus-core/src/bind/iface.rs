@@ -243,7 +243,8 @@ side = "target"
     fn rejects_unknown_keys_and_interfaces() {
         let e = InterfaceSet::parse([("a.toml", "[[interface]]\nname=\"x\"\nclok=\"clk\"\n")]).unwrap_err();
         assert!(e[0].starts_with("a.toml:") && e[0].contains("clok"), "{e:?}");
-        let e = InterfaceSet::parse([("a.toml", "[[bundle]]\nmodule=\"m\"\nname=\"b\"\ninterface=\"nope\"\nside=\"initiator\"\n")]).unwrap_err();
+        let e = InterfaceSet::parse([("a.toml", "[[bundle]]\nmodule=\"m\"\nname=\"b\"\ninterface=\"nope\"\nside=\"initiator\"\n")])
+            .unwrap_err();
         assert!(e[0].contains("unknown interface nope; declared interfaces: none"), "{e:?}");
         let e = InterfaceSet::parse([("a.toml", MEM), ("b.toml", MEM)]).unwrap_err();
         assert!(e.iter().any(|e| e.contains("interface mem is also declared in a.toml")), "{e:?}");

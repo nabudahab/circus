@@ -1,9 +1,7 @@
 //! Elaborates the fixtures with slang (it must be on PATH) and checks the
 //! implementation graph's content.
 
-use circus_core::graph::{
-    AssignKind, Assignment, Condition, Direction, Edge, Expr, ImplGraph, Level, Module, Op, ResetKind,
-};
+use circus_core::graph::{AssignKind, Assignment, Condition, Direction, Edge, Expr, ImplGraph, Level, Module, Op, ResetKind};
 use std::path::Path;
 
 fn graph(name: &str) -> ImplGraph {
@@ -13,17 +11,11 @@ fn graph(name: &str) -> ImplGraph {
 }
 
 fn sig(name: &str) -> Expr {
-    Expr::Sig {
-        sig: name.into(),
-        bits: None,
-    }
+    Expr::Sig { sig: name.into(), bits: None }
 }
 
 fn bits(name: &str, msb: u32, lsb: u32) -> Expr {
-    Expr::Sig {
-        sig: name.into(),
-        bits: Some([msb, lsb]),
-    }
+    Expr::Sig { sig: name.into(), bits: Some([msb, lsb]) }
 }
 
 fn c(v: &str) -> Expr {
@@ -104,8 +96,8 @@ fn basic_graph_header_and_ports() {
     assert_eq!(
         names,
         vec![
-            "clk", "rst_n", "srst", "en", "d", "sel", "a", "b", "q_async", "q_sync", "y_if", "y_case", "y_tern",
-            "y_assign", "y_part", "word",
+            "clk", "rst_n", "srst", "en", "d", "sel", "a", "b", "q_async", "q_sync", "y_if", "y_case", "y_tern", "y_assign", "y_part",
+            "word",
         ]
     );
     assert_eq!(port_dir(m, "clk"), (Direction::In, 1));
@@ -499,7 +491,6 @@ fn a_call_does_not_read_what_its_function_writes() {
     assert_eq!(z.len(), 1);
     assert_eq!(z[0].sources, vec!["b".to_string()], "`shadow` is written by `keep`, not read");
 }
-
 
 #[test]
 fn each_parameterization_is_its_own_module() {

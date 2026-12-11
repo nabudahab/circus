@@ -45,11 +45,7 @@ fn project_omitting(name: &str, edge_rtl: &str, omit: &str) -> PathBuf {
 }
 
 fn circus(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_circus"))
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap()
+    Command::new(env!("CARGO_BIN_EXE_circus")).args(args).current_dir(dir).output().unwrap()
 }
 
 fn text(o: &Output) -> String {
@@ -175,7 +171,11 @@ fn check_and_view_never_write_over_an_input() {
 fn check_without_a_diagram_is_an_error() {
     // A mistyped pattern.
     let dir = project("no_diagram_glob", "u_a.y u_b.x");
-    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"top\"\n[diagrams]\npaths = [\"diagram/*.drawio\"]\n").unwrap();
+    std::fs::write(
+        dir.join("circus.toml"),
+        "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"top\"\n[diagrams]\npaths = [\"diagram/*.drawio\"]\n",
+    )
+    .unwrap();
     for verb in ["check", "view"] {
         let o = circus(&dir, &[verb, "circus.toml", "--out", "x.out"]);
         assert_eq!(o.status.code(), Some(2), "{verb}: {}", text(&o));

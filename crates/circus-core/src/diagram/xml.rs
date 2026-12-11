@@ -27,10 +27,7 @@ fn start(e: &BytesStart) -> Result<Element, String> {
     for a in e.attributes() {
         let a = a.map_err(|err| format!("malformed attribute in <{name}>: {err}"))?;
         let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-        let value = a
-            .unescape_value()
-            .map_err(|err| format!("malformed value of {key} in <{name}>: {err}"))?
-            .into_owned();
+        let value = a.unescape_value().map_err(|err| format!("malformed value of {key} in <{name}>: {err}"))?.into_owned();
         attrs.push((key, value));
     }
     Ok(Element { name, attrs, ..Default::default() })
@@ -41,9 +38,7 @@ pub fn parse(text: &str) -> Result<Element, String> {
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Element> = vec![Element::default()];
     loop {
-        let event = reader
-            .read_event()
-            .map_err(|e| format!("XML error at byte {}: {e}", reader.buffer_position()))?;
+        let event = reader.read_event().map_err(|e| format!("XML error at byte {}: {e}", reader.buffer_position()))?;
         match event {
             Event::Start(e) => stack.push(start(&e)?),
             Event::Empty(e) => {
@@ -77,10 +72,7 @@ pub fn parse(text: &str) -> Result<Element, String> {
         let names: Vec<String> = doc.children.iter().map(|c| format!("<{}>", c.name)).collect();
         return Err(format!("the XML document has {} root elements ({}); a draw.io file has one", names.len(), names.join(", ")));
     }
-    doc.children
-        .into_iter()
-        .next()
-        .ok_or_else(|| "empty XML document".to_string())
+    doc.children.into_iter().next().ok_or_else(|| "empty XML document".to_string())
 }
 
 /// Escapes text for an XML attribute value.

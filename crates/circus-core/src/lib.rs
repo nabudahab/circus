@@ -6,12 +6,12 @@
 //! - `eval`, `waves`, `trace`: waveform values, expression evaluation, tracing.
 //! - `view`: the view bundle type.
 
-pub mod graph;
+pub mod bind;
+pub mod check;
+pub mod diagram;
+pub mod draft;
 pub mod eval;
+pub mod graph;
+pub mod scaffold;
 pub mod trace;
 pub mod waves;
-pub mod diagram;
-pub mod bind;
-pub mod draft;
-pub mod scaffold;
-pub mod check;

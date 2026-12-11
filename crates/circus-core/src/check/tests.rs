@@ -210,13 +210,15 @@ fn register_stage_skips_an_edge_crossing_a_bar_backwards() {
 
 #[test]
 fn register_stage_not_checked_without_bars() {
-    let blocks: Vec<Block> =
-        core_blocks().into_iter().map(|mut b| {
+    let blocks: Vec<Block> = core_blocks()
+        .into_iter()
+        .map(|mut b| {
             if b.kind == Kind::Bar {
                 b.kind = Kind::Reg;
             }
             b
-        }).collect();
+        })
+        .collect();
     let r = run(&[core_page(blocks, &CORE_EDGES, vec![])], &core_graph(""));
     assert!(r.findings.is_empty(), "{}", show(&r));
     assert!(r.not_checked.iter().any(|n| n.rule == Rule::Stage && n.element.is_empty() && n.reason.contains("no blocks of kind bar")));
@@ -301,13 +303,11 @@ fn register_stage_block_drawn_on_a_bar() {
 // ------------------------------------------------------------------ system
 
 pub(crate) fn soc_graph(variant: &str) -> ImplGraph {
-    let sync2 = M::new("sync2")
-        .input("clk", 1)
-        .input("rst_n", 1)
-        .input("d", 1)
-        .output("q", 1)
-        .reg("meta", &["d"], "clk")
-        .reg("q", &["meta"], "clk");
+    let sync2 = M::new("sync2").input("clk", 1).input("rst_n", 1).input("d", 1).output("q", 1).reg("meta", &["d"], "clk").reg(
+        "q",
+        &["meta"],
+        "clk",
+    );
     let core = M::new("core")
         .input("clk", 1)
         .input("rst_n", 1)
@@ -457,11 +457,7 @@ fn system_derived_edge() {
 #[test]
 fn system_unconnected_swapped_wire() {
     let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &soc_graph("swap"));
-    assert!(
-        has(&r, "e_dmem", Rule::Unconnected, "u_core.dmem_valid is on d_valid, u_mem.s_valid on btn_s"),
-        "{}",
-        show(&r)
-    );
+    assert!(has(&r, "e_dmem", Rule::Unconnected, "u_core.dmem_valid is on d_valid, u_mem.s_valid on btn_s"), "{}", show(&r));
 }
 
 #[test]
@@ -772,7 +768,11 @@ fn system_declared_bundles() {
     assert!(has(&r, "e_dmem", Rule::Width, "u_core.dmem_addr is 16 bits, but interface bus declares addr as 32"), "{}", show(&r));
     // Both ends declared as initiators.
     let r = check(&pages, &soc_graph(""), &ifaces(16, "initiator"));
-    assert!(has(&r, "e_dmem", Rule::Direction, "u_mem.s_valid is an input, but the initiator side of interface bus makes valid an output"), "{}", show(&r));
+    assert!(
+        has(&r, "e_dmem", Rule::Direction, "u_mem.s_valid is an input, but the initiator side of interface bus makes valid an output"),
+        "{}",
+        show(&r)
+    );
 }
 
 #[test]
@@ -809,7 +809,8 @@ fn system_bundle_clock_needs_no_partner() {
 
 #[test]
 fn rules_sort_by_name() {
-    let mut rules = [Rule::Width, Rule::Unconnected, Rule::Direction, Rule::Crossing, Rule::Stage, Rule::Module, Rule::Undrawn, Rule::Unbound];
+    let mut rules =
+        [Rule::Width, Rule::Unconnected, Rule::Direction, Rule::Crossing, Rule::Stage, Rule::Module, Rule::Undrawn, Rule::Unbound];
     rules.sort();
     let names: Vec<&str> = rules.iter().map(|r| r.name()).collect();
     assert_eq!(names, ["crossing", "direction", "module", "stage", "unbound", "unconnected", "undrawn", "width"]);
@@ -837,7 +838,10 @@ fn system_inverted_connection_is_not_the_net() {
     let soc = g.modules.get_mut("soc").unwrap();
     let u_mem = soc.instances.iter_mut().find(|i| i.name == "u_mem").unwrap();
     let c = u_mem.connections.iter_mut().find(|c| c.port == "s_valid").unwrap();
-    c.expr = Some(crate::graph::Expr::Op { op: crate::graph::Op::Not, args: vec![crate::graph::Expr::Sig { sig: "d_valid".into(), bits: None }] });
+    c.expr = Some(crate::graph::Expr::Op {
+        op: crate::graph::Op::Not,
+        args: vec![crate::graph::Expr::Sig { sig: "d_valid".into(), bits: None }],
+    });
     let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
     assert!(has(&r, "e_dmem", Rule::Unconnected, "u_mem.s_valid on (!d_valid)"), "{}", show(&r));
     // The binding lists only the pairs that connect.
@@ -883,7 +887,11 @@ fn system_declared_bundles_of_a_parameterization() {
     let r = check(&pages, &g, &ifaces(16, "target"));
     assert!(r.findings.is_empty(), "{}", show(&r));
     let r = check(&pages, &g, &ifaces(16, "initiator"));
-    assert!(has(&r, "e_dmem", Rule::Direction, "u_mem.s_valid is an input, but the initiator side of interface bus makes valid an output"), "{}", show(&r));
+    assert!(
+        has(&r, "e_dmem", Rule::Direction, "u_mem.s_valid is an input, but the initiator side of interface bus makes valid an output"),
+        "{}",
+        show(&r)
+    );
 }
 
 // ---------------------------------------------------------------- data-only bundles
@@ -891,8 +899,13 @@ fn system_declared_bundles_of_a_parameterization() {
 /// u_s drives o_a and o_b into u_d's i_a and i_b; both receive the clock
 /// `clk` on o_clk and i_clk, registering their data on it.
 fn data_bundle_graph() -> ImplGraph {
-    let s = M::new("s").input("o_clk", 1).input("rst_n", 1).output("o_a", 1).output("o_b", 1).reg("o_a", &["o_a"], "o_clk").reg("o_b", &["o_b"], "o_clk");
-    let d = M::new("d").input("i_clk", 1).input("rst_n", 1).input("i_a", 1).input("i_b", 1).signal("r", 1).reg("r", &["i_a", "i_b"], "i_clk");
+    let s = M::new("s").input("o_clk", 1).input("rst_n", 1).output("o_a", 1).output("o_b", 1).reg("o_a", &["o_a"], "o_clk").reg(
+        "o_b",
+        &["o_b"],
+        "o_clk",
+    );
+    let d =
+        M::new("d").input("i_clk", 1).input("rst_n", 1).input("i_a", 1).input("i_b", 1).signal("r", 1).reg("r", &["i_a", "i_b"], "i_clk");
     let top = M::new("top")
         .input("clk", 1)
         .input("rst_n", 1)
@@ -922,7 +935,11 @@ fn system_direction_of_a_data_only_bundle() {
 fn system_direction_exempts_a_shared_clock() {
     // o_clk and i_clk pair up, and neither drives the other: both receive clk.
     let r = run(&[data_bundle_page(true)], &data_bundle_graph());
-    assert!(r.bindings["diagrams/top.drawio#top-system"].edges["e"].pairs.contains(&["u_s.o_clk".to_string(), "u_d.i_clk".to_string()]), "{}", show(&r));
+    assert!(
+        r.bindings["diagrams/top.drawio#top-system"].edges["e"].pairs.contains(&["u_s.o_clk".to_string(), "u_d.i_clk".to_string()]),
+        "{}",
+        show(&r)
+    );
     assert!(!r.findings.iter().any(|f| f.rule == Rule::Direction), "{}", show(&r));
     // Two data inputs with nothing driving them are still a finding.
     let mut g = data_bundle_graph();
@@ -952,9 +969,13 @@ fn system_undrawn_port_to_port_path() {
 #[test]
 fn register_stage_storage_block_holds_a_register() {
     // y = a, then r loads y. Blocks: y drawn as `kind`, r as reg; no bars.
-    let g = graph("top", vec![M::new("top").input("clk", 1).input("rst_n", 1).input("a", 8).signal("y", 8).comb("y", &["a"]).reg("r", &["y"], "clk")]);
+    let g = graph(
+        "top",
+        vec![M::new("top").input("clk", 1).input("rst_n", 1).input("a", 8).signal("y", 8).comb("y", &["a"]).reg("r", &["y"], "clk")],
+    );
     let p = |kind: Kind| {
-        let blocks = vec![block("a", Kind::Port, "a", 0.0, 100.0), block("y", kind, "y", 100.0, 100.0), block("r", Kind::Reg, "r", 200.0, 100.0)];
+        let blocks =
+            vec![block("a", Kind::Port, "a", 0.0, 100.0), block("y", kind, "y", 100.0, 100.0), block("r", Kind::Reg, "r", 200.0, 100.0)];
         page("top", Level::Register, blocks, &[("e_ay", "a", "y", ""), ("e_yr", "y", "r", "")], vec![omission("n_clk", "clk rst_n")])
     };
     let r = run(&[p(Kind::Logic)], &g);

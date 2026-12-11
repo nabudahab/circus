@@ -17,7 +17,15 @@ impl M {
     pub fn new(name: &str) -> M {
         M {
             name: name.into(),
-            m: Module { definition: None, source: src(1), ports: vec![], signals: vec![], registers: vec![], assignments: vec![], instances: vec![] },
+            m: Module {
+                definition: None,
+                source: src(1),
+                ports: vec![],
+                signals: vec![],
+                registers: vec![],
+                assignments: vec![],
+                instances: vec![],
+            },
         }
     }
 
@@ -76,7 +84,12 @@ impl M {
             signal: target.into(),
             clock: clock.into(),
             edge: Edge::Pos,
-            reset: Some(Reset { signal: "rst_n".into(), active: crate::graph::Level::Low, kind: ResetKind::Async, value: Some("'0".into()) }),
+            reset: Some(Reset {
+                signal: "rst_n".into(),
+                active: crate::graph::Level::Low,
+                kind: ResetKind::Async,
+                value: Some("'0".into()),
+            }),
             source: src(5),
         });
         // Real elaborators list the reset in the sources of the load branch's condition.
@@ -105,12 +118,7 @@ impl M {
 }
 
 pub fn graph(top: &str, mods: Vec<M>) -> ImplGraph {
-    ImplGraph {
-        schema: SCHEMA.into(),
-        top: top.into(),
-        files: BTreeMap::new(),
-        modules: mods.into_iter().map(|m| (m.name, m.m)).collect(),
-    }
+    ImplGraph { schema: SCHEMA.into(), top: top.into(), files: BTreeMap::new(), modules: mods.into_iter().map(|m| (m.name, m.m)).collect() }
 }
 
 pub fn block(id: &str, kind: Kind, rtl: &str, x: f64, y: f64) -> Block {

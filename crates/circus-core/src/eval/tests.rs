@@ -212,10 +212,7 @@ fn not_evaluated_is_never_guessed() {
 
 #[test]
 fn expression_text() {
-    let e = op(
-        Op::Cond,
-        vec![op(Op::Eq, vec![sig("sel"), c("2'd1")]), bits("a", 7, 0), op(Op::Concat, vec![sig("b"), bits("c", 3, 3)])],
-    );
+    let e = op(Op::Cond, vec![op(Op::Eq, vec![sig("sel"), c("2'd1")]), bits("a", 7, 0), op(Op::Concat, vec![sig("b"), bits("c", 3, 3)])]);
     assert_eq!(expr_text(&e), "(sel == 2'd1) ? a[7:0] : {b, c[3]}");
     assert_eq!(expr_text(&op(Op::Not, vec![sig("rst_n")])), "!rst_n");
 }

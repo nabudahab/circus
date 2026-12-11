@@ -207,8 +207,11 @@ pub fn layout(sizes: &[(f64, f64)], sides: &[Option<Direction>], edges: &[(usize
         }
         in_count[d] += 1;
     }
-    let sizes: Vec<(f64, f64)> =
-        sizes.iter().enumerate().map(|(v, &(w, h))| (w, h.max(ceil10(PITCH * (out_groups[v].len().max(in_count[v]) + 1) as f64)))).collect();
+    let sizes: Vec<(f64, f64)> = sizes
+        .iter()
+        .enumerate()
+        .map(|(v, &(w, h))| (w, h.max(ceil10(PITCH * (out_groups[v].len().max(in_count[v]) + 1) as f64))))
+        .collect();
 
     // Routes and channel use.
     let (mut above, mut below) = (0usize, 0usize);
@@ -230,7 +233,8 @@ pub fn layout(sizes: &[(f64, f64)], sides: &[Option<Direction>], edges: &[(usize
 
     // y: lanes above, the columns centred on the tallest, lanes below.
     let top = MARGIN + TRACK * above as f64;
-    let col_h: Vec<f64> = rows.iter().map(|r| r.iter().map(|&v| sizes[v].1).sum::<f64>() + VGAP * r.len().saturating_sub(1) as f64).collect();
+    let col_h: Vec<f64> =
+        rows.iter().map(|r| r.iter().map(|&v| sizes[v].1).sum::<f64>() + VGAP * r.len().saturating_sub(1) as f64).collect();
     let max_h = col_h.iter().copied().fold(0.0, f64::max);
     let mut ys = vec![0f64; n];
     for (l, r) in rows.iter().enumerate() {
@@ -251,7 +255,8 @@ pub fn layout(sizes: &[(f64, f64)], sides: &[Option<Direction>], edges: &[(usize
         let mut groups: Vec<(f64, &str)> = out_groups[v]
             .iter()
             .map(|&sig| {
-                let ts: Vec<f64> = edges.iter().enumerate().filter(|(i, &(s, _))| s == v && signals[*i] == sig).map(|(_, &(_, d))| center(d)).collect();
+                let ts: Vec<f64> =
+                    edges.iter().enumerate().filter(|(i, &(s, _))| s == v && signals[*i] == sig).map(|(_, &(_, d))| center(d)).collect();
                 (ts.iter().sum::<f64>() / ts.len() as f64, sig)
             })
             .collect();
@@ -371,7 +376,9 @@ fn track_order(items: &[Item]) -> Vec<usize> {
     let before = |a: usize, b: usize| a != b && items[a].sy.is_some_and(|y| items[b].tys.contains(&y));
     let mut placed = vec![false; k];
     let mut out = Vec::with_capacity(k);
-    let by_key = |c: &[usize]| c.iter().copied().min_by(|&a, &b| items[a].key.partial_cmp(&items[b].key).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)));
+    let by_key = |c: &[usize]| {
+        c.iter().copied().min_by(|&a, &b| items[a].key.partial_cmp(&items[b].key).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b)))
+    };
     while out.len() < k {
         let free: Vec<usize> = (0..k).filter(|&b| !placed[b] && !(0..k).any(|a| !placed[a] && before(a, b))).collect();
         let pick = by_key(&free).or_else(|| by_key(&(0..k).filter(|&b| !placed[b]).collect::<Vec<_>>())).expect("an unplaced track");

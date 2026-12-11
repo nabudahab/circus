@@ -65,13 +65,10 @@ fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
 impl Engine {
     /// Parses a `circus-view/1` bundle and keeps its implementation graph.
     pub fn new(view_json: &str) -> Result<Engine, String> {
-        let bundle: Json =
-            serde_json::from_str(view_json).map_err(|e| format!("the view bundle is not valid JSON: {e}"))?;
+        let bundle: Json = serde_json::from_str(view_json).map_err(|e| format!("the view bundle is not valid JSON: {e}"))?;
         match bundle.get("schema").and_then(Json::as_str) {
             Some(VIEW_SCHEMA) => {}
-            Some(other) => {
-                return Err(format!("the view bundle has schema `{other}`; this engine reads `{VIEW_SCHEMA}`"))
-            }
+            Some(other) => return Err(format!("the view bundle has schema `{other}`; this engine reads `{VIEW_SCHEMA}`")),
             None => return Err(format!("the view bundle has no `schema`; expected `{VIEW_SCHEMA}`")),
         }
         let g = bundle.get("graph").ok_or("the view bundle has no `graph`")?;
@@ -85,8 +82,8 @@ impl Engine {
                 ))
             }
         }
-        let graph: ImplGraph = serde_json::from_value(g.clone())
-            .map_err(|e| format!("the bundle's implementation graph is malformed: {e}"))?;
+        let graph: ImplGraph =
+            serde_json::from_value(g.clone()).map_err(|e| format!("the bundle's implementation graph is malformed: {e}"))?;
         if !graph.modules.contains_key(&graph.top) {
             return Err(format!("the implementation graph has no module for its top `{}`", graph.top));
         }
@@ -153,10 +150,8 @@ impl Engine {
     }
 
     pub fn clocks(&self) -> Result<String, String> {
-        let out: Vec<ClockOut> = trace::clocks(&self.graph)?
-            .into_iter()
-            .map(|c| ClockOut { waveform: self.wf(&c.path), path: c.path })
-            .collect();
+        let out: Vec<ClockOut> =
+            trace::clocks(&self.graph)?.into_iter().map(|c| ClockOut { waveform: self.wf(&c.path), path: c.path }).collect();
         to_json(&out)
     }
 
@@ -185,8 +180,8 @@ impl Engine {
     /// Values of design paths at `time`. A path the design or the waveform
     /// does not have is `no-data`, with the reason in `missing`.
     pub fn values(&mut self, paths_json: &str, time: u64) -> Result<String, String> {
-        let paths: Vec<String> = serde_json::from_str(paths_json)
-            .map_err(|e| format!("values: expected a JSON array of path strings: {e}"))?;
+        let paths: Vec<String> =
+            serde_json::from_str(paths_json).map_err(|e| format!("values: expected a JSON array of path strings: {e}"))?;
         self.ready()?;
         let mut out = Vec::with_capacity(paths.len());
         for path in paths {
@@ -224,8 +219,7 @@ impl Engine {
         self.ready()?;
         let wf = self.wf(path);
         let waves = self.waves.as_mut().unwrap();
-        let mut out =
-            ChangesOut { path: path.to_string(), waveform: wf.clone(), last: None, next: None, missing: None };
+        let mut out = ChangesOut { path: path.to_string(), waveform: wf.clone(), last: None, next: None, missing: None };
         if trace::locate(&self.graph, path).is_err() {
             out.missing = Some(format!("the design has no signal `{path}`"));
         } else if let Some(w) = &wf {

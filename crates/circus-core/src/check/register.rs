@@ -116,7 +116,13 @@ fn bind_blocks(ctx: &Ctx, m: &Module, net: &ModNet, module: &str, sink: &mut Sin
     let mut st = PageState::default();
     for b in &page.blocks {
         if b.rtl.is_empty() {
-            sink.finding(&b.id, Rule::Unbound, format!("{} has no rtl data; name the signals it stands for", sink.name(&b.id)), vec![], None);
+            sink.finding(
+                &b.id,
+                Rule::Unbound,
+                format!("{} has no rtl data; name the signals it stands for", sink.name(&b.id)),
+                vec![],
+                None,
+            );
             continue;
         }
         let ports_only = b.kind == Kind::Port;
@@ -198,7 +204,11 @@ fn bind_edges<'p>(net: &ModNet, page: &'p Page, st: &PageState, sink: &mut Sink)
         let dst_all: BTreeSet<&String> = db.signals.iter().chain(db.inputs.iter()).collect();
         let (from, to, derived) = if e.rtl.is_empty() {
             if sb.signals.len() == 1 && dst_all.len() == 1 {
-                (sb.signals.iter().next().cloned().unwrap_or_default(), dst_all.iter().next().map(|s| s.to_string()).unwrap_or_default(), true)
+                (
+                    sb.signals.iter().next().cloned().unwrap_or_default(),
+                    dst_all.iter().next().map(|s| s.to_string()).unwrap_or_default(),
+                    true,
+                )
             } else {
                 let mut cands = Vec::new();
                 for s in &sb.signals {
@@ -431,7 +441,8 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
             continue;
         }
         // A block drawn on a bar (a component that registers its output) ends at that bar.
-        let on_bar = bars.iter().find(|b| b.id != e.dst.id && !crossed_ids.contains(b.id.as_str()) && overlaps(b, e.dst)).map(|b| sink.name(&b.id));
+        let on_bar =
+            bars.iter().find(|b| b.id != e.dst.id && !crossed_ids.contains(b.id.as_str()) && overlaps(b, e.dst)).map(|b| sink.name(&b.id));
         let into_bar = e.dst.kind == Kind::Bar || on_bar.is_some();
         let boundaries = crossed.len() + usize::from(into_bar);
         let rtl = vec![e.from.clone(), e.to.clone()];
@@ -456,7 +467,10 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
             sink.finding(
                 e.id,
                 Rule::Stage,
-                format!("edge is drawn through pipeline bar {at}, but {} reaches {} combinationally: the RTL does not register it", e.from, e.to),
+                format!(
+                    "edge is drawn through pipeline bar {at}, but {} reaches {} combinationally: the RTL does not register it",
+                    e.from, e.to
+                ),
                 rtl,
                 None,
             );

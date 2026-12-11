@@ -30,9 +30,15 @@ pub struct Scaffolded {
 /// A module port in the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PPort {
-    Plain { dir: Direction, width: u32 },
+    Plain {
+        dir: Direction,
+        width: u32,
+    },
     /// An interface port: `<iface>.<modport> name`.
-    Iface { iface: String, side: Side },
+    Iface {
+        iface: String,
+        side: Side,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -82,7 +88,11 @@ enum End {
 enum Shape {
     /// (key, port name, direction seen from the owning module, width).
     Plain(Vec<(String, String, Direction, u32)>),
-    Iface { iface: String, side: Side, port: String },
+    Iface {
+        iface: String,
+        side: Side,
+        port: String,
+    },
     Unknown,
 }
 
@@ -279,11 +289,8 @@ impl Builder<'_> {
                 let single = p.len() == 1 && q.len() == 1;
                 let keys: BTreeSet<&String> = p.iter().chain(q.iter()).map(|x| &x.0).collect();
                 for k in keys {
-                    let (x, y) = if single {
-                        (Some(&p[0]), Some(&q[0]))
-                    } else {
-                        (p.iter().find(|x| &x.0 == k), q.iter().find(|x| &x.0 == k))
-                    };
+                    let (x, y) =
+                        if single { (Some(&p[0]), Some(&q[0])) } else { (p.iter().find(|x| &x.0 == k), q.iter().find(|x| &x.0 == k)) };
                     let (Some(x), Some(y)) = (x, y) else {
                         return Err(format!("{id}: signal {k} is in only one of {} and {}", src.1, dst.1));
                     };
@@ -340,7 +347,14 @@ pub(crate) fn plan(page: &Page, ifaces: &InterfaceSet, graph: Option<&ImplGraph>
             page.level
         )]);
     }
-    let mut b = Builder { page, ifaces, graph, plan: Plan { top: page.module.clone(), ..Default::default() }, errors: vec![], drv_net: BTreeMap::new() };
+    let mut b = Builder {
+        page,
+        ifaces,
+        graph,
+        plan: Plan { top: page.module.clone(), ..Default::default() },
+        errors: vec![],
+        drv_net: BTreeMap::new(),
+    };
     if graph.is_some_and(|g| g.modules.contains_key(&page.module)) {
         b.errors.push(format!("{here}: module {} already exists in the design sources; scaffold starts a new design", page.module));
     }
@@ -497,13 +511,8 @@ pub fn scaffold(page: &Page, ifaces: &InterfaceSet, graph: Option<&ImplGraph>) -
     }
     let mut notes = Vec::new();
     let omitted: BTreeSet<&str> = page.omissions.iter().flat_map(|o| o.rtl.iter().map(String::as_str)).collect();
-    let open: Vec<&str> = plan
-        .clocks
-        .iter()
-        .map(String::as_str)
-        .chain(plan.resets.iter().map(|r| r.0.as_str()))
-        .filter(|n| !omitted.contains(n))
-        .collect();
+    let open: Vec<&str> =
+        plan.clocks.iter().map(String::as_str).chain(plan.resets.iter().map(|r| r.0.as_str())).filter(|n| !omitted.contains(n)).collect();
     if !open.is_empty() && !plan.insts.is_empty() {
         notes.push(format!(
             "{origin} does not omit {}: the generated top connects them to every instance, so check reports those connections as undrawn until the page omits them",

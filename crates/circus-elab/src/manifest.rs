@@ -47,9 +47,7 @@ pub struct Diagrams {
 
 impl Default for Diagrams {
     fn default() -> Self {
-        Diagrams {
-            paths: DEFAULT_DIAGRAM_PATHS.iter().map(|s| s.to_string()).collect(),
-        }
+        Diagrams { paths: DEFAULT_DIAGRAM_PATHS.iter().map(|s| s.to_string()).collect() }
     }
 }
 
@@ -101,14 +99,8 @@ pub fn load_manifest(path: impl AsRef<Path>) -> Result<Manifest, Error> {
 
 /// Parses manifest text as if read from `path`.
 pub fn parse_manifest(path: &Path, text: &str) -> Result<Manifest, Error> {
-    let file: File = toml::from_str(text).map_err(|e| Error::Manifest {
-        path: path.to_path_buf(),
-        message: e.to_string(),
-    })?;
-    let bad = |message: String| Error::Manifest {
-        path: path.to_path_buf(),
-        message,
-    };
+    let file: File = toml::from_str(text).map_err(|e| Error::Manifest { path: path.to_path_buf(), message: e.to_string() })?;
+    let bad = |message: String| Error::Manifest { path: path.to_path_buf(), message };
     if file.design.top.trim().is_empty() {
         return Err(bad("[design] top is empty; name the top module".into()));
     }
@@ -119,13 +111,7 @@ pub fn parse_manifest(path: &Path, text: &str) -> Result<Manifest, Error> {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    Ok(Manifest {
-        path: path.to_path_buf(),
-        root,
-        design: file.design,
-        diagrams: file.diagrams,
-        interfaces: file.interfaces,
-    })
+    Ok(Manifest { path: path.to_path_buf(), root, design: file.design, diagrams: file.diagrams, interfaces: file.interfaces })
 }
 
 impl Manifest {
@@ -182,10 +168,8 @@ fn expand_lenient(manifest: &Path, root: &Path, globs: &[String]) -> Result<Vec<
 fn matches(manifest: &Path, root: &Path, pattern: &str) -> Result<Vec<String>, Error> {
     let full = root.join(pattern);
     let full = full.to_string_lossy();
-    let paths = glob::glob(&full).map_err(|e| Error::Manifest {
-        path: manifest.to_path_buf(),
-        message: format!("bad glob \"{pattern}\": {e}"),
-    })?;
+    let paths =
+        glob::glob(&full).map_err(|e| Error::Manifest { path: manifest.to_path_buf(), message: format!("bad glob \"{pattern}\": {e}") })?;
     let mut out = Vec::new();
     for p in paths {
         let p = p.map_err(|e| Error::io(e.path(), std::io::Error::other(e.to_string())))?;

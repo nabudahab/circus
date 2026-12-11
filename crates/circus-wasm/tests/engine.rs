@@ -46,8 +46,7 @@ fn session_flow() {
     assert_eq!(parse(e.edges("trace_top.clk", 0, 30).unwrap()), json!([5, 15, 25]));
     assert!(e.edges("trace_top.a", 0, 30).unwrap_err().contains("is not a clock"));
 
-    let vals =
-        parse(e.values(r#"["trace_top.q","trace_top.u_inv.i","trace_top.ghost","trace_top.nope"]"#, 30).unwrap());
+    let vals = parse(e.values(r#"["trace_top.q","trace_top.u_inv.i","trace_top.ghost","trace_top.nope"]"#, 30).unwrap());
     assert_eq!(
         vals,
         json!([
@@ -154,10 +153,7 @@ fn changes_around_a_time() {
     e.open_waveform(fixture("widths.vcd"), "widths.vcd").unwrap();
     // tb.dut1.i changes at 0, 10 and 30.
     let c = |e: &mut Engine, t| parse(e.changes("inv.i", t).unwrap());
-    assert_eq!(
-        c(&mut e, 0),
-        json!({ "path": "inv.i", "waveform": "tb.dut1.i", "last": 0, "next": 10, "missing": null })
-    );
+    assert_eq!(c(&mut e, 0), json!({ "path": "inv.i", "waveform": "tb.dut1.i", "last": 0, "next": 10, "missing": null }));
     assert_eq!(c(&mut e, 29)["last"], json!(10));
     assert_eq!(c(&mut e, 29)["next"], json!(30));
     assert_eq!(c(&mut e, 30)["next"], Value::Null);

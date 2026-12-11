@@ -88,10 +88,7 @@ fn fixed(style: &BTreeMap<String, String>, prefix: &str, r: &Rect) -> Option<(P,
     let p = [r.x + fx * r.w + dx, r.y + fy * r.h + dy];
     // The side is the border nearest the relative point.
     let cands = [(fx, Side::W), (1.0 - fx, Side::E), (fy, Side::N), (1.0 - fy, Side::S)];
-    let side = cands
-        .iter()
-        .fold(cands[0], |best, c| if c.0 < best.0 { *c } else { best })
-        .1;
+    let side = cands.iter().fold(cands[0], |best, c| if c.0 < best.0 { *c } else { best }).1;
     Some((p, side))
 }
 
@@ -219,7 +216,11 @@ fn port(style: &BTreeMap<String, String>, prefix: &str, t: &Term, toward: P, ali
             let dx = toward[0] - p[0];
             let dy = toward[1] - p[1];
             let s = if dx.abs() >= dy.abs() {
-                if dx >= 0.0 { Side::E } else { Side::W }
+                if dx >= 0.0 {
+                    Side::E
+                } else {
+                    Side::W
+                }
             } else if dy >= 0.0 {
                 Side::S
             } else {

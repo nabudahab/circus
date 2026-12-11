@@ -77,19 +77,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
-        Kind::Module,
-        Kind::Port,
-        Kind::Sync,
-        Kind::Omit,
-        Kind::Reg,
-        Kind::Bar,
-        Kind::Mux,
-        Kind::Add,
-        Kind::Alu,
-        Kind::Logic,
-        Kind::Mem,
-    ];
+    pub const ALL: [Kind; 11] =
+        [Kind::Module, Kind::Port, Kind::Sync, Kind::Omit, Kind::Reg, Kind::Bar, Kind::Mux, Kind::Add, Kind::Alu, Kind::Logic, Kind::Mem];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -376,7 +365,8 @@ pub fn load(file: &str, text: &str) -> Result<Vec<Page>, Vec<LoadError>> {
             for (i, d) in mxfile.children.iter().filter(|c| c.name == "diagram").enumerate() {
                 let name = d.attr("name").map(String::from).unwrap_or_else(|| format!("Page-{}", i + 1));
                 let id = d.attr("id").map(String::from).unwrap_or_else(|| name.clone());
-                let page_err = |m: String| vec![LoadError { file: file.into(), page: Some(name.clone()), cell: None, label: None, message: m }];
+                let page_err =
+                    |m: String| vec![LoadError { file: file.into(), page: Some(name.clone()), cell: None, label: None, message: m }];
                 let model = match d.child("mxGraphModel") {
                     Some(m) => m.clone(),
                     None => {
@@ -620,7 +610,10 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         }
     };
     if module.is_none() {
-        ctx.error(None, "page has no module data; set module to the module this diagram describes (Edit Data with nothing selected)".into());
+        ctx.error(
+            None,
+            "page has no module data; set module to the module this diagram describes (Edit Data with nothing selected)".into(),
+        );
     }
 
     // Absolute positions: vertices inside groups or containers are relative to their parent.
@@ -692,7 +685,13 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         let Some(kind_text) = data.get("kind") else {
             for k in ["rtl", "module", "reason"] {
                 if data.contains_key(k) {
-                    ctx.error(Some(c), format!("has {k} data but no kind; add kind (legal: {}) or remove {k}", level.map(kinds_list).unwrap_or_else(|| "see the page level".into())));
+                    ctx.error(
+                        Some(c),
+                        format!(
+                            "has {k} data but no kind; add kind (legal: {}) or remove {k}",
+                            level.map(kinds_list).unwrap_or_else(|| "see the page level".into())
+                        ),
+                    );
                 }
             }
             decorations.push(Decoration {
@@ -710,7 +709,10 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         let Some(kind) = Kind::parse(kind_text.trim()) else {
             ctx.error(
                 Some(c),
-                format!("unknown kind \"{kind_text}\"; legal kinds: {}", level.map(kinds_list).unwrap_or_else(|| Kind::ALL.map(|k| k.name()).join(", "))),
+                format!(
+                    "unknown kind \"{kind_text}\"; legal kinds: {}",
+                    level.map(kinds_list).unwrap_or_else(|| Kind::ALL.map(|k| k.name()).join(", "))
+                ),
             );
             continue;
         };
@@ -782,7 +784,8 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         let s_term = term(src, c.geo.source_point);
         let t_term = term(dst, c.geo.target_point);
         let waypoints: Vec<[f64; 2]> = c.geo.points.iter().map(|p| shift(*p)).collect();
-        let shape_of = |glued: Option<&str>| glued.and_then(|g| blocks.iter().find(|b| b.id == g)).map(|b| (b.outline.as_slice(), b.rect()));
+        let shape_of =
+            |glued: Option<&str>| glued.and_then(|g| blocks.iter().find(|b| b.id == g)).map(|b| (b.outline.as_slice(), b.rect()));
         let style_of = |glued: Option<&str>| glued.and_then(|g| by_id.get(g)).map(|cell| &cell.style);
         let style = route::anchor_style(&c.style, style_of(src), style_of(dst));
         let points = match (s_term, t_term) {
@@ -821,9 +824,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
             continue;
         }
         // A loose end lying on a block counts as touching it.
-        let on_block = |p: Option<[f64; 2]>| {
-            p.map(shift).is_some_and(|p| blocks.iter().any(|b| b.rect().contains(p)))
-        };
+        let on_block = |p: Option<[f64; 2]>| p.map(shift).is_some_and(|p| blocks.iter().any(|b| b.rect().contains(p)));
         let loose_src = src.is_none();
         let loose_dst = dst.is_none();
         let touches = src_block || dst_block || (loose_src && on_block(c.geo.source_point)) || (loose_dst && on_block(c.geo.target_point));
@@ -834,7 +835,10 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
                 _ => "its target end is",
             };
             let cell = Cell { label: label.clone(), ..c.clone() };
-            ctx.error(Some(&cell), format!("connector touches a block but {end} not glued; drag each end onto a block until it highlights"));
+            ctx.error(
+                Some(&cell),
+                format!("connector touches a block but {end} not glued; drag each end onto a block until it highlights"),
+            );
             continue;
         }
         if !rtl.is_empty() {
@@ -842,24 +846,13 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
             ctx.error(Some(&cell), "connector has rtl data but is not glued to a block at both ends".into());
             continue;
         }
-        decorations.push(Decoration {
-            id: c.id.clone(),
-            label,
-            x: 0.0,
-            y: 0.0,
-            w: 0.0,
-            h: 0.0,
-            style: c.style.clone(),
-            points,
-        });
+        decorations.push(Decoration { id: c.id.clone(), label, x: 0.0, y: 0.0, w: 0.0, h: 0.0, style: c.style.clone(), points });
     }
 
     if !ctx.errors.is_empty() {
         return Err(ctx.errors);
     }
-    let (Some(module), Some(level)) = (module, level) else {
-        unreachable!("missing page data is reported above")
-    };
+    let (Some(module), Some(level)) = (module, level) else { unreachable!("missing page data is reported above") };
     // Page size: the bounding box of everything drawn.
     let mut width: f64 = 0.0;
     let mut height: f64 = 0.0;

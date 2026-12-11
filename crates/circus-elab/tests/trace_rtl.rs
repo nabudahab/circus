@@ -78,7 +78,17 @@ endmodule
     );
     let mut w = vcd(
         &[("clk", 1), ("a", 1), ("b", 1), ("y", 2), ("z", 2)],
-        &[(0, "clk", "0"), (0, "a", "1"), (0, "b", "1"), (0, "y", "00"), (0, "z", "00"), (5, "clk", "1"), (5, "y", "11"), (5, "z", "11"), (10, "clk", "0")],
+        &[
+            (0, "clk", "0"),
+            (0, "a", "1"),
+            (0, "b", "1"),
+            (0, "y", "00"),
+            (0, "z", "00"),
+            (5, "clk", "1"),
+            (5, "y", "11"),
+            (5, "z", "11"),
+            (10, "clk", "0"),
+        ],
     );
     let s = step(&g, &mut w, "y", 8);
     assert_eq!(s.element, Element::Register);
@@ -108,7 +118,18 @@ endmodule
     );
     let mut w = vcd(
         &[("c1", 1), ("c2", 1), ("d1", 1), ("d2", 1), ("q", 1), ("r", 1)],
-        &[(0, "c1", "0"), (0, "c2", "0"), (0, "d1", "1"), (0, "d2", "1"), (0, "q", "0"), (0, "r", "0"), (5, "c1", "1"), (5, "q", "1"), (5, "r", "1"), (10, "c2", "1")],
+        &[
+            (0, "c1", "0"),
+            (0, "c2", "0"),
+            (0, "d1", "1"),
+            (0, "d2", "1"),
+            (0, "q", "0"),
+            (0, "r", "0"),
+            (5, "c1", "1"),
+            (5, "q", "1"),
+            (5, "r", "1"),
+            (10, "c2", "1"),
+        ],
     );
     let s = step(&g, &mut w, "q", 15);
     assert_eq!((s.element, s.unresolved), (Element::Register, Some(Unresolved::NotRun)), "{s:#?}");
@@ -135,10 +156,7 @@ fn multi_driver_net_lists_every_driver() {
 endmodule
 ",
     );
-    let mut w = vcd(
-        &[("a", 1), ("b", 1), ("y", 1), ("p", 2)],
-        &[(0, "a", "1"), (0, "b", "z"), (0, "y", "1"), (0, "p", "z1")],
-    );
+    let mut w = vcd(&[("a", 1), ("b", 1), ("y", 1), ("p", 2)], &[(0, "a", "1"), (0, "b", "z"), (0, "y", "1"), (0, "p", "z1")]);
     let s = step(&g, &mut w, "y", 5);
     assert_eq!((s.element, s.unresolved), (Element::Comb, Some(Unresolved::NotRun)), "{s:#?}");
     assert_eq!(s.assignment, None);

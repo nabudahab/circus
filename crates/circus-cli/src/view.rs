@@ -67,12 +67,7 @@ pub fn run(args: Args) -> Result<i32, String> {
     };
     let page = fill(
         &template,
-        &[
-            (BUNDLE, script_json(&bundle.to_string())),
-            (WAVE, script_json(&wave)),
-            (WASM, base64(&wasm)),
-            (GLUE, base64(&glue)),
-        ],
+        &[(BUNDLE, script_json(&bundle.to_string())), (WAVE, script_json(&wave)), (WASM, base64(&wasm)), (GLUE, base64(&glue))],
     )?;
     match &args.out {
         Some(out) => std::fs::write(out, page).map_err(|e| format!("{}: {e}", out.display()))?,
@@ -133,7 +128,10 @@ pub fn fill(template: &str, values: &[(&str, String)]) -> Result<String, String>
     for (i, (marker, _)) in values.iter().enumerate() {
         let found: Vec<usize> = template.match_indices(marker).map(|(at, _)| at).collect();
         if found.len() != 1 {
-            return Err(format!("circus view: the page template holds {marker} {} times, not once; rebuild it with scripts/build-view.sh", found.len()));
+            return Err(format!(
+                "circus view: the page template holds {marker} {} times, not once; rebuild it with scripts/build-view.sh",
+                found.len()
+            ));
         }
         hits.push((found[0], i));
     }
@@ -222,7 +220,9 @@ mod tests {
 
     #[test]
     fn base64_matches_rfc4648_vectors() {
-        for (i, o) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+        for (i, o) in
+            [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")]
+        {
             assert_eq!(base64(i.as_bytes()), o);
         }
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");

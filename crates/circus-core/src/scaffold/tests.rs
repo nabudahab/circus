@@ -77,7 +77,15 @@ fn plan_graph(plan: &Plan) -> ImplGraph {
             })
             .collect()
     };
-    let empty = |ports: Vec<Port>| Module { definition: None, source: None, ports, signals: vec![], registers: vec![], assignments: vec![], instances: vec![] };
+    let empty = |ports: Vec<Port>| Module {
+        definition: None,
+        source: None,
+        ports,
+        signals: vec![],
+        registers: vec![],
+        assignments: vec![],
+        instances: vec![],
+    };
     let mut modules: BTreeMap<String, Module> = plan.modules.iter().map(|(n, m)| (n.clone(), empty(ports(m)))).collect();
     let mut top = empty(ports(&plan.top_ports));
     top.instances = plan
@@ -89,7 +97,12 @@ fn plan_graph(plan: &Plan) -> ImplGraph {
             connections: i
                 .conns
                 .iter()
-                .map(|(p, n)| Connection { port: p.clone(), expr: Some(Expr::Sig { sig: n.clone(), bits: None }), sources: vec![n.clone()], source: None })
+                .map(|(p, n)| Connection {
+                    port: p.clone(),
+                    expr: Some(Expr::Sig { sig: n.clone(), bits: None }),
+                    sources: vec![n.clone()],
+                    source: None,
+                })
                 .collect(),
             source: None,
         })

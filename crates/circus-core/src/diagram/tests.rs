@@ -33,7 +33,8 @@ fn block_cell(id: &str, kind: &str, rtl: &str, x: f64) -> String {
 }
 
 fn load_one(text: &str) -> Page {
-    let mut pages = load("d/core.drawio", text).unwrap_or_else(|e| panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")));
+    let mut pages =
+        load("d/core.drawio", text).unwrap_or_else(|e| panic!("{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")));
     assert_eq!(pages.len(), 1);
     pages.remove(0)
 }
@@ -101,9 +102,7 @@ fn compressed_page_matches_plain() {
 fn drawio_svg_matches_plain() {
     let plain = load_one(&file_with(FETCH_MODEL));
     let content = xml::escape_attr(&file_with(FETCH_MODEL));
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" content="{content}"><g/></svg>"#
-    );
+    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" content="{content}"><g/></svg>"#);
     assert_eq!(load_one(&svg), plain);
     // Older exports store the whole file compressed in the attribute.
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" content="{}"><g/></svg>"#, compress(&file_with(FETCH_MODEL)));
@@ -194,7 +193,8 @@ fn illegal_kind_lists_legal_kinds() {
 
 #[test]
 fn unknown_data_key_is_rejected() {
-    let cells = r#"<object label="PC" kind="reg" rlt="pc_q" id="a"><mxCell vertex="1" parent="1"><mxGeometry as="geometry"/></mxCell></object>"#;
+    let cells =
+        r#"<object label="PC" kind="reg" rlt="pc_q" id="a"><mxCell vertex="1" parent="1"><mxGeometry as="geometry"/></mxCell></object>"#;
     let e = load_err(&file_with(&model_with(cells, r#"module="core" level="register""#)));
     assert!(e[0].contains("cell \"a\" (\"PC\"): unknown data key \"rlt\""), "{e:?}");
 }
@@ -215,7 +215,8 @@ fn missing_or_bad_level_is_rejected() {
 
 #[test]
 fn omission_needs_rtl_and_reason() {
-    let cells = r#"<object label="n" kind="omit" rtl="u_debug" id="n"><mxCell vertex="1" parent="1"><mxGeometry as="geometry"/></mxCell></object>"#;
+    let cells =
+        r#"<object label="n" kind="omit" rtl="u_debug" id="n"><mxCell vertex="1" parent="1"><mxGeometry as="geometry"/></mxCell></object>"#;
     let e = load_err(&file_with(&model_with(cells, r#"module="core" level="register""#)));
     assert!(e[0].contains("needs reason"), "{e:?}");
 }
@@ -244,7 +245,8 @@ fn connector_with_kind_is_rejected() {
 
 #[test]
 fn duplicate_page_names_are_rejected() {
-    let text = format!(r#"<mxfile><diagram id="a" name="p">{FETCH_MODEL}</diagram><diagram id="b" name="p">{FETCH_MODEL}</diagram></mxfile>"#);
+    let text =
+        format!(r#"<mxfile><diagram id="a" name="p">{FETCH_MODEL}</diagram><diagram id="b" name="p">{FETCH_MODEL}</diagram></mxfile>"#);
     let e = load_err(&text);
     assert!(e[0].contains("two pages share this name"), "{e:?}");
 }

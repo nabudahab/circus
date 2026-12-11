@@ -20,12 +20,7 @@ pub fn example(name: &str) -> PathBuf {
 
 pub fn run(cmd: &mut Command) -> std::process::Output {
     let out = cmd.output().unwrap_or_else(|e| panic!("cannot run {cmd:?}: {e}"));
-    assert!(
-        out.status.success(),
-        "{cmd:?} failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{cmd:?} failed:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     out
 }
 
@@ -46,11 +41,8 @@ pub fn copy(name: &str, items: &[&str], test: &str, bug: Option<&str>) -> PathBu
 }
 
 pub fn check_json(dir: &Path) -> (i32, serde_json::Value) {
-    let out = Command::new(env!("CARGO_BIN_EXE_circus"))
-        .args(["check", "circus.toml", "--format", "json"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_circus")).args(["check", "circus.toml", "--format", "json"]).current_dir(dir).output().unwrap();
     let v = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
     (out.status.code().unwrap(), v)
 }
@@ -134,7 +126,8 @@ pub fn walk(buggy: &mut Run, clean: &mut Run, start: &str, clock: &str, follow: 
     let t0 = edges
         .iter()
         .copied()
-        .find(|&t| buggy.value(start, t) != clean.value(start, t)).unwrap_or_else(|| panic!("{start} never differs from the clean run"));
+        .find(|&t| buggy.value(start, t) != clean.value(start, t))
+        .unwrap_or_else(|| panic!("{start} never differs from the clean run"));
     let mut steps = Vec::new();
     let (mut path, mut time) = (start.to_string(), t0);
     for _ in 0..64 {
@@ -146,10 +139,9 @@ pub fn walk(buggy: &mut Run, clean: &mut Run, start: &str, clock: &str, follow: 
         // Of the wrong inputs, the one that went wrong first.
         let next = match follow {
             Follow::SameTime => wrong.first().map(|i| (i.time, i.path.clone())),
-            Follow::FirstWrong => wrong
-                .iter()
-                .filter_map(|i| first_wrong(buggy, clean, &i.path, i.time).map(|t| (t, i.path.clone())))
-                .min(),
+            Follow::FirstWrong => {
+                wrong.iter().filter_map(|i| first_wrong(buggy, clean, &i.path, i.time).map(|t| (t, i.path.clone()))).min()
+            }
         };
         match next {
             Some((t, p)) => (path, time) = (p, t),

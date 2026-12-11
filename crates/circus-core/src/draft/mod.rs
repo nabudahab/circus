@@ -274,8 +274,7 @@ fn system_model(sc: &SysCtx) -> Model {
 
 fn comb_kind(m: &Module, target: &str) -> Kind {
     let assigns: Vec<_> = m.assignments_to(target).collect();
-    let cond = assigns.len() > 1
-        || assigns.iter().any(|a| !a.conditions.is_empty() || matches!(a.rhs, Expr::Op { op: Op::Cond, .. }));
+    let cond = assigns.len() > 1 || assigns.iter().any(|a| !a.conditions.is_empty() || matches!(a.rhs, Expr::Op { op: Op::Cond, .. }));
     if cond {
         Kind::Mux
     } else if assigns.iter().any(|a| matches!(a.rhs, Expr::Op { op: Op::Add | Op::Sub, .. })) {
@@ -318,7 +317,14 @@ fn register_model(ctx: &Ctx, module: &str, m: &Module) -> Model {
         if !taken.insert(r.signal.clone()) {
             continue;
         }
-        let b = DBlock { id: ids.take(&r.signal), kind: Kind::Reg, label: r.signal.clone(), rtl: vec![r.signal.clone()], module: None, side: None };
+        let b = DBlock {
+            id: ids.take(&r.signal),
+            kind: Kind::Reg,
+            label: r.signal.clone(),
+            rtl: vec![r.signal.clone()],
+            module: None,
+            side: None,
+        };
         push(b, Bound { signals: [r.signal.clone()].into_iter().collect(), ..Default::default() }, &mut blocks, &mut st);
     }
     let mut comb: Vec<&str> = m.assignments.iter().filter(|a| a.kind == AssignKind::Comb).map(|a| a.target.as_str()).collect();
@@ -416,10 +422,7 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
     let mut eids = Ids(model.blocks.iter().map(|b| b.id.clone()).chain(["0".into(), "1".into(), "omit_clocks".into()]).collect());
     for (i, e) in model.edges.iter().enumerate() {
         let id = eids.take(&format!("e_{}_{}", model.blocks[e.src].id, model.blocks[e.dst].id));
-        let pts: String = lay.waypoints[i]
-            .iter()
-            .map(|p| format!("                <mxPoint x=\"{}\" y=\"{}\" />\n", p[0], p[1]))
-            .collect();
+        let pts: String = lay.waypoints[i].iter().map(|p| format!("                <mxPoint x=\"{}\" y=\"{}\" />\n", p[0], p[1])).collect();
         let (s, d) = (lay.rects[e.src], lay.rects[e.dst]);
         let exit_y = fraction(s.y, s.h, s.y + lay.exits[i]);
         let entry_y = fraction(d.y, d.h, d.y + lay.entries[i]);

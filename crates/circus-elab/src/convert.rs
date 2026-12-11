@@ -53,8 +53,8 @@
 
 use crate::Error;
 use circus_core::graph::{
-    AssignKind, Assignment, Condition, Connection, Direction, Edge, Expr, ImplGraph, Instance, Level, Module,
-    OpaqueTag, Op, Port, Register, Reset, ResetKind, Signal, Source, SCHEMA,
+    AssignKind, Assignment, Condition, Connection, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Op, OpaqueTag, Port,
+    Register, Reset, ResetKind, Signal, Source, SCHEMA,
 };
 use serde_json::Value as J;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -107,12 +107,7 @@ pub fn convert(ast: &J, top: &str, mut files: BTreeMap<String, String>, root: &P
         .ok_or_else(|| Error::Ast(format!("no top instance named `{top}`")))?;
     cx.instance_body(top_inst, &HashMap::new())?;
     let modules = std::mem::take(&mut cx.modules);
-    Ok(ImplGraph {
-        schema: SCHEMA.to_string(),
-        top: top.to_string(),
-        files,
-        modules,
-    })
+    Ok(ImplGraph { schema: SCHEMA.to_string(), top: top.to_string(), files, modules })
 }
 
 // ---------------------------------------------------------------------------
@@ -241,11 +236,7 @@ fn konst(v: impl Into<String>) -> Expr {
 }
 
 fn opaque(text: impl Into<String>, sources: Vec<String>) -> Expr {
-    Expr::Opaque {
-        op: OpaqueTag::Opaque,
-        text: text.into(),
-        sources,
-    }
+    Expr::Opaque { op: OpaqueTag::Opaque, text: text.into(), sources }
 }
 
 /// Every signal an expression reads, sorted and deduplicated.
@@ -450,8 +441,7 @@ impl<'a> Cx<'a> {
         let key = match seen.first() {
             None => def.clone(),
             Some((first, _)) => {
-                let diff: Vec<String> =
-                    params.iter().filter(|p| !first.contains(p)).map(|(n, v)| format!("{n}={v}")).collect();
+                let diff: Vec<String> = params.iter().filter(|p| !first.contains(p)).map(|(n, v)| format!("{n}={v}")).collect();
                 let mut key = format!("{def}({})", diff.join(","));
                 let mut n = 2;
                 while seen.iter().any(|(_, k)| *k == key) {
@@ -466,11 +456,7 @@ impl<'a> Cx<'a> {
     }
 
     fn definition_name<'b>(&self, body: &'b J) -> &'b str {
-        s(body, "definition")
-            .and_then(|r| sym_ref(r))
-            .map(|(_, n)| n)
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| name(body))
+        s(body, "definition").and_then(|r| sym_ref(r)).map(|(_, n)| n).filter(|n| !n.is_empty()).unwrap_or_else(|| name(body))
     }
 
     // ----- source text
@@ -606,11 +592,7 @@ impl<'a> Cx<'a> {
                 let (fields, _) = struct_fields(rest)?;
                 let widths: Option<Vec<u32>> = fields.iter().map(|(ft, _)| self.type_width(ft)).collect();
                 let widths = widths?;
-                let inner = if union {
-                    widths.into_iter().max().unwrap_or(0)
-                } else {
-                    widths.into_iter().sum()
-                };
+                let inner = if union { widths.into_iter().max().unwrap_or(0) } else { widths.into_iter().sum() };
                 return Some(inner * dims_product(after_braces(rest)?)?);
             }
         }
@@ -676,9 +658,7 @@ impl<'a> Cx<'a> {
 
     /// Converts the body of a module instance, once per definition.
     fn instance_body(&mut self, inst: &'a J, iface_conns: &HashMap<String, IfaceConn>) -> Result<(), Error> {
-        let body = self
-            .body_of(inst)
-            .ok_or_else(|| Error::Ast(format!("instance `{}` has no body", name(inst))))?;
+        let body = self.body_of(inst).ok_or_else(|| Error::Ast(format!("instance `{}` has no body", name(inst))))?;
         let def = self.module_key(body);
         if self.modules.contains_key(&def) {
             return Ok(());
@@ -731,11 +711,8 @@ impl<'a> Cx<'a> {
         module: &mut Module,
     ) {
         // A port's internal variable is the port, wherever slang lists it.
-        let port_internal: HashSet<u64> = members
-            .iter()
-            .filter(|p| kind(p) == "Port")
-            .filter_map(|p| s(p, "internalSymbol").and_then(sym_ref).map(|(a, _)| a))
-            .collect();
+        let port_internal: HashSet<u64> =
+            members.iter().filter(|p| kind(p) == "Port").filter_map(|p| s(p, "internalSymbol").and_then(sym_ref).map(|(a, _)| a)).collect();
         for m in members {
             match kind(m) {
                 "Port" if !in_iface && prefix.is_empty() => {
@@ -825,11 +802,7 @@ impl<'a> Cx<'a> {
                     if m.get("isUninstantiated").and_then(J::as_bool) == Some(true) {
                         continue;
                     }
-                    let inner = if name(m).is_empty() {
-                        prefix.to_string()
-                    } else {
-                        format!("{prefix}{}.", name(m))
-                    };
+                    let inner = if name(m).is_empty() { prefix.to_string() } else { format!("{prefix}{}.", name(m)) };
                     self.declare(arr(m, "members"), &inner, in_iface, iface_conns, scope, module);
                 }
                 "GenerateBlockArray" => {
@@ -879,11 +852,8 @@ impl<'a> Cx<'a> {
         };
         let Some(body) = self.body_of(inst) else { return out };
         let members = arr(body, "members");
-        let port_internal: HashSet<u64> = members
-            .iter()
-            .filter(|p| kind(p) == "Port")
-            .filter_map(|p| s(p, "internalSymbol").and_then(sym_ref).map(|(a, _)| a))
-            .collect();
+        let port_internal: HashSet<u64> =
+            members.iter().filter(|p| kind(p) == "Port").filter_map(|p| s(p, "internalSymbol").and_then(sym_ref).map(|(a, _)| a)).collect();
         for v in members.iter().filter(|v| matches!(kind(v), "Net" | "Variable")) {
             let a = v.get("addr").and_then(J::as_u64);
             if a.is_some_and(|a| port_internal.contains(&a)) {
@@ -955,11 +925,7 @@ impl<'a> Cx<'a> {
                     if m.get("isUninstantiated").and_then(J::as_bool) == Some(true) {
                         continue;
                     }
-                    let inner = if name(m).is_empty() {
-                        prefix.to_string()
-                    } else {
-                        format!("{prefix}{}.", name(m))
-                    };
+                    let inner = if name(m).is_empty() { prefix.to_string() } else { format!("{prefix}{}.", name(m)) };
                     self.behave(arr(m, "members"), &inner, scope, module, children);
                 }
                 "GenerateBlockArray" => {
@@ -1020,13 +986,7 @@ impl<'a> Cx<'a> {
         self.behave(arr(body, "members"), &inner, scope, module, children);
     }
 
-    fn module_instance(
-        &self,
-        m: &'a J,
-        body: &'a J,
-        prefix: &str,
-        scope: &Scope,
-    ) -> (Instance, HashMap<String, IfaceConn>) {
+    fn module_instance(&self, m: &'a J, body: &'a J, prefix: &str, scope: &Scope) -> (Instance, HashMap<String, IfaceConn>) {
         let mut conns = HashMap::new();
         let mut connections = Vec::new();
         for c in arr(m, "connections") {
@@ -1035,20 +995,14 @@ impl<'a> Cx<'a> {
                 let Some((inst_addr, inst_name)) = s(c, "ifaceInstance").and_then(sym_ref) else {
                     continue;
                 };
-                let conn = IfaceConn {
-                    instance: inst_addr,
-                    modport: s(c, "modport").and_then(sym_ref).map(|(a, _)| a),
-                };
+                let conn = IfaceConn { instance: inst_addr, modport: s(c, "modport").and_then(sym_ref).map(|(a, _)| a) };
                 conns.insert(port_name.to_string(), conn);
                 let local = scope.ifaces.get(&inst_addr).cloned().unwrap_or_else(|| inst_name.to_string());
                 for (sig, _, _, _) in self.iface_members(conn) {
                     let parent = format!("{local}.{sig}");
                     connections.push(Connection {
                         port: format!("{port_name}.{sig}"),
-                        expr: Some(Expr::Sig {
-                            sig: parent.clone(),
-                            bits: None,
-                        }),
+                        expr: Some(Expr::Sig { sig: parent.clone(), bits: None }),
                         sources: vec![parent],
                         source: None,
                     });
@@ -1058,19 +1012,10 @@ impl<'a> Cx<'a> {
             let node = c.get("expr").map(|e| if kind(e) == "Assignment" { e.get("left").unwrap_or(e) } else { e });
             let expr = node.map(|e| self.expr(e, scope));
             let sources = expr.as_ref().map(|e| sources_of([e])).unwrap_or_default();
-            connections.push(Connection {
-                port: port_name.to_string(),
-                expr,
-                sources,
-                source: node.and_then(|e| self.range_source(e)),
-            });
+            connections.push(Connection { port: port_name.to_string(), expr, sources, source: node.and_then(|e| self.range_source(e)) });
         }
-        let inst = Instance {
-            name: format!("{prefix}{}", name(m)),
-            module: self.module_key(body),
-            connections,
-            source: self.symbol_source(m),
-        };
+        let inst =
+            Instance { name: format!("{prefix}{}", name(m)), module: self.module_key(body), connections, source: self.symbol_source(m) };
         (inst, conns)
     }
 
@@ -1082,16 +1027,9 @@ impl<'a> Cx<'a> {
             return;
         }
         let Some(body) = pb.get("body") else { return };
-        let (events, stmt) = if kind(body) == "Timed" {
-            (self.events(body.get("timing")), body.get("stmt"))
-        } else {
-            (vec![], Some(body))
-        };
+        let (events, stmt) = if kind(body) == "Timed" { (self.events(body.get("timing")), body.get("stmt")) } else { (vec![], Some(body)) };
         let Some(stmt) = stmt else { return };
-        let edges: Vec<(String, Edge)> = events
-            .into_iter()
-            .filter_map(|(e, edge)| Some((self.local_sig(e, scope)?, edge?)))
-            .collect();
+        let edges: Vec<(String, Edge)> = events.into_iter().filter_map(|(e, edge)| Some((self.local_sig(e, scope)?, edge?))).collect();
         if edges.is_empty() || matches!(pk, "AlwaysComb" | "AlwaysLatch") {
             let raws = self.walk_block(false, |out| self.walk(stmt, &[], false, scope, out));
             self.push_raws(raws, AssignKind::Comb, module);
@@ -1136,11 +1074,7 @@ impl<'a> Cx<'a> {
             }
             _ => self.walk(stmt, &[], false, scope, out),
         });
-        let clock = edges
-            .iter()
-            .find(|(n, _)| reset.as_ref().is_none_or(|r| r.0 != *n))
-            .or(edges.first())
-            .cloned();
+        let clock = edges.iter().find(|(n, _)| reset.as_ref().is_none_or(|r| r.0 != *n)).or(edges.first()).cloned();
         let Some((clock, edge)) = clock else { return };
         // One register per target, in first-assignment order.
         let mut order: Vec<String> = Vec::new();
@@ -1153,13 +1087,10 @@ impl<'a> Cx<'a> {
             if module.registers.iter().any(|r| r.signal == target) {
                 continue;
             }
-            let reset_value = raws
-                .iter()
-                .rfind(|r| r.reset && r.target == target && r.bits.is_none())
-                .and_then(|r| match &r.rhs {
-                    Expr::Const { value } => Some(value.clone()),
-                    _ => None,
-                });
+            let reset_value = raws.iter().rfind(|r| r.reset && r.target == target && r.bits.is_none()).and_then(|r| match &r.rhs {
+                Expr::Const { value } => Some(value.clone()),
+                _ => None,
+            });
             let in_reset = raws.iter().any(|r| r.reset && r.target == target);
             module.registers.push(Register {
                 signal: target.clone(),
@@ -1297,11 +1228,7 @@ impl<'a> Cx<'a> {
                         .map(|x| {
                             let item_e = self.at_pos(self.expr(x, scope), pos);
                             if wildcard {
-                                let text = format!(
-                                    "{} matches {}",
-                                    self.text(sel).unwrap_or_default(),
-                                    self.text(x).unwrap_or_default()
-                                );
+                                let text = format!("{} matches {}", self.text(sel).unwrap_or_default(), self.text(x).unwrap_or_default());
                                 opaque(text, sources_of([&sel_e, &item_e]))
                             } else {
                                 bin(Op::Ceq, sel_e.clone(), item_e)
@@ -1373,12 +1300,7 @@ impl<'a> Cx<'a> {
         out: &mut Vec<Raw<'a>>,
     ) {
         let (Some(lhs), Some(rhs)) = (a.get("left"), a.get("right")) else { return };
-        let stmt = Stmt {
-            at,
-            text,
-            reset,
-            blocking: !a.get("isNonBlocking").and_then(J::as_bool).unwrap_or(false),
-        };
+        let stmt = Stmt { at, text, reset, blocking: !a.get("isNonBlocking").and_then(J::as_bool).unwrap_or(false) };
         self.emit_split(lhs, rhs, None, &stmt, conds.to_vec(), scope, out);
     }
 
@@ -1544,10 +1466,7 @@ impl<'a> Cx<'a> {
     fn opaque_of(&self, n: &J, scope: &Scope) -> Expr {
         let mut srcs = BTreeSet::new();
         self.reads(n, scope, &mut srcs);
-        opaque(
-            self.text(n).unwrap_or_else(|| kind(n).to_string()),
-            srcs.into_iter().collect(),
-        )
+        opaque(self.text(n).unwrap_or_else(|| kind(n).to_string()), srcs.into_iter().collect())
     }
 
     /// Signals read anywhere under a node, including the module signals a
@@ -1617,10 +1536,7 @@ impl<'a> Cx<'a> {
                 return konst(c);
             }
         }
-        let leaf = matches!(
-            kind(n),
-            "NamedValue" | "HierarchicalValue" | "IntegerLiteral" | "UnbasedUnsizedIntegerLiteral"
-        );
+        let leaf = matches!(kind(n), "NamedValue" | "HierarchicalValue" | "IntegerLiteral" | "UnbasedUnsizedIntegerLiteral");
         if !leaf && depth >= MAX_EXPR_DEPTH {
             return self.opaque_of(n, scope);
         }
@@ -1707,17 +1623,13 @@ impl<'a> Cx<'a> {
             "ConditionalOp" => {
                 let c = cond_expr(n).map(|c| self.expr_at(c, scope, depth));
                 match (c, arg("left"), arg("right")) {
-                    (Some(c), Some(l), Some(r)) if arr(n, "conditions").len() == 1 => Expr::Op {
-                        op: Op::Cond,
-                        args: vec![c, l, r],
-                    },
+                    (Some(c), Some(l), Some(r)) if arr(n, "conditions").len() == 1 => Expr::Op { op: Op::Cond, args: vec![c, l, r] },
                     _ => self.opaque_of(n, scope),
                 }
             }
-            "Concatenation" => Expr::Op {
-                op: Op::Concat,
-                args: arr(n, "operands").iter().map(|x| self.expr_at(x, scope, depth)).collect(),
-            },
+            "Concatenation" => {
+                Expr::Op { op: Op::Concat, args: arr(n, "operands").iter().map(|x| self.expr_at(x, scope, depth)).collect() }
+            }
             "Replication" => match (arg("count"), arg("concat")) {
                 (Some(c), Some(v)) => bin(Op::Repl, c, v),
                 _ => self.opaque_of(n, scope),
@@ -1751,10 +1663,7 @@ impl<'a> Cx<'a> {
             let width = s(n, "type").and_then(|t| self.type_width(t));
             if let (Some(i), Some(1)) = (parse_int(value), width) {
                 if i >= 0 {
-                    return Expr::Sig {
-                        sig: sig.clone(),
-                        bits: Some([i as u32, i as u32]),
-                    };
+                    return Expr::Sig { sig: sig.clone(), bits: Some([i as u32, i as u32]) };
                 }
             }
             return self.opaque_of(n, scope);
@@ -1785,23 +1694,12 @@ impl<'a> Cx<'a> {
         if bits.iter().any(|&x| x < 0) {
             return self.opaque_of(n, scope);
         }
-        Expr::Sig {
-            sig,
-            bits: Some([bits[0] as u32, bits[1] as u32]),
-        }
+        Expr::Sig { sig, bits: Some([bits[0] as u32, bits[1] as u32]) }
     }
 }
 
 fn empty_module(source: Option<Source>) -> Module {
-    Module {
-        definition: None,
-        source,
-        ports: vec![],
-        signals: vec![],
-        registers: vec![],
-        assignments: vec![],
-        instances: vec![],
-    }
+    Module { definition: None, source, ports: vec![], signals: vec![], registers: vec![], assignments: vec![], instances: vec![] }
 }
 
 fn direction(d: Option<&str>) -> Direction {

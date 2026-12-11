@@ -21,9 +21,7 @@
 //! note; the tracer still follows its drivers.
 
 use crate::eval::{self, Bit, Env, Value};
-use crate::graph::{
-    AssignKind, Assignment, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Register, ResetKind,
-};
+use crate::graph::{AssignKind, Assignment, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Register, ResetKind};
 use crate::waves::{ScopeChoice, Waves};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -211,12 +209,8 @@ fn descend<'g>(graph: &'g ImplGraph, parts: &[&str]) -> Result<(Vec<Frame<'g>>, 
     if parts.first() != Some(&graph.top.as_str()) {
         return Err(format!("`{}` does not start at the design top `{}`", parts.join("."), graph.top));
     }
-    let mut frames = vec![Frame {
-        path: graph.top.clone(),
-        module_name: graph.top.as_str(),
-        module: module(graph, &graph.top)?,
-        instance: None,
-    }];
+    let mut frames =
+        vec![Frame { path: graph.top.clone(), module_name: graph.top.as_str(), module: module(graph, &graph.top)?, instance: None }];
     let mut used = 1;
     'outer: while used < parts.len() {
         let parent = frames.last().unwrap();
@@ -403,13 +397,7 @@ fn display(v: &Result<Value, String>) -> String {
 }
 
 fn source_ref(s: &Option<crate::graph::Source>) -> Option<SourceRef> {
-    s.as_ref().map(|s| SourceRef {
-        file: s.file.clone(),
-        line: s.line,
-        end_line: s.end_line,
-        column: s.column,
-        end_column: s.end_column,
-    })
+    s.as_ref().map(|s| SourceRef { file: s.file.clone(), line: s.line, end_line: s.end_line, column: s.column, end_column: s.end_column })
 }
 
 fn bits_text(bits: Option<[u32; 2]>) -> String {
@@ -674,7 +662,10 @@ impl<'a, 'g> Tracer<'a, 'g> {
         step.candidates = taken.iter().map(|a| candidate(a)).collect();
         step.source = source_ref(&taken[0].source);
         let when = edge.map(|t| format!(" at the edge at {t}")).unwrap_or_default();
-        let list: Vec<String> = taken.iter().map(|a| format!("{} writes {}", describe(a), if a.bits.is_some() { bits_text(a.bits) } else { "all bits".into() })).collect();
+        let list: Vec<String> = taken
+            .iter()
+            .map(|a| format!("{} writes {}", describe(a), if a.bits.is_some() { bits_text(a.bits) } else { "all bits".into() }))
+            .collect();
         self.notes.push(format!("`{signal}` is assigned in parts{when}: {}", list.join("; ")));
         if taken.len() < groups.len() {
             self.notes.push(format!(
@@ -712,7 +703,8 @@ impl<'a, 'g> Tracer<'a, 'g> {
             });
         }
         step.candidates.sort_by(|a, b| {
-            let key = |c: &Candidate| (c.source.as_ref().map(|s| (s.file.clone(), s.line, s.column)), c.assignment.clone(), c.driver.clone());
+            let key =
+                |c: &Candidate| (c.source.as_ref().map(|s| (s.file.clone(), s.line, s.column)), c.assignment.clone(), c.driver.clone());
             key(a).cmp(&key(b))
         });
         step.source = step.candidates.first().and_then(|c| c.source.clone());
@@ -792,13 +784,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
         pairwise_disjoint(&sets) && (d.children.is_empty() || d.comb.is_empty())
     }
 
-    fn register(
-        &mut self,
-        frame: &Frame<'g>,
-        reg: &'g Register,
-        step: &mut TraceStep,
-        recorded: &Result<Value, String>,
-    ) {
+    fn register(&mut self, frame: &Frame<'g>, reg: &'g Register, step: &mut TraceStep, recorded: &Result<Value, String>) {
         step.element = Element::Register;
         let signal = reg.signal.as_str();
         let seq: Vec<&'g Assignment> =
@@ -912,10 +898,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
                         step.path
                     ));
                 } else {
-                    self.notes.push(format!(
-                        "`{}` changed at {tc}, but no active clock edge or reset assertion loaded it then",
-                        step.path
-                    ));
+                    self.notes.push(format!("`{}` changed at {tc}, but no active clock edge or reset assertion loaded it then", step.path));
                 }
             }
         }
@@ -1008,13 +991,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
                     ));
                 }
             }
-            step.reset = Some(ResetInfo {
-                signal: rp,
-                value: display(&v),
-                active: r.active,
-                kind: r.kind,
-                reset_value: r.value.clone(),
-            });
+            step.reset = Some(ResetInfo { signal: rp, value: display(&v), active: r.active, kind: r.kind, reset_value: r.value.clone() });
         }
     }
 
@@ -1087,10 +1064,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
                 continue;
             };
             for conn in &inst.connections {
-                let drives = child
-                    .ports
-                    .iter()
-                    .any(|p| p.name == conn.port && matches!(p.dir, Direction::Out | Direction::Inout));
+                let drives = child.ports.iter().any(|p| p.name == conn.port && matches!(p.dir, Direction::Out | Direction::Inout));
                 if drives && conn.sources.iter().any(|s| s == signal) {
                     out.push((inst, conn));
                 }

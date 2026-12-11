@@ -226,13 +226,7 @@ pub(crate) struct Sink<'p> {
 
 impl<'p> Sink<'p> {
     fn new(page: &'p Page) -> Self {
-        Sink {
-            page,
-            bindings: PageBindings::default(),
-            findings: Vec::new(),
-            not_checked: Vec::new(),
-            not_applicable: BTreeMap::new(),
-        }
+        Sink { page, bindings: PageBindings::default(), findings: Vec::new(), not_checked: Vec::new(), not_applicable: BTreeMap::new() }
     }
 
     /// Adds the findings and unrun checks of the same pages checked against
