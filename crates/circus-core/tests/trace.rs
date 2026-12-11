@@ -301,3 +301,14 @@ fn deterministic() {
         assert_eq!(a, b);
     }
 }
+
+#[test]
+fn one_element_array_reads_as_its_element() {
+    let vcd = "$timescale 1ns $end\n$scope module top $end\n\
+               $var wire 4 ! one[0] [3:0] $end\n\
+               $var wire 4 \" two[0] [3:0] $end\n$var wire 4 # two[1] [3:0] $end\n\
+               $upscope $end\n$enddefinitions $end\n#0\nb1010 !\nb1 \"\nb10 #\n";
+    let mut waves = Waves::open(vcd.as_bytes().to_vec()).expect("waveform opens");
+    assert_eq!(waves.value_at("top.one", 0).unwrap().display(), "0xa");
+    assert!(!waves.has_signal("top.two"), "a two-element array has no single value");
+}
