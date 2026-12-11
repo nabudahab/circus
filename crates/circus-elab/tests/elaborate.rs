@@ -522,7 +522,7 @@ fn trace_fixture_graph_matches_elaboration() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(fixtures.join("trace_top.sv"), dir.join("trace_top.sv")).unwrap();
     std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"trace_top.sv\"]\ntop = \"trace_top\"\n").unwrap();
-    let g = circus_elab::elaborate(&circus_elab::load_manifest(&dir.join("circus.toml")).unwrap()).unwrap();
+    let g = circus_elab::elaborate(&circus_elab::load_manifest(dir.join("circus.toml")).unwrap()).unwrap();
     let fixture: ImplGraph = serde_json::from_str(&std::fs::read_to_string(fixtures.join("trace_top.json")).unwrap()).unwrap();
     let (got, want) = (&g.modules["trace_top"], &fixture.modules["trace_top"]);
     let reg = |r: &circus_core::graph::Register| (r.signal.clone(), r.clock.clone(), r.edge, r.reset.clone());

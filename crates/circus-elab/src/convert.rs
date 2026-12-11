@@ -281,10 +281,13 @@ struct Cx<'a> {
     /// Typedef name (unqualified) → target type string, for types slang
     /// prints by name.
     aliases: HashMap<String, &'a str>,
-    /// Definition name → its parameterizations seen so far: the parameter
-    /// values and the module key each got.
-    specs: std::cell::RefCell<HashMap<String, Vec<(Vec<(String, String)>, String)>>>,
+    /// Definition name → its parameterizations seen so far.
+    specs: std::cell::RefCell<HashMap<String, Vec<Spec>>>,
 }
+
+/// One parameterization of a module: its port parameters (name, value) and
+/// the key its body got in `modules`.
+type Spec = (Vec<(String, String)>, String);
 
 /// The interface instance and modport a parent connects to an interface port.
 #[derive(Clone, Copy)]

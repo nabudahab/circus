@@ -590,7 +590,7 @@ fn system_bundle_clock_needs_no_partner() {
 
 #[test]
 fn rules_sort_by_name() {
-    let mut rules = vec![Rule::Width, Rule::Unconnected, Rule::Direction, Rule::Crossing, Rule::Stage, Rule::Module, Rule::Undrawn, Rule::Unbound];
+    let mut rules = [Rule::Width, Rule::Unconnected, Rule::Direction, Rule::Crossing, Rule::Stage, Rule::Module, Rule::Undrawn, Rule::Unbound];
     rules.sort();
     let names: Vec<&str> = rules.iter().map(|r| r.name()).collect();
     assert_eq!(names, ["crossing", "direction", "module", "stage", "unbound", "unconnected", "undrawn", "width"]);
