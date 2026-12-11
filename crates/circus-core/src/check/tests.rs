@@ -130,6 +130,12 @@ fn register_unconnected_after_extra_register() {
     assert!(has(&r, "e_pc_imem", Rule::Unconnected, "pc_q does not reach imem_addr within one clock cycle"), "{}", show(&r));
     assert!(has(&r, "", Rule::Undrawn, "register pc_q2"), "{}", show(&r));
     assert_eq!(r.findings.len(), 2, "{}", show(&r));
+    // Stage and crossing compare a path that does not exist: not run, and
+    // the reason points at the unconnected finding.
+    for rule in [Rule::Stage, Rule::Crossing] {
+        let n = r.not_checked.iter().find(|n| n.element == "e_pc_imem" && n.rule == rule);
+        assert!(n.is_some_and(|n| n.reason.contains("see the unconnected finding")), "{rule:?}: {:?}", r.not_checked);
+    }
 }
 
 #[test]
@@ -263,21 +269,24 @@ fn registered_child_graph(twice: bool) -> ImplGraph {
     graph("cpu", vec![preg, cpu])
 }
 
-fn registered_child_page(alu_on_bar: bool) -> Page {
-    let mut pr = block("pr", Kind::Alu, "y", 300.0, 100.0);
-    if !alu_on_bar {
-        pr.x = 220.0; // before the bar: the edge into it crosses nothing
+/// `x` feeds the child `u_pr`, whose output `y` the `pr` block binds. The
+/// bar sits at x = 310; `pr_x` places the block; `second_bar` adds a bar at
+/// x = 360.
+fn registered_child_page(pr_x: f64, second_bar: bool) -> Page {
+    let mut blocks = vec![
+        block("a", Kind::Port, "a", 0.0, 100.0),
+        block("x", Kind::Logic, "x", 150.0, 100.0),
+        block("bar", Kind::Bar, "vq", 310.0, 0.0),
+        block("pr", Kind::Alu, "y", pr_x, 100.0),
+        block("z", Kind::Port, "z", 500.0, 100.0),
+    ];
+    if second_bar {
+        blocks.push(block("bar2", Kind::Bar, "vq", 360.0, 0.0));
     }
     page(
         "cpu",
         Level::Register,
-        vec![
-            block("a", Kind::Port, "a", 0.0, 100.0),
-            block("x", Kind::Logic, "x", 150.0, 100.0),
-            block("bar", Kind::Bar, "vq", 310.0, 0.0),
-            pr,
-            block("z", Kind::Port, "z", 500.0, 100.0),
-        ],
+        blocks,
         &[("e_ax", "a", "x", "a x"), ("e_xy", "x", "pr", "x y"), ("e_yz", "pr", "z", "y z")],
         vec![omission("n_clk", "clk rst_n")],
     )
@@ -285,19 +294,32 @@ fn registered_child_page(alu_on_bar: bool) -> Page {
 
 #[test]
 fn register_edge_through_a_register_in_a_child() {
-    // The edge ends at the child's registered output, drawn on a bar.
-    let r = run(&[registered_child_page(true)], &registered_child_graph(false));
+    // The edge ends at the child's registered output, after the bar.
+    let r = run(&[registered_child_page(400.0, false)], &registered_child_graph(false));
     assert!(r.findings.is_empty(), "{}", show(&r));
     // Two registers inside the child: one cycle does not reach y.
-    let r = run(&[registered_child_page(true)], &registered_child_graph(true));
+    let r = run(&[registered_child_page(400.0, false)], &registered_child_graph(true));
     assert!(has(&r, "e_xy", Rule::Unconnected, "x does not reach y within one clock cycle"), "{}", show(&r));
 }
 
 #[test]
-fn register_stage_block_drawn_on_a_bar() {
-    // Moved off the bar, the ALU block no longer shows the register its component holds.
-    let r = run(&[registered_child_page(false)], &registered_child_graph(false));
-    assert!(has(&r, "e_xy", Rule::Stage, "the RTL registers y from x"), "{}", show(&r));
+fn register_stage_block_holds_its_register() {
+    let stage = |r: &Report, e: &str| r.findings.iter().any(|f| f.element == e && f.rule == Rule::Stage);
+    // The register lies inside u_pr, which drives the block's signal: the
+    // block holds the boundary, so the edge into it may cross no bar ...
+    let r = run(&[registered_child_page(220.0, false)], &registered_child_graph(false));
+    assert!(!stage(&r, "e_xy"), "{}", show(&r));
+    // ... but then the bar after it is on a combinational path (y to z).
+    assert!(has(&r, "e_yz", Rule::Stage, "drawn through pipeline bar \"BAR\" (bar), but y reaches z combinationally"), "{}", show(&r));
+    // The edge may also cross one bar, which marks where the register sits.
+    let r = run(&[registered_child_page(400.0, false)], &registered_child_graph(false));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    // Two bars are two boundaries for one register.
+    let r = run(&[registered_child_page(400.0, true)], &registered_child_graph(false));
+    assert!(has(&r, "e_xy", Rule::Stage, "across 2 register boundaries"), "{}", show(&r));
+    // Where the block is drawn means nothing: on the bar, no edge crosses it.
+    let r = run(&[registered_child_page(300.0, false)], &registered_child_graph(false));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Stage), "{}", show(&r));
 }
 
 // ------------------------------------------------------------------ system

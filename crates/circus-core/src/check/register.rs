@@ -375,20 +375,13 @@ fn crossings(points: &[[f64; 2]], bar: &Block) -> (usize, usize) {
     (fwd, back)
 }
 
-/// Whether two blocks' rectangles overlap.
-fn overlaps(a: &Block, b: &Block) -> bool {
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-}
-
-/// A block of kind `reg` away from every bar stands for a register: a
-/// `stage` finding when no register (here or in a child) holds any signal it
-/// binds. A `mem` may be read combinationally (a ROM table), so it is not
-/// compared.
+/// A block of kind `reg` stands for a register: a `stage` finding when no
+/// register (here or in a child) holds any signal it binds. A `mem` may be
+/// read combinationally (a ROM table), so it is not compared.
 fn storage(net: &ModNet, page: &Page, st: &PageState, sink: &mut Sink) {
-    let bars: Vec<&Block> = page.blocks.iter().filter(|b| b.kind == Kind::Bar).collect();
     for b in page.blocks.iter().filter(|b| b.kind == Kind::Reg) {
         let Some(bound) = st.blocks.get(&b.id) else { continue };
-        if bars.iter().any(|bar| overlaps(bar, b)) || !bound.instances.is_empty() || bound.signals.is_empty() {
+        if !bound.instances.is_empty() || bound.signals.is_empty() {
             continue;
         }
         if bound.signals.iter().any(|s| !net.held_by(s).is_empty()) {
@@ -410,7 +403,7 @@ fn storage(net: &ModNet, page: &Page, st: &PageState, sink: &mut Sink) {
     }
 }
 
-fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
+fn stage(net: &ModNet, page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
     let bars: Vec<&Block> = page.blocks.iter().filter(|b| b.kind == Kind::Bar).collect();
     if bars.is_empty() {
         sink.not_checked("", Rule::Stage, "no blocks of kind bar on this page".into());
@@ -418,12 +411,11 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
     }
     for e in edges {
         let Some(hop) = e.hop else {
-            sink.not_checked(e.id, Rule::Stage, format!("{} does not reach {}", e.from, e.to));
+            sink.not_checked(e.id, Rule::Stage, unconnected_reason(e));
             continue;
         };
         let Some(de) = page.edges.iter().find(|x| x.id == e.id) else { continue };
         let mut crossed = Vec::new();
-        let mut crossed_ids = BTreeSet::new();
         let mut backward = false;
         for bar in &bars {
             if bar.id == e.src.id || bar.id == e.dst.id {
@@ -433,18 +425,19 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
             backward |= b > 0;
             for _ in 0..f {
                 crossed.push(sink.name(&bar.id));
-                crossed_ids.insert(bar.id.as_str());
             }
         }
         // Bypass and feedback edges cross a bar backwards: not compared.
         if backward {
             continue;
         }
-        // A block drawn on a bar (a component that registers its output) ends at that bar.
-        let on_bar =
-            bars.iter().find(|b| b.id != e.dst.id && !crossed_ids.contains(b.id.as_str()) && overlaps(b, e.dst)).map(|b| sink.name(&b.id));
-        let into_bar = e.dst.kind == Kind::Bar || on_bar.is_some();
+        let into_bar = e.dst.kind == Kind::Bar;
         let boundaries = crossed.len() + usize::from(into_bar);
+        // The register that loads the destination lies inside the child
+        // instance driving it (`to` is a child output, not a register of
+        // this module): the destination block contains that boundary, so a
+        // bar before it is optional and marks where the register sits.
+        let in_child = hop == Hop::Seq && !net.is_register(&e.to);
         let rtl = vec![e.from.clone(), e.to.clone()];
         if boundaries >= 2 {
             sink.finding(
@@ -452,18 +445,13 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
                 Rule::Stage,
                 format!(
                     "edge is drawn across {boundaries} register boundaries ({}), but one cycle holds at most one register",
-                    crossed
-                        .iter()
-                        .cloned()
-                        .chain(into_bar.then(|| on_bar.clone().unwrap_or_else(|| sink.name(&e.dst.id))))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    crossed.iter().cloned().chain(into_bar.then(|| sink.name(&e.dst.id))).collect::<Vec<_>>().join(", ")
                 ),
                 rtl,
                 None,
             );
         } else if boundaries == 1 && hop == Hop::Comb {
-            let at = crossed.first().cloned().or_else(|| on_bar.clone()).unwrap_or_else(|| sink.name(&e.dst.id));
+            let at = crossed.first().cloned().unwrap_or_else(|| sink.name(&e.dst.id));
             sink.finding(
                 e.id,
                 Rule::Stage,
@@ -474,7 +462,7 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
                 rtl,
                 None,
             );
-        } else if boundaries == 0 && hop == Hop::Seq && !matches!(e.dst.kind, Kind::Reg | Kind::Mem) {
+        } else if boundaries == 0 && hop == Hop::Seq && !in_child && !matches!(e.dst.kind, Kind::Reg | Kind::Mem) {
             sink.finding(
                 e.id,
                 Rule::Stage,
@@ -487,6 +475,12 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
             );
         }
     }
+}
+
+/// Why `stage` and `crossing` did not run on an edge whose source does not
+/// reach its destination.
+fn unconnected_reason(e: &BoundEdge) -> String {
+    format!("{} does not reach {}, so there is no path to compare; see the unconnected finding on this edge", e.from, e.to)
 }
 
 /// Why `crossing` does not apply to an edge at register level.
@@ -510,7 +504,10 @@ fn crossing(net: &ModNet, edges: &[BoundEdge], sink: &mut Sink) {
         if e.src.kind == Kind::Sync || e.dst.kind == Kind::Sync {
             continue;
         }
-        let Some(hop) = e.hop else { continue };
+        let Some(hop) = e.hop else {
+            sink.not_checked(e.id, Rule::Crossing, unconnected_reason(e));
+            continue;
+        };
         let launch = net.launch(&e.from);
         let capture = match hop {
             Hop::Seq => Clocks { clocks: net.held_by(&e.to), unknown: false },
@@ -560,7 +557,7 @@ pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
         let page = sink.page;
         let edges = bind_edges(net, page, &st, sink);
         undrawn_paths(net, page, &st, sink);
-        stage(page, &edges, sink);
+        stage(net, page, &edges, sink);
         storage(net, page, &st, sink);
         crossing(net, &edges, sink);
         states.push(st);

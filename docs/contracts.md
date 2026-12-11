@@ -370,13 +370,15 @@ blocks or an omission of either port.
 left to right (top to bottom for a horizontal bar) or ends at: a drawn
 register boundary the RTL does not register, a register the drawing does not
 show (an edge into a block that is not `reg`, `mem` or `bar`), or more than
-one boundary on one edge. An edge ends at a bar when its destination block
-overlaps that bar on the page: a block drawn on a bar stands for a component
-that registers its output. Edges crossing a bar backwards (bypass and
-feedback) are not compared. A page without bars is `not_checked`. A block
-of kind `reg` that overlaps no bar is also a `stage` finding when no
-register, here or in a child, holds any signal it binds (a `mem` may be a
-combinational table, so it is not compared).
+one boundary on one edge. When the register that loads the destination lies
+inside the child instance that drives it (the destination is a child output,
+such as an ALU that registers its result), the destination block contains
+that boundary: the edge may cross no bar, or one bar that marks where the
+register sits. Where a block is drawn never changes what it means. Edges
+crossing a bar backwards (bypass and feedback) are not compared. A page
+without bars is `not_checked`. A block of kind `reg` is also a `stage`
+finding when no register, here or in a child, holds any signal it binds (a
+`mem` may be a combinational table, so it is not compared).
 
 `crossing` compares the clocks that launch a value onto an edge with the
 clocks that capture it. The launch clocks are those of the registers in the
@@ -393,7 +395,9 @@ single clock. An edge touching a `sync` block is never a crossing. An edge
 with no launching or capturing register on this page (a page port, or a
 module port at register level) is `not_applicable`: the parent's page
 compares it. A child that instantiates itself has unknown clocks, which
-makes the edge `not_checked`.
+makes the edge `not_checked`. An edge whose source does not reach its
+destination (an `unconnected` finding) has no path to compare: `stage` and
+`crossing` list it as `not_checked`.
 
 ## View bundle (`circus-view/2`)
 

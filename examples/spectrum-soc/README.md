@@ -184,7 +184,7 @@ circus check out/cdc-bridge-bypassed/circus.toml
 
 | Bug | Findings |
 | --- | --- |
-| `forward-ex-disconnected` | `unconnected` on `e_ex_fwd_a`: `ex_result` does not reach `fwd_a` |
+| `forward-ex-disconnected` | `unconnected` on `e_ex_fwd_a`: `ex_result` does not reach `fwd_a`. `stage` and `crossing` list the same edge as not checked: there is no path to compare |
 | `cdc-bridge-bypassed` | `crossing` on `e_dmem`, `e_dec_addr` and `e_dec_hit` (values launched on `clk` reach `u_gpio` registers on `io_clk` through the bus), `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` on the clock omission note's `u_bridge` pins |
 | `ex-reset-polarity`, `decoder-targets-swapped`, `and-or-swapped` | none: the structure matches the diagrams; these are value bugs, found by tracing |
 
