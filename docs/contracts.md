@@ -318,7 +318,10 @@ returns structured data returns a JSON string.
 }
 ```
 
-- `comb`: `inputs` are the taken assignment's sources at the same time.
+- `comb`: `inputs` are the taken assignment's sources at the same time. When
+  no single assignment is certain (a condition could not be evaluated),
+  `assignment` is left out, `inputs` are the sources of every candidate and
+  `source` is the first candidate's line; `notes` lists the candidates.
 - `register`: `load.edge_time` is the active clock edge that last changed or
   loaded the value at or before `time`; `inputs` are the sources of the
   assignment taken at that edge, valued just before the edge; `load.reset` is
@@ -329,3 +332,7 @@ returns structured data returns a JSON string.
 - `port`: crossing an instance boundary; `inputs` holds the one signal on the
   other side (parent connection or child port).
 - `input`: a top-level input driven by the testbench; the trace ends.
+- `path` names a signal inside a generate block with the block's dotted name
+  (`soc.u_alu.datapath.stages`); the longest instance name that matches a
+  prefix is the instance. A one-element unpacked array recorded as its
+  element (`stages[0]`) is read as the signal itself.

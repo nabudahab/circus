@@ -135,11 +135,24 @@ fn module<'g>(graph: &'g ImplGraph, name: &str) -> Result<&'g Module, String> {
     graph.modules.get(name).ok_or_else(|| format!("module `{name}` is not in the implementation graph"))
 }
 
-/// Resolves the instance path `top.u_a.u_b` to its frames.
+/// Resolves the instance path `top.u_a.u_b` to its frames. Names inside a
+/// module may hold dots (an instance in a generate block,
+/// `gen.u_x`); the longest instance name that matches wins.
 pub fn locate_instance<'g>(graph: &'g ImplGraph, path: &str) -> Result<Vec<Frame<'g>>, String> {
-    let mut parts = path.split('.');
-    if parts.next() != Some(graph.top.as_str()) {
-        return Err(format!("`{path}` does not start at the design top `{}`", graph.top));
+    let parts: Vec<&str> = path.split('.').collect();
+    let (frames, used) = descend(graph, &parts)?;
+    if used < parts.len() {
+        let f = frames.last().unwrap();
+        return Err(format!("`{}` (module `{}`) has no instance `{}`", f.path, f.module_name, parts[used..].join(".")));
+    }
+    Ok(frames)
+}
+
+/// Follows instances from the top along `parts` as far as they match.
+/// Returns the frames and how many parts they used.
+fn descend<'g>(graph: &'g ImplGraph, parts: &[&str]) -> Result<(Vec<Frame<'g>>, usize), String> {
+    if parts.first() != Some(&graph.top.as_str()) {
+        return Err(format!("`{}` does not start at the design top `{}`", parts.join("."), graph.top));
     }
     let mut frames = vec![Frame {
         path: graph.top.clone(),
@@ -147,32 +160,49 @@ pub fn locate_instance<'g>(graph: &'g ImplGraph, path: &str) -> Result<Vec<Frame
         module: module(graph, &graph.top)?,
         instance: None,
     }];
-    for name in parts {
+    let mut used = 1;
+    'outer: while used < parts.len() {
         let parent = frames.last().unwrap();
-        let inst = parent
-            .module
-            .instance(name)
-            .ok_or_else(|| format!("`{}` (module `{}`) has no instance `{name}`", parent.path, parent.module_name))?;
-        frames.push(Frame {
-            path: format!("{}.{name}", parent.path),
-            module_name: inst.module.as_str(),
-            module: module(graph, &inst.module)?,
-            instance: Some(inst),
-        });
+        for end in (used + 1..=parts.len()).rev() {
+            let name = parts[used..end].join(".");
+            if let Some(inst) = parent.module.instance(&name) {
+                let frame = Frame {
+                    path: format!("{}.{name}", parent.path),
+                    module_name: inst.module.as_str(),
+                    module: module(graph, &inst.module)?,
+                    instance: Some(inst),
+                };
+                frames.push(frame);
+                used = end;
+                continue 'outer;
+            }
+        }
+        break;
     }
-    Ok(frames)
+    Ok((frames, used))
 }
 
-/// Resolves the signal path `top.u_a.sig`.
+/// Resolves the signal path `top.u_a.sig`. The signal is the rest of the path
+/// after the deepest instance that matches (`top.u_a.gen.sig` names `gen.sig`).
 pub fn locate<'g>(graph: &'g ImplGraph, path: &str) -> Result<Located<'g>, String> {
-    let (inst, signal) =
-        path.rsplit_once('.').ok_or_else(|| format!("`{path}` is not a signal path (`{}.<signal>`)", graph.top))?;
-    let frames = locate_instance(graph, inst)?;
-    let f = frames.last().unwrap();
-    if f.module.signal_width(signal).is_none() {
-        return Err(format!("module `{}` (instance `{}`) has no signal `{signal}`", f.module_name, f.path));
+    let parts: Vec<&str> = path.split('.').collect();
+    if parts.len() < 2 {
+        return Err(format!("`{path}` is not a signal path (`{}.<signal>`)", graph.top));
     }
-    Ok(Located { frames, signal: signal.to_string() })
+    let (mut frames, mut used) = descend(graph, &parts)?;
+    // A signal may share a prefix with an instance name; back off until the rest is a signal.
+    loop {
+        let f = frames.last().unwrap();
+        let signal = parts[used..].join(".");
+        if used < parts.len() && f.module.signal_width(&signal).is_some() {
+            return Ok(Located { frames, signal });
+        }
+        if frames.len() == 1 {
+            return Err(format!("module `{}` (instance `{}`) has no signal `{signal}`", f.module_name, f.path));
+        }
+        let popped = frames.pop().unwrap();
+        used -= popped.instance.map(|i| i.name.split('.').count()).unwrap_or(1);
+    }
 }
 
 /// Waveform name of a design path under `scope` (`soc.u_core.x` → `TOP.tb.dut.u_core.x`).
@@ -412,6 +442,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
         let time = Some(step.time);
         let mut sources = BTreeSet::new();
         let mut taken: Vec<&'g Assignment> = Vec::new();
+        let mut unsure: Option<&'g Assignment> = None;
         for (bits, assigns) in &groups {
             let mut notes = Notes::default();
             let mut env = self.env(frame, time);
@@ -424,6 +455,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
                 }
                 Choice::Ambiguous(cands) => {
                     cands.iter().for_each(|a| sources.extend(a.sources.iter().cloned()));
+                    unsure = unsure.or(cands.first().copied());
                 }
                 Choice::NoneApplies => self.notes.push(format!(
                     "no assignment to `{signal}`{} applies at {}",
@@ -458,6 +490,9 @@ impl<'a, 'g> Tracer<'a, 'g> {
                     step.element = Element::Constant;
                 }
             }
+        } else if let Some(a) = unsure {
+            // The branch is unknown, but the statement is not: name its line.
+            step.source = source_ref(&a.source);
         }
         step.inputs = self.local_inputs(frame, &sources, time);
     }
