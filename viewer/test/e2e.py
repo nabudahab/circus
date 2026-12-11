@@ -1,18 +1,28 @@
 """End-to-end test of the view page over the real engine, in headless Chrome.
 
-    python viewer/test/e2e.py PAGES_DIR
+    python viewer/test/e2e.py PAGES_DIR [--example minisoc|spectrum-soc]
 
-PAGES_DIR holds the minisoc pages viewer/test/pages.sh writes: clean.html,
-alu-op.html, reset-polarity.html and swapped-bundle.html. The test drives the
-pages through their controls (clicks and keys) and reads the DOM. It reads
-`window.circus` only to inspect state: the engine's values, the clean run's
-values for the trace oracle, and the current trace step. Any page error or
-console error fails the test. Scripts/test-view.sh builds the pages and runs
-this test.
+PAGES_DIR holds the pages viewer/test/pages.sh writes for the same example:
+for minisoc clean.html, alu-op.html, reset-polarity.html and
+swapped-bundle.html; for spectrum-soc clean.html, forward-ex-disconnected.html,
+ex-reset-polarity.html and cdc-bridge-bypassed.html. The test drives the
+pages through their visible controls (clicks, keys, file input) and reads the
+DOM. It reads `window.circus` only to inspect state: the engine's values, the
+clean run's values for the trace oracle, and the current trace step. Any page
+error or console error fails the test. scripts/test-view.sh builds the pages
+and runs this test for both examples.
 
-Needs Playwright for Python and Google Chrome (channel "chrome").
+The small waveforms in viewer/test/fixtures stand for files a reader might
+open by mistake: another design (wrong-scope.vcd), two matching scopes
+(ambiguous.vcd), a bit range and a width that differ from the design
+(range.vcd), and x/z values with internal signals missing (sparse.vcd).
+
+Needs Playwright for Python and Chrome. CIRCUS_CHROME_CHANNEL names the
+Playwright browser channel (default "chrome"); set it empty to use
+Playwright's own Chromium.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -21,6 +31,8 @@ from playwright.sync_api import sync_playwright
 SYSTEM = "diagrams/soc.drawio#soc"
 DATAPATH = "diagrams/core.drawio#datapath"
 VIEWPORT = {"width": 1600, "height": 940}
+LAPTOP = {"width": 1280, "height": 800}
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 failures = []
 
@@ -33,10 +45,11 @@ def check(cond, msg):
 class Browser:
     """One Chrome with a page per view file; collects every page error."""
 
-    def __init__(self, pw, pages_dir, theme="light"):
+    def __init__(self, pw, pages_dir, theme="light", viewport=VIEWPORT):
         self.dir = Path(pages_dir)
-        self.browser = pw.chromium.launch(channel="chrome")
-        self.ctx = self.browser.new_context(viewport=VIEWPORT, color_scheme=theme)
+        channel = os.environ.get("CIRCUS_CHROME_CHANNEL", "chrome")
+        self.browser = pw.chromium.launch(channel=channel) if channel else pw.chromium.launch()
+        self.ctx = self.browser.new_context(viewport=viewport, color_scheme=theme)
         self.errors = []
 
     def open(self, name):
@@ -70,8 +83,11 @@ def fmt(rec):
     v = rec["value"]
     if v in (None, "no-data"):
         return "no data"
-    if rec.get("width") == 1 and v.lower() in ("0x0", "0x1"):
-        return v[2:]
+    width = rec.get("recorded_width") or rec.get("width")
+    if width == 1 and v.lower() in ("0x0", "0x1"):
+        v = v[2:]
+    if rec.get("recorded_width") and rec.get("width") and rec["recorded_width"] != rec["width"]:
+        v += " ⚠"
     return v
 
 
@@ -148,18 +164,33 @@ def shown_values(page):
     )
 
 
-def check_values(page, where):
+# A known hex value (`0x1`) is never styled as x or z; an `x`, `z` or a
+# binary value with x or z digits always is.
+STYLE_PROBLEMS = """() => [...document.querySelectorAll('svg.diagram g.badge, svg.diagram g.wire-value')].flatMap((g) => {
+  const t = g.querySelector('text').textContent.replace(' \u26a0', '').split(' +')[0].split(' ').pop();
+  const xz = g.classList.contains('v-x') || g.classList.contains('v-z');
+  const unknown = t === 'x' || t === 'z' || (/^0b/.test(t) && /[xz]/.test(t.slice(2)));
+  return xz === unknown || /^no$|^data$/.test(t) ? [] : [`${g.dataset.path} "${t}" is ${xz ? '' : 'not '}styled x/z`];
+})"""
+
+
+def check_values(page, where, time=None):
+    """The drawn values are the engine's at `time` (default: the diagram's time)."""
     shown = shown_values(page)
     check(shown, f"{where}: no values drawn")
+    bad = page.evaluate(STYLE_PROBLEMS)
+    check(not bad, f"{where}: value styles: " + "; ".join(bad[:5]))
+    if time is None:
+        time = page.evaluate("window.circus.shownTime")
     paths = sorted({p for p, _, _ in shown})
-    recs = page.evaluate("(ps) => window.circus.engine.values(ps, window.circus.time)", paths)
+    recs = page.evaluate("([ps, t]) => window.circus.engine.values(ps, t)", [paths, time])
     want = {r["path"]: fmt(r) for r in recs}
     for path, text, kind in shown:
         v = want.get(path)
         check(v is not None, f"{where}: engine has no value for {path}")
         short = path.split(".")[-1]
         ok = text == v or text.startswith(v + " +") if kind == "wire" else text == v or text.split(" +")[0] == f"{short} {v}"
-        check(ok, f"{where}: {path} shows {text!r}, engine says {v!r}")
+        check(ok, f"{where}: {path} shows {text!r}, engine says {v!r} at {time}")
     return {(p, k): t for p, t, k in shown}
 
 
@@ -192,11 +223,16 @@ def test_stepping(br):
 
 
 def test_findings(br):
-    """(c) The findings panel: none for the clean run, two for swapped-bundle."""
+    """(c) The findings panel: none for the clean run, two for swapped-bundle;
+    a canvas mark selects its finding; the selection does not outlive its page."""
     page = br.open("clean")
     check(page.inner_text("#findings-count") == "0", "clean: findings count is not 0")
     check(page.locator("#findings .finding").count() == 0, "clean: findings listed")
     check("No findings." in page.inner_text("#findings"), "clean: no 'No findings.' text")
+    nc = page.locator("#findings details.not-checked")
+    if nc.count():
+        check(nc.get_attribute("open") is None, "clean: the not-checked list is open by default")
+        check("not checked" in page.inner_text("#not-checked-count"), "clean: no not-checked count in the heading")
     page.close()
 
     page = br.open("swapped-bundle")
@@ -218,7 +254,7 @@ def test_findings(br):
     # Start from the datapath so the click must switch page.
     page.click(f'.page-link[data-key="{DATAPATH}"]')
     for edge, item in sorted(found.items()):
-        item.click()
+        item.locator(".finding-go").click()
         check("cur" in item.get_attribute("class"), f"swapped-bundle: {edge} finding not marked current")
         check(view_key(page) == SYSTEM, f"swapped-bundle: {edge} finding opened {view_key(page)}")
         picked = page.eval_on_selector_all("svg.diagram g.focus.picked path.ln", "ps => ps.map(p => p.getAttribute('d'))")
@@ -228,12 +264,34 @@ def test_findings(br):
         route = lambda d: d.split(" L")[:-1]
         check(route(picked[0]) == route(wire), f"swapped-bundle: highlighted edge is not {edge}")
         check(page.locator("svg.diagram g.finding-mark").count() == 2, "swapped-bundle: finding marks missing on the diagram")
+        check(item.locator("details.evidence[open]").count() == 1, f"swapped-bundle: {edge} evidence not expanded")
+    # A mark on the canvas selects its finding.
+    page.click("#findings .finding:has-text('e_xbar_ram') .finding-go")
+    mark = page.locator('svg.diagram g.finding-mark[data-element="e_xbar_gpio"]')
+    check(mark.count() == 1, "swapped-bundle: no finding mark names e_xbar_gpio")
+    mark.dispatch_event("click")
+    check("cur" in found["e_xbar_gpio"].get_attribute("class"), "swapped-bundle: clicking the e_xbar_gpio mark did not select its finding")
+    check("cur" not in found["e_xbar_ram"].get_attribute("class"), "swapped-bundle: the previous finding stays selected")
+    mark.focus()
+    page.keyboard.press("Enter")
+    check(page.locator("#findings .finding.cur").count() == 1, "swapped-bundle: Enter on a mark")
+    # Another page: the selection is cleared.
+    page.click(f'.page-link[data-key="{DATAPATH}"]')
+    check(page.locator("#findings .finding.cur").count() == 0, "swapped-bundle: a finding stays selected on another page")
     page.close()
-    print("ok   findings: clean has none; swapped-bundle lists e_xbar_gpio and e_xbar_ram and highlights each edge")
+    print("ok   findings: clean has none; swapped-bundle lists, highlights and selects from the canvas; selection cleared on page change")
 
 
 def current_step(page):
-    return page.evaluate("window.circus.trail[window.circus.trail.length - 1].step")
+    return page.evaluate("window.circus.current().step")
+
+
+def at(page):
+    return page.evaluate("window.circus.at")
+
+
+def hist_len(page):
+    return page.evaluate("window.circus.history.length")
 
 
 def clean_value(clean, path, time):
@@ -257,6 +315,32 @@ def goto_cycle(page, n):
     check(cycle_of(page) == n, f"stepped to {readout(page)!r}, want cycle {n}")
 
 
+def click_step_back(page, inp, where):
+    """Click the "step back" button of one input; the history grows by one."""
+    scope = "#trace-body .held-box ul.inputs" if where == "held" else "#trace-body .tr-body > ul.inputs"
+    title = f"Step back to {inp['path']} at {inp['time']}"
+    buttons = page.locator(f'{scope} button.step-back[title="{title}"]')
+    check(buttons.count() >= 1, f"no step-back button for {inp['path']} @{inp['time']} in {where}")
+    n = at(page)
+    buttons.first.click()
+    page.wait_for_function("(n) => window.circus.at === n + 1 && window.circus.history.length === n + 2", arg=n)
+    step = current_step(page)
+    check(step["path"] == inp["path"] and step["time"] == inp["time"], f"stepped to {step['path']} @{step['time']}, clicked {inp['path']} @{inp['time']}")
+    return step
+
+
+def inspect_at(page, time):
+    """Inspect the current step's signal at `time` through the time field and Go."""
+    factor = page.evaluate("(() => { const m = /^\\s*(\\d+)/.exec(window.circus.wave.timescale || ''); return m ? Number(m[1]) : 1; })()")
+    n = at(page)
+    page.fill("#trace-body .time-in", str(time * factor))
+    page.click('#trace-body button.insp[data-how="time"]')
+    page.wait_for_function("(n) => window.circus.at === n + 1", arg=n)
+    step = current_step(page)
+    check(step["time"] == time, f"inspected at {step['time']}, asked for {time}")
+    return step
+
+
 def walk_back(page, clean, until=None):
     """Follow the trace back from its current step: at each step click the
     "step back" button of the first input whose value differs from the clean
@@ -272,20 +356,34 @@ def walk_back(page, clean, until=None):
         if not pick:
             break
         where, inp = pick
-        scope = "#trace-body .held-box ul.inputs" if where == "held" else "#trace-body > ul.inputs"
-        title = f"Step back to {inp['path']} at {inp['time']}"
-        buttons = page.locator(f'{scope} button.step-back[title="{title}"]')
-        check(buttons.count() >= 1, f"no step-back button for {inp['path']} @{inp['time']} in {where}")
-        n = len(walk)
-        buttons.first.click()
-        page.wait_for_function("(n) => window.circus.trail.length === n + 1", arg=n)
-        step = current_step(page)
-        check(step["path"] == inp["path"], f"stepped to {step['path']}, clicked {inp['path']}")
+        step = click_step_back(page, inp, where)
         walk.append(step)
         if entered is None and step["path"].startswith("soc.u_core.") and view_key(page) == DATAPATH:
             entered = step["path"]
         check(len(walk) < 60, "trace did not end within 60 steps")
     return walk, entered
+
+
+def check_trace_time(page, bug):
+    """(B2) The diagram shows the selected step's time, says so when it is not
+    the run cursor, and can show the run cursor instead, saying so."""
+    step = current_step(page)
+    run_time = page.evaluate("window.circus.time")
+    check(page.evaluate("window.circus.shownTime") == step["time"], f"{bug}: the diagram is not at the step's time")
+    note = page.locator("#time-note")
+    if step["time"] == run_time:
+        check(note.is_hidden(), f"{bug}: time note shown with one time")
+        return False
+    check(note.is_visible(), f"{bug}: diagram at {step['time']}, run at {run_time}, and no note says so")
+    check_values(page, f"{bug} at the trace step", step["time"])
+    note.locator("button").click()
+    check(page.evaluate("window.circus.shownTime") == run_time, f"{bug}: 'Show run cursor' left the diagram at {page.evaluate('window.circus.shownTime')}")
+    check("highlight is hidden" in note.inner_text(), f"{bug}: the note does not say the trace highlight is hidden: {note.inner_text()!r}")
+    check(page.locator("svg.diagram g.trace, svg.diagram g.node.tr").count() == 0, f"{bug}: trace highlight drawn over the run cursor's values")
+    check_values(page, f"{bug} at the run cursor", run_time)
+    note.locator("button").click()
+    check(page.evaluate("window.circus.shownTime") == step["time"], f"{bug}: 'Show trace step time' did not return")
+    return True
 
 
 def trace_bug(br, clean, bug, expect):
@@ -307,10 +405,11 @@ def trace_bug(br, clean, bug, expect):
     for k, v in expect["last"].items():
         got = last.get(k) if k != "reset" else (last.get("load") or {}).get("reset")
         check(got == v, f"{bug}: last step {k} is {got!r}, want {v!r} (step {last['path']} @{last['time']})")
-    check(last["source"] == {"file": "rtl/core.sv", "line": expect["line"]}, f"{bug}: last step source {last.get('source')}")
+    check(last["source"]["file"] == "rtl/core.sv" and last["source"]["line"] == expect["line"], f"{bug}: last step source {last.get('source')}")
     check(view_key(page) == DATAPATH, f"{bug}: trace ended on {view_key(page)}, not the datapath")
     check(entered is not None, f"{bug}: the view never switched to the datapath inside u_core")
-    check(page.locator(f'svg.diagram g.node.tr-now, svg.diagram g.trace.now, svg.diagram g.trace.reset').count() >= 1, f"{bug}: the current step is not highlighted on the datapath")
+    check(page.locator('svg.diagram g.node.tr-now, svg.diagram g.trace.now, svg.diagram g.trace.reset').count() >= 1, f"{bug}: the current step is not highlighted on the datapath")
+    check(page.inner_text("#trace-body .tr-count") == f"Step {len(walk)} of {len(walk)}", f"{bug}: header says {page.inner_text('#trace-body .tr-count')!r}")
 
     src_file = page.inner_text("#source-body .src-file")
     check(src_file == f"rtl/core.sv:{expect['line']}", f"{bug}: source panel shows {src_file!r}")
@@ -329,12 +428,248 @@ def trace_bug(br, clean, bug, expect):
         check("reset" in hit.get_attribute("class"), f"{bug}: the highlighted line is not marked as the reset branch")
         check(hit.locator(".chip.reset").inner_text() == "reset branch", f"{bug}: no reset branch chip on the line")
         check(page.locator("#trace-body .tr-head.is-reset .chip.reset").count() == 1, f"{bug}: trace panel does not mark the reset branch")
+    # Every inline value names its own sample.
+    for a in page.locator("#source-body .src-line.hit .ann").all():
+        prov = a.get_attribute("data-prov") or ""
+        check(" at " in prov and ("[" in prov or "Not recorded" in prov), f"{bug}: source annotation without waveform name, range and time: {prov!r}")
+    differs = check_trace_time(page, bug)
     page.close()
     path = " -> ".join(s["path"].replace("soc.", "", 1) for s in walk)
-    print(f"ok   trace {bug}: {len(walk) - 1} steps back, {len(walk)} steps in all; entered the datapath at {entered}")
+    print(f"ok   trace {bug}: {len(walk) - 1} steps back, {len(walk)} steps in all; entered the datapath at {entered}" + ("; diagram follows the step's time" if differs else ""))
     print(f"     {path}")
     print(f"     ends at {last['path']} @{last['time']} ({last['element']}), {last['source']['file']}:{last['source']['line']}: {code.strip()}")
     return len(walk)
+
+
+def test_history(br, clean):
+    """(B6, B3) Back and forward keep the whole history; following a new input
+    from an earlier step drops the later ones; inspecting the same signal at
+    another time is its own entry; selecting a module leaves the trace."""
+    page = br.open("alu-op")
+    goto_cycle(page, first_difference(page, clean, "soc.gpio_out"))
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    walk, _ = walk_back(page, clean, until="soc.u_core.wb_data")
+    n = hist_len(page)
+    check(n >= 4, f"history: only {n} steps to soc.u_core.wb_data")
+    page.click("#trace-back")
+    check(at(page) == n - 2 and hist_len(page) == n, f"history: back gave at {at(page)} of {hist_len(page)}")
+    check(page.locator("#trace-forward").is_enabled(), "history: forward disabled after back")
+    check(current_step(page)["path"] == walk[-2]["path"], "history: back did not select the previous step")
+    page.click("#trace-forward")
+    check(at(page) == n - 1, f"history: forward gave at {at(page)}")
+    check(page.locator("#trace-forward").is_disabled(), "history: forward enabled at the last step")
+    page.locator("#trace-body ol.history li").nth(1).locator("button.hist-go").click()
+    check(at(page) == 1 and hist_len(page) == n, f"history: jumping to entry 1 gave at {at(page)} of {hist_len(page)}")
+    check(page.locator("#trace-body ol.history li.later").count() == n - 2, "history: later entries not kept")
+    # The history list is bounded and scrolls; the header stays in view.
+    box = page.locator("#trace-body ol.history").bounding_box()
+    cap = page.evaluate("parseFloat(getComputedStyle(document.querySelector('#trace-body ol.history')).maxHeight)")
+    check(cap and box["height"] <= cap + 1, f"history: list is {box['height']}px tall, max {cap}")
+    # A new input from entry 1 drops the later entries.
+    step = current_step(page)
+    click_step_back(page, step["inputs"][0], "inputs")
+    check(hist_len(page) == 3 and at(page) == 2, f"history: following a new input gave {hist_len(page)} entries, at {at(page)}")
+
+    # Inspect the same signal at other times: each is a history entry.
+    step = current_step(page)
+    times = page.evaluate("window.circus.times")
+    before = max(t - 1 for t in times if 0 < t and t - 1 < step["time"])
+    page.click('#trace-body button.insp[data-how="prev-edge"]')
+    page.wait_for_function("() => window.circus.at === 3")
+    s = current_step(page)
+    check(s["path"] == step["path"] and s["time"] == before, f"inspect: previous edge gave {s['path']} @{s['time']}, want @{before}")
+    check(page.evaluate("window.circus.history[3].kind") == "time", "inspect: the entry is not marked as a time inspection")
+    check(page.evaluate("window.circus.shownTime") == before, "inspect: the diagram is not at the inspected time")
+    ch = page.evaluate("([p, t]) => window.circus.engine.changes(p, t)", [s["path"], s["time"]])
+    if ch["last"]:
+        page.click('#trace-body button.insp[data-how="prev-change"]')
+        page.wait_for_function("() => window.circus.at === 4")
+        s2 = current_step(page)
+        check(s2["time"] == ch["last"] - 1, f"inspect: previous change gave @{s2['time']}, want @{ch['last'] - 1}")
+    target = times[2]
+    s3 = inspect_at(page, target)
+    check(s3["path"] == step["path"], "inspect: the time field changed the signal")
+
+    # Selecting a module keeps the trace, its source and its highlight.
+    page.click(f'.page-link[data-key="{SYSTEM}"]')
+    page.click('svg.diagram g.node[data-id="core"]')
+    page.wait_for_selector("#trace-body .tr-card")
+    check(page.locator("#trace-body .tr-head").count() == 1, "module selection removed the trace")
+    check(page.locator("#source-body .src-line.hit").count() >= 1, "module selection removed the source")
+    page.click("#trace-body .tr-card .card-close")
+    check(page.locator("#trace-body .tr-card").count() == 0, "the instance card did not close")
+    # The source wraps on request; its line numbers stay in view when it scrolls sideways.
+    page.click("#source-body .src-wrap")
+    check(page.locator("#source-body .src-code.wrap").count() == 1, "source: wrap toggle")
+    page.click("#source-body .src-wrap")
+    sticky = page.evaluate("getComputedStyle(document.querySelector('#source-body .src-line .ln')).position")
+    check(sticky == "sticky", f"source: line numbers are {sticky}")
+    page.close()
+    print(f"ok   history: back, forward, jump keep {n} entries; a new branch drops later ones; time inspections are entries")
+
+
+def test_wave_replacement(br):
+    """(B1) Opening a waveform is one transaction: a refused file leaves the
+    old run; a file whose scope does not resolve, or whose scope choice is
+    cancelled, leaves no value, time or trace of the old run on screen."""
+    page = br.open("clean")
+    old_name = page.inner_text("#wave-name")
+    goto_cycle(page, 8)
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    n_times = page.evaluate("window.circus.times.length")
+
+    page.set_input_files("#wave-file", files=[{"name": "junk.vcd", "mimeType": "text/plain", "buffer": b"not a waveform"}])
+    page.wait_for_function("document.querySelector('#status').textContent.includes('stays open')")
+    check(page.inner_text("#wave-name") == old_name, "junk: the file name changed")
+    check(page.evaluate("window.circus.times.length") == n_times and cycle_of(page) == 8, "junk: the old run was not kept")
+    check_values(page, "junk: old run")
+
+    page.set_input_files("#wave-file", str(FIXTURES / "wrong-scope.vcd"))
+    page.wait_for_function("document.querySelector('#wave-name').textContent === 'wrong-scope.vcd'")
+    check(page.evaluate("window.circus.times.length") == 0, "wrong scope: old times kept")
+    check(not shown_values(page), f"wrong scope: old values still drawn: {shown_values(page)[:3]}")
+    check(page.locator("#next").is_disabled() and page.locator("#play").is_disabled(), "wrong scope: stepping still enabled")
+    check(readout(page) == "no scope", f"wrong scope: readout {readout(page)!r}")
+    check(page.locator("#trace-body .tr-head").count() == 0 and page.locator("#source-body .src-line").count() == 0, "wrong scope: old trace kept")
+    check("no scope" in page.inner_text("#status"), f"wrong scope: status {page.inner_text('#status')!r}")
+    page.focus("#stage .stage")
+    page.keyboard.press("ArrowRight")
+    check(readout(page) == "no scope" and not shown_values(page), "wrong scope: ArrowRight stepped the old run")
+    page.close()
+
+    page = br.open("clean")
+    goto_cycle(page, 8)
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.set_input_files("#wave-file", str(FIXTURES / "ambiguous.vcd"))
+    page.wait_for_selector("#scope-dialog[open]")
+    page.click('#scope-dialog button[value="cancel"]')
+    page.wait_for_function("!document.querySelector('#scope-dialog').open")
+    check(not shown_values(page), "ambiguous cancelled: old values still drawn")
+    check(page.evaluate("window.circus.times.length") == 0 and readout(page) == "no scope", "ambiguous cancelled: old times kept")
+    check(page.locator("#trace-body .tr-head").count() == 0, "ambiguous cancelled: old trace kept")
+    choose = page.locator("#status button.status-action")
+    check(choose.inner_text() == "Choose scope", "ambiguous cancelled: no 'Choose scope' action")
+    choose.click()
+    page.wait_for_selector("#scope-dialog[open]")
+    page.click('#scope-dialog input[value="tb.dut_b"]')
+    page.click('#scope-dialog button[value="ok"]')
+    page.wait_for_function("window.circus.times.length > 0")
+    check_values(page, "ambiguous: scope tb.dut_b")
+    gpio = [t for p, t, _ in shown_values(page) if p == "soc.gpio_out"]
+    check(gpio and all(t.endswith("0xb2") for t in gpio), f"ambiguous: gpio_out shows {gpio}, not dut_b's 0xb2")
+    page.close()
+    print("ok   waveform replacement: refused file keeps the run; wrong or cancelled scope leaves nothing of it; Choose scope works")
+
+
+def test_provenance(br):
+    """(B4, B9) Values name the waveform variable, its declared range and the
+    time; a width mismatch is said, not padded; x/z in a vector is styled."""
+    page = br.open("clean")
+    page.set_input_files("#wave-file", str(FIXTURES / "range.vcd"))
+    page.wait_for_function("window.circus.times.length > 0")
+    check("width mismatch" in page.inner_text("#status") and "btn_async" in page.inner_text("#status"), f"range: status {page.inner_text('#status')!r}")
+    check_values(page, "range.vcd")
+    btn = [t for p, t, _ in shown_values(page) if p == "soc.btn_async"]
+    check(btn and all("⚠" in t and t.startswith("0x2") for t in btn), f"range: btn_async shows {btn}, want the 2 recorded bits 0x2 marked")
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    prov = page.inner_text("#trace-body .tr-head .prov")
+    check("tb.dut.gpio_out[31:16]" in prov, f"range: trace says {prov!r}, not the waveform's [31:16]")
+    # Focus shows the provenance, not only hover.
+    page.focus("#trace-body .tr-head button.val")
+    pop = page.locator("#prov-pop")
+    check(pop.is_visible() and "gpio_out[31:16]" in pop.inner_text(), f"range: focus shows {pop.inner_text()!r}")
+    page.keyboard.press("Escape")
+    page.close()
+
+    page = br.open("clean")
+    page.set_input_files("#wave-file", str(FIXTURES / "sparse.vcd"))
+    page.wait_for_function("window.circus.times.length > 0")
+    cls = page.get_attribute('svg.diagram g.badge[data-path="soc.gpio_out"]', "class")
+    check("v-x" in cls, f"sparse: gpio_out 0b...xz is styled {cls!r}")
+    check("v-z" in page.get_attribute('svg.diagram g.badge[data-path="soc.btn_async"]', "class"), "sparse: btn_async z not styled")
+    page.click(f'.page-link[data-key="{DATAPATH}"]')
+    nd = page.locator("svg.diagram g.v-nd").count()
+    check(nd > 0, "sparse: internal signals not shown as no data")
+    tag = page.locator("svg.diagram g.v-nd").first
+    tag.focus()
+    check("Not recorded" in page.inner_text("#prov-pop") or "no signal" in page.inner_text("#prov-pop"), f"sparse: missing value says {page.inner_text('#prov-pop')!r}")
+    page.close()
+    print("ok   provenance: waveform range [31:16] shown, width mismatch marked and stated, x/z vectors styled, missing values say not recorded")
+
+
+def test_bundle(br):
+    """(B5) A bundle tag lists its members, each traceable; a drawn connection
+    the RTL does not make is never lit as a transfer."""
+    page = br.open("clean")
+    goto_cycle(page, 8)
+    tag = page.locator("svg.diagram g.wire-value").filter(has_text="+").first
+    check(tag.count() == 1, "bundle: no multi-signal tag on the system page")
+    tag.click()
+    page.wait_for_selector("#trace-body .tr-card .members")
+    rows = page.locator("#trace-body .tr-card .members li")
+    check(rows.count() >= 2, f"bundle: {rows.count()} members listed")
+    name = rows.nth(1).locator(".mem-name").inner_text()
+    for r in rows.all():
+        check(r.locator("button.val").get_attribute("data-prov"), "bundle: a member value has no provenance")
+    rows.nth(1).locator("button.mem-trace").click()
+    page.wait_for_selector("#trace-body .tr-head")
+    check(current_step(page)["path"].endswith(name), f"bundle: traced {current_step(page)['path']}, clicked {name}")
+    page.close()
+
+    page = br.open("swapped-bundle")
+    goto_cycle(page, 0)
+    for n in range(0, 20):
+        f = page.evaluate("window.circus.frame().edges['e_xbar_gpio']")
+        check(f["broken"] and not f["lit"], f"swapped-bundle: e_xbar_gpio lit at cycle {n}")
+        page.keyboard.press("ArrowRight")
+    # A routed wire's box centre is often off the wire: dispatch the click on it.
+    page.dispatch_event('svg.diagram g.wire[data-id="e_xbar_gpio"] path.hit', "click")
+    page.wait_for_selector("#trace-body .tr-card .members")
+    check(page.locator("#trace-body .tr-card .broken").count() >= 1, "swapped-bundle: member list does not say the RTL does not connect it")
+    check(page.locator("#trace-body .tr-card .members li.unpaired").count() >= 1, "swapped-bundle: no unpaired member marked")
+    page.close()
+    print("ok   bundle: member list with values and trace buttons; unconnected edge never lit")
+
+
+def test_keyboard(br):
+    """(B10) Space and Enter act; arrows step only on the stage or stepper and
+    keep focus on the same value; "open" opens in one click; panels collapse."""
+    page = br.open("clean")
+    goto_cycle(page, 5)
+    badge = 'svg.diagram g.badge[data-path="soc.gpio_out"]'
+    page.focus(badge)
+    page.keyboard.press("ArrowRight")
+    check(cycle_of(page) == 6, f"keyboard: ArrowRight on a value gave {readout(page)!r}")
+    check(page.evaluate("document.activeElement.dataset.path") == "soc.gpio_out", "keyboard: focus lost across the redraw")
+    page.keyboard.press("Space")
+    page.wait_for_selector("#trace-body .tr-head")
+    check(current_step(page)["path"] == "soc.gpio_out", "keyboard: Space did not trace the focused value")
+    page.focus("#trace-body .tr-clear")
+    page.keyboard.press("ArrowRight")
+    check(cycle_of(page) == 6, "keyboard: ArrowRight in the trace panel stepped the run")
+    page.keyboard.press("Enter")
+    check(hist_len(page) == 0, "keyboard: Enter on Clear trace")
+    page.click('svg.diagram g.node[data-id="core"] .open-chip')
+    page.wait_for_selector("svg.diagram.level-register")
+    check(view_key(page) == DATAPATH, "keyboard: one click on open did not open the datapath")
+    w0 = page.locator(".stage").bounding_box()["width"]
+    page.click("#collapse-inspect")
+    page.click("#collapse-side")
+    w1 = page.locator(".stage").bounding_box()["width"]
+    check(w1 > w0 + 400, f"panels: collapsing both gave the diagram {w1:.0f}px (was {w0:.0f})")
+    page.click("#collapse-inspect")
+    page.click("#collapse-side")
+    page.focus("#resize-inspect")
+    page.keyboard.press("ArrowRight")
+    w2 = page.locator(".inspect").bounding_box()["width"]
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowLeft")
+    check(page.locator(".inspect").bounding_box()["width"] > w2, "panels: the inspector resize handle does not resize")
+    page.close()
+    print(f"ok   keyboard: Space, Enter, arrows scoped and focus kept, one-click open; panels collapse ({w0:.0f} -> {w1:.0f}px) and resize")
 
 
 BUGS = {
@@ -346,6 +681,110 @@ BUGS = {
         "start": 85000, "line": 128, "code": "idex_op", "reset": True,
         "last": {"path": "soc.u_core.idex_op", "element": "register", "time": 84999, "reset": True},
     },
+}
+
+
+# ---------- spectrum-soc ----------
+
+def samples(page, path, times):
+    return page.evaluate("([p, ts]) => ts.map(t => window.circus.engine.values([p], t)[0].value)", [path, times])
+
+
+def first_wrong(page, clean, path, until):
+    """The first sample, just before a cycle's edge, at which path differs
+    from the clean run, up to until."""
+    ts = [t - 1 for t in page.evaluate("window.circus.times") if 0 < t <= until] + [until]
+    ts = sorted(set(ts))
+    for t, a, b in zip(ts, samples(page, path, ts), samples(clean, path, ts)):
+        if a != b:
+            return t
+    return None
+
+
+def walk_first_wrong(page, clean, until=None, limit=120):
+    """Follow the trace back with the visible controls only, as
+    tests/spectrum.rs does: of the inputs that differ from the clean run, step
+    back to the one that went wrong first, and when it went wrong earlier than
+    the step shows, inspect it at that time with the time field. The clean
+    run only decides what to click. Returns the steps of the causal walk."""
+    step = current_step(page)
+    walk = [step]
+    while step["path"] != until:
+        cands = [("held", i) for i in (step.get("held") or {}).get("inputs", [])] + [("inputs", i) for i in step.get("inputs") or []]
+        wrong = [(w, i) for w, i in cands if clean_value(clean, i["path"], i["time"]) != i["value"]]
+        picks = sorted((t, i["path"], w, k) for k, (w, i) in enumerate(wrong) if (t := first_wrong(page, clean, i["path"], i["time"])) is not None)
+        if not picks:
+            break
+        t, path, where, k = picks[0]
+        step = click_step_back(page, wrong[k][1], where)
+        if t != step["time"]:
+            step = inspect_at(page, t)
+        walk.append(step)
+        check(at(page) < limit, f"walk did not end within {limit} history entries")
+    return walk
+
+
+def spectrum_walk(br, clean, bug, expect):
+    """(B3) The documented Spectrum walks, through visible controls only."""
+    page = br.open(bug)
+    goto_cycle(page, first_difference(page, clean, "soc.gpio_out"))
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    walk = walk_first_wrong(page, clean)
+    last = walk[-1]
+    check((last["path"], last["element"]) == (expect["path"], expect["element"]), f"{bug}: walk ended at {last['path']} ({last['element']}) @{last['time']}")
+    check(last["source"]["file"] == "rtl/core.sv", f"{bug}: last source {last['source']}")
+    check(page.inner_text("#source-body .src-file").startswith("rtl/core.sv:"), f"{bug}: source panel {page.inner_text('#source-body .src-file')!r}")
+    entries = hist_len(page)
+    page.close()
+    print(f"ok   spectrum {bug}: {len(walk)} causal steps, {entries} history entries; ends at {last['path']} {last['source']['file']}:{last['source']['line']}")
+
+
+def test_clock_switch(br):
+    """(B2) Changing the clock keeps the physical time and restarts the trace there, saying so."""
+    page = br.open("clean")
+    clocks = page.evaluate("window.circus.clocks.map(c => c.path)")
+    check(len(clocks) >= 2, f"clock switch: only clocks {clocks}")
+    goto_cycle(page, 45)
+    t0 = page.evaluate("window.circus.time")
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    page.select_option("#clock", clocks[1])
+    t1 = page.evaluate("window.circus.time")
+    io_edges = page.evaluate("window.circus.times")
+    check(t1 <= t0 and not any(t1 < e <= t0 for e in io_edges), f"clock switch: {t0} became {t1}, not the latest {clocks[1]} edge at or before it")
+    step = current_step(page)
+    check(step["time"] == t1 and step["path"] == "soc.gpio_out", f"clock switch: trace at {step['path']} @{step['time']}, run at {t1}")
+    check(page.evaluate("window.circus.shownTime") == t1, "clock switch: diagram and trace at different times")
+    if t1 != t0:
+        check("started again" in page.inner_text("#status"), f"clock switch: status {page.inner_text('#status')!r}")
+    check_values(page, "clock switch", t1)
+    page.select_option("#clock", clocks[0])
+    t2 = page.evaluate("window.circus.time")
+    check(t2 <= t1, f"clock switch back: {t1} became {t2}")
+    page.close()
+    print(f"ok   clock switch: {t0} on {clocks[0]} -> {t1} on {clocks[1]} -> {t2}; trace restarted at the run time")
+
+
+def test_spectrum_findings(br):
+    """(B8) Not-checked entries are collapsed and grouped per rule; findings stay listed."""
+    page = br.open("clean")
+    nc = page.locator("#findings details.not-checked")
+    check(nc.count() == 1 and nc.get_attribute("open") is None, "spectrum clean: not-checked list missing or open")
+    check(page.locator("#findings details.nc-rule").count() >= 1, "spectrum clean: not-checked not grouped by rule")
+    page.close()
+    page = br.open("cdc-bridge-bypassed")
+    n = int(page.inner_text("#findings-count"))
+    check(n >= 1, "cdc-bridge-bypassed: no findings")
+    first = page.locator("#findings .finding").first
+    check(first.is_visible(), "cdc-bridge-bypassed: first finding not visible")
+    page.close()
+    print(f"ok   spectrum findings: not checked collapsed and grouped; {n} findings listed")
+
+
+SPECTRUM_BUGS = {
+    "forward-ex-disconnected": {"path": "soc.u_core.fwd_a", "element": "comb"},
+    "ex-reset-polarity": {"path": "soc.u_core.u_ex.n_rst", "element": "port"},
 }
 
 
@@ -362,23 +801,49 @@ def run(name, fn, *args):
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: e2e.py PAGES_DIR")
+    args = sys.argv[1:]
+    example = "minisoc"
+    if "--example" in args:
+        i = args.index("--example")
+        example = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 1 or example not in ("minisoc", "spectrum-soc"):
+        sys.exit("usage: e2e.py PAGES_DIR [--example minisoc|spectrum-soc]")
     steps = {}
+    errors = []
     with sync_playwright() as pw:
-        br = Browser(pw, sys.argv[1])
-        for name in ("clean", "alu-op", "reset-polarity", "swapped-bundle"):
-            run(f"render {name}", test_render, br, name)
-        run("stepping", test_stepping, br)
-        run("findings", test_findings, br)
-        clean = br.open("clean")
-        for bug, expect in BUGS.items():
-            steps[bug] = run(f"trace {bug}", trace_bug, br, clean, bug, expect)
+        br = Browser(pw, args[0])
+        if example == "minisoc":
+            for name in ("clean", "alu-op", "reset-polarity", "swapped-bundle"):
+                run(f"render {name}", test_render, br, name)
+            run("stepping", test_stepping, br)
+            run("findings", test_findings, br)
+            run("waveform replacement", test_wave_replacement, br)
+            run("provenance", test_provenance, br)
+            run("bundle", test_bundle, br)
+            clean = br.open("clean")
+            for bug, expect in BUGS.items():
+                steps[bug] = run(f"trace {bug}", trace_bug, br, clean, bug, expect)
+            run("history", test_history, br, clean)
+        else:
+            run("clock switch", test_clock_switch, br)
+            run("spectrum findings", test_spectrum_findings, br)
+            clean = br.open("clean")
+            for bug, expect in SPECTRUM_BUGS.items():
+                run(f"spectrum {bug}", spectrum_walk, br, clean, bug, expect)
         br.close()
-    for e in br.errors:
+        errors += br.errors
+        if example == "minisoc":
+            # The laptop screen, dark: keyboard, focus and panels.
+            br = Browser(pw, args[0], "dark", LAPTOP)
+            run("keyboard 1280x800", test_keyboard, br)
+            br.close()
+            errors += br.errors
+    for e in errors:
         failures.append(e)
         print(f"FAIL {e}")
-    print("steps per bug: " + ", ".join(f"{b} {n if n else 'not run to the end'}" for b, n in steps.items()))
+    if steps:
+        print("steps per bug: " + ", ".join(f"{b} {n if n else 'not run to the end'}" for b, n in steps.items()))
     if failures:
         print(f"{len(failures)} failure(s)")
         sys.exit(1)
