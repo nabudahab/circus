@@ -217,34 +217,34 @@ body.no-wave .wave-hint { display: flex; }
 .diagram .region { fill: color-mix(in srgb, var(--sunken) 35%, transparent); stroke: var(--rule-strong); stroke-dasharray: 5 4; }
 .diagram .region-label { fill: var(--muted); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; font-weight: 600; }
 .diagram .deco-text { fill: var(--muted); font-size: 13px; }
-.blk { cursor: pointer; }
-.blk:focus { outline: none; }
-.blk .shape { fill: var(--block); stroke: var(--block-line); stroke-width: 1.2; }
-.blk.k-alu .shape, .blk.k-add .shape { fill: var(--tint-alu); }
-.blk.k-mem .shape { fill: var(--tint-mem); }
-.blk.k-logic .shape { fill: var(--tint-logic); }
-.blk.k-port .shape { fill: var(--tint-port); }
-.blk.k-module .shape { fill: var(--tint-module); stroke-width: 1.4; }
-.blk.k-reg .shape, .blk.k-bar .shape { fill: var(--bar); }
-.blk.k-sync .shape { fill: var(--surface); }
-.blk.k-omit { cursor: default; }
-.blk.k-omit .shape { fill: color-mix(in srgb, var(--sunken) 60%, var(--surface)); stroke: var(--muted); stroke-dasharray: 4 3; }
-.blk.k-omit .fold { fill: none; stroke: var(--muted); }
-.blk .clk, .blk .memrow { fill: none; stroke: var(--block-line); }
-.blk .syncbar { stroke: var(--ink); stroke-width: 2.4; }
-.blk .t { font-size: 14px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
-.blk .t.title { text-anchor: start; font-size: 15px; font-weight: 700; }
-.blk .s { font-size: 11.5px; font-family: var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
-.blk .s.inst { text-anchor: start; }
-.blk.k-mux .t, .blk.k-reg .t, .blk.k-bar .t { font-size: 12px; }
-.blk .omit-title { text-anchor: start; font-size: 12px; fill: var(--muted); }
-.blk .omit-reason { text-anchor: start; font-family: var(--font-sans); font-size: 11px; font-style: italic; }
-.blk .open-chip rect { fill: var(--surface); stroke: var(--rule-strong); }
-.blk .open-chip text { font-size: 10.5px; font-family: var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }
-.blk:hover .shape, .blk:focus-visible .shape, .blk.sel .shape { stroke: var(--focus); stroke-width: 2.4; }
-.blk.tr .shape { stroke: var(--hue-trace); stroke-width: 2.2; }
-.blk.tr-now .shape { stroke: var(--hue-trace); stroke-width: 3.4; fill: color-mix(in srgb, var(--hue-trace) 12%, var(--surface)); }
-.blk.tr-reset .shape { stroke: var(--hue-reset); fill: color-mix(in srgb, var(--hue-reset) 14%, var(--surface)); }
+.node { cursor: pointer; }
+.node:focus { outline: none; }
+.node .shape { fill: var(--block); stroke: var(--block-line); stroke-width: 1.2; }
+.node.k-alu .shape, .node.k-add .shape { fill: var(--tint-alu); }
+.node.k-mem .shape { fill: var(--tint-mem); }
+.node.k-logic .shape { fill: var(--tint-logic); }
+.node.k-port .shape { fill: var(--tint-port); }
+.node.k-module .shape { fill: var(--tint-module); stroke-width: 1.4; }
+.node.k-reg .shape, .node.k-bar .shape { fill: var(--bar); }
+.node.k-sync .shape { fill: var(--surface); }
+.node.k-omit { cursor: default; }
+.node.k-omit .shape { fill: color-mix(in srgb, var(--sunken) 60%, var(--surface)); stroke: var(--muted); stroke-dasharray: 4 3; }
+.node.k-omit .fold { fill: none; stroke: var(--muted); }
+.node .clk, .node .memrow { fill: none; stroke: var(--block-line); }
+.node .syncbar { stroke: var(--ink); stroke-width: 2.4; }
+.node .t { font-size: 14px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.node .t.title { text-anchor: start; font-size: 15px; font-weight: 700; }
+.node .s { font-size: 11.5px; font-family: var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.node .s.inst { text-anchor: start; }
+.node.k-mux .t, .node.k-reg .t, .node.k-bar .t { font-size: 12px; }
+.node .omit-title { text-anchor: start; font-size: 12px; fill: var(--muted); }
+.node .omit-reason { text-anchor: start; font-family: var(--font-sans); font-size: 11px; font-style: italic; }
+.node .open-chip rect { fill: var(--surface); stroke: var(--rule-strong); }
+.node .open-chip text { font-size: 10.5px; font-family: var(--font-mono); fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }
+.node:hover .shape, .node:focus-visible .shape, .node.sel .shape { stroke: var(--focus); stroke-width: 2.4; }
+.node.tr .shape { stroke: var(--hue-trace); stroke-width: 2.2; }
+.node.tr-now .shape { stroke: var(--hue-trace); stroke-width: 3.4; fill: color-mix(in srgb, var(--hue-trace) 12%, var(--surface)); }
+.node.tr-reset .shape { stroke: var(--hue-reset); fill: color-mix(in srgb, var(--hue-reset) 14%, var(--surface)); }
 
 /* Wires at rest are a solid tint, so crossings and junction dots do not darken. */
 .wire { color: var(--wire); cursor: pointer; }
@@ -255,7 +255,7 @@ body.no-wave .wave-hint { display: flex; }
 .wires .dot { color: var(--wire); }
 .wire.focus { color: var(--focus); pointer-events: none; }
 .wire.focus .ln { stroke-width: 3; }
-.lit-layer, .trace-layer, .focus { pointer-events: none; }
+.lit-wires, .trace-layer, .focus { pointer-events: none; }
 .lit { color: var(--hue-lit); }
 .lit .ln { stroke-width: 2.6; }
 .lit.bus .ln { stroke-width: 3.6; }
@@ -264,24 +264,24 @@ body.no-wave .wave-hint { display: flex; }
 .trace { color: var(--hue-trace); }
 .trace .ln { stroke-width: 3.4; }
 .trace.past { opacity: 0.55; }
-.wl { font-size: 11.5px; font-family: var(--font-mono); fill: var(--muted) !important; paint-order: stroke; stroke: var(--paper); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.wire-label { font-size: 11.5px; font-family: var(--font-mono); fill: var(--muted) !important; paint-order: stroke; stroke: var(--paper); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
 .flash { fill: none; stroke: var(--error); stroke-width: 3; }
 
 /* Values: badges on blocks, tags on edges. */
-.badge, .vtag { cursor: pointer; }
+.badge, .wire-value { cursor: pointer; }
 .badge rect { fill: var(--ink); }
 .badge text { fill: var(--surface); font-size: 11.5px; font-family: var(--font-mono); text-anchor: middle; dominant-baseline: middle; }
 .badge.changed rect { fill: var(--hue-lit); }
 .badge.changed text { fill: var(--chip-ink); }
-.vtag rect { fill: var(--surface); stroke: var(--wire); stroke-width: 1; }
-.vtag.lit rect { stroke: var(--hue-lit); stroke-width: 1.5; }
-.vtag text { font-size: 11px; font-family: var(--font-mono); fill: var(--ink); text-anchor: middle; dominant-baseline: middle; }
-.badge.v-x rect, .badge.v-z rect, .vtag.v-x rect, .vtag.v-z rect { fill: color-mix(in srgb, var(--hue-x) 16%, var(--surface)); stroke: var(--hue-x); stroke-width: 1.5; }
-.badge.v-x text, .badge.v-z text, .vtag.v-x text, .vtag.v-z text { fill: var(--hue-x); font-weight: 700; }
-.badge.v-nd rect, .vtag.v-nd rect { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; stroke-width: 1.2; }
-.badge.v-nd text, .vtag.v-nd text { fill: var(--muted); font-style: italic; }
-.badge:hover rect, .vtag:hover rect, .badge:focus-visible rect, .vtag:focus-visible rect { stroke: var(--focus); stroke-width: 2; }
-.badge:focus, .vtag:focus { outline: none; }
+.wire-value rect { fill: var(--surface); stroke: var(--wire); stroke-width: 1; }
+.wire-value.lit rect { stroke: var(--hue-lit); stroke-width: 1.5; }
+.wire-value text { font-size: 11px; font-family: var(--font-mono); fill: var(--ink); text-anchor: middle; dominant-baseline: middle; }
+.badge.v-x rect, .badge.v-z rect, .wire-value.v-x rect, .wire-value.v-z rect { fill: color-mix(in srgb, var(--hue-x) 16%, var(--surface)); stroke: var(--hue-x); stroke-width: 1.5; }
+.badge.v-x text, .badge.v-z text, .wire-value.v-x text, .wire-value.v-z text { fill: var(--hue-x); font-weight: 700; }
+.badge.v-nd rect, .wire-value.v-nd rect { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; stroke-width: 1.2; }
+.badge.v-nd text, .wire-value.v-nd text { fill: var(--muted); font-style: italic; }
+.badge:hover rect, .wire-value:hover rect, .badge:focus-visible rect, .wire-value:focus-visible rect { stroke: var(--focus); stroke-width: 2; }
+.badge:focus, .wire-value:focus { outline: none; }
 .finding-mark circle { fill: var(--error); }
 .finding-mark text { fill: #fff !important; font-size: 11px; font-weight: 800; text-anchor: middle; dominant-baseline: middle; }
 

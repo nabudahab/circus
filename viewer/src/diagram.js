@@ -91,7 +91,7 @@ export class DiagramView {
     const layer = (cls) => svg('g', { class: cls }, root);
     this.gDeco = layer('decorations');
     this.gWire = layer('wires');
-    this.gLit = layer('lit-layer');
+    this.gLit = layer('lit-wires');
     this.gTrace = layer('trace-layer');
     this.gBlock = layer('blocks');
     this.gLabel = layer('labels');
@@ -149,7 +149,7 @@ export class DiagramView {
   drawBlock(b) {
     const design = this.opts.design;
     const isOmit = b.kind === 'omit';
-    const g = svg('g', { class: `blk k-${b.kind}`, 'data-id': b.id, tabindex: isOmit ? null : '0', role: isOmit ? 'note' : 'button' }, this.gBlock);
+    const g = svg('g', { class: `node k-${b.kind}`, 'data-id': b.id, tabindex: isOmit ? null : '0', role: isOmit ? 'note' : 'button' }, this.gBlock);
     const lines = labelLines(b.label);
     const { x, y, w, h } = b, cx = x + w / 2, cy = y + h / 2;
     const poly = outline(b, this.outSide(b));
@@ -258,7 +258,7 @@ export class DiagramView {
     const lines = labelLines(w.model.label);
     if (lines.length) {
       const a = w.at;
-      svg('text', { class: 'wl', x: a.horizontal ? a.x : a.x - 7, y: a.horizontal ? a.y - 7 : a.y, 'text-anchor': a.horizontal ? 'middle' : 'end', text: lines.join(' ') }, this.gLabel);
+      svg('text', { class: 'wire-label', x: a.horizontal ? a.x : a.x - 7, y: a.horizontal ? a.y - 7 : a.y, 'text-anchor': a.horizontal ? 'middle' : 'end', text: lines.join(' ') }, this.gLabel);
     }
   }
 
@@ -341,7 +341,7 @@ export class DiagramView {
     this.pulses.forEach((a) => a.cancel());
     this.pulses = [];
     this.gLit.replaceChildren();
-    this.gTag.querySelectorAll('.badge, .vtag').forEach((n) => n.remove());
+    this.gTag.querySelectorAll('.badge, .wire-value').forEach((n) => n.remove());
     if (!frame) return;
     const depth = this.litDepths(frame);
     const maxDepth = Math.max(0, ...depth.values());
@@ -405,7 +405,7 @@ export class DiagramView {
     const tw = text.length * 7 + 12;
     const x = a.horizontal ? a.x - tw / 2 : a.x + 8;
     const y = a.horizontal ? a.y + 4 : a.y - 8;
-    const g = svg('g', { class: `vtag v-${f.cls}` + (f.lit ? ' lit' : ''), tabindex: '0', role: 'button', 'data-path': f.path }, this.gTag);
+    const g = svg('g', { class: `wire-value v-${f.cls}` + (f.lit ? ' lit' : ''), tabindex: '0', role: 'button', 'data-path': f.path }, this.gTag);
     svg('rect', { x, y, width: tw, height: 17, rx: 3 }, g);
     svg('text', { x: x + tw / 2, y: y + 9, text }, g);
     g.appendChild(svg('title', { text: f.title }));
