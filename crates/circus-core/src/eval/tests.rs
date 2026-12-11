@@ -163,6 +163,27 @@ fn x_propagation() {
 }
 
 #[test]
+fn packed_array_elements() {
+    // `logic [1:0][2:0] g` = {3'b110, 3'b01x}, as the elaborator writes its
+    // element selects: a bit range for a constant index, an index per
+    // element bit for a variable one.
+    let mut env = TestEnv::new(&[("g", "11001x"), ("k", "1"), ("j", "01"), ("u", "x")]);
+    assert_eq!(ev1(bits("g", 5, 3), &mut env), "0x6");
+    assert_eq!(ev1(bits("g", 1, 1), &mut env), "0x1");
+    assert_eq!(ev1(bits("g", 0, 0), &mut env), "x");
+    // g[0][j]: bit j of g[2:0].
+    assert_eq!(ev1(op(Op::Index, vec![bits("g", 2, 0), sig("j")]), &mut env), "0x1");
+    // g[k]: bits k*3+2 .. k*3.
+    let row = |sel: &str| {
+        let bit = |b: &str| op(Op::Index, vec![sig("g"), op(Op::Add, vec![op(Op::Mul, vec![sig(sel), c("3")]), c(b)])]);
+        op(Op::Concat, vec![bit("2"), bit("1"), bit("0")])
+    };
+    assert_eq!(ev1(row("k"), &mut env), "0x6");
+    // An unknown select gives x.
+    assert_eq!(ev1(row("u"), &mut env), "x");
+}
+
+#[test]
 fn comparisons_and_signedness() {
     let mut env = TestEnv::new(&[("a", "1111"), ("b", "0001")]);
     assert_eq!(ev1(op(Op::Gt, vec![sig("a"), sig("b")]), &mut env), "0x1");

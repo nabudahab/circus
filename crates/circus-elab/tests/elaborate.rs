@@ -236,6 +236,14 @@ fn ternary_continuous_assign_and_part_selects() {
     assert_eq!(w.len(), 2);
     assert_eq!((w[0].bits, &w[0].rhs), (Some([7, 4]), &sig("a")));
     assert_eq!((w[1].bits, &w[1].rhs), (Some([3, 0]), &sig("b")));
+
+    // Packed two-dimensional array `logic [1:0][2:0] grid`: a constant
+    // element is a bit range, a variable one indexes each of its bits.
+    assert_eq!(assigns(m, "g_row")[0].rhs, bits("grid", 5, 3));
+    assert_eq!(assigns(m, "g_bit")[0].rhs, bits("grid", 5, 5));
+    assert_eq!(assigns(m, "g_var")[0].rhs, op(Op::Index, vec![bits("grid", 2, 0), sig("sel")]));
+    let row = |k: &str| op(Op::Index, vec![sig("grid"), op(Op::Add, vec![op(Op::Mul, vec![bits("sel", 0, 0), c("3")]), c(k)])]);
+    assert_eq!(assigns(m, "g_rowvar")[0].rhs, op(Op::Concat, vec![row("2"), row("1"), row("0")]));
 }
 
 #[test]

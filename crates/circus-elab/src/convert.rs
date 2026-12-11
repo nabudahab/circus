@@ -1659,19 +1659,63 @@ impl<'a> Cx<'a> {
         let base = self.expr_at(v, scope, depth);
         let unpacked = s(v, "type").is_some_and(|t| self.resolve_type(t).contains('$'));
         let idx = self.expr_at(sel, scope, depth);
-        if let (Expr::Sig { sig, bits: None }, Expr::Const { value }, false) = (&base, &idx, unpacked) {
-            let width = s(n, "type").and_then(|t| self.type_width(t));
-            if let (Some(i), Some(1)) = (parse_int(value), width) {
-                if i >= 0 {
-                    return Expr::Sig { sig: sig.clone(), bits: Some([i as u32, i as u32]) };
-                }
+        if let (Expr::Sig { sig, bits }, false) = (&base, unpacked) {
+            if let Some(e) = self.packed_element(n, v, sig, *bits, &idx) {
+                return e;
             }
-            return self.opaque_of(n, scope);
+            if bits.is_none() && matches!(idx, Expr::Const { .. }) {
+                return self.opaque_of(n, scope);
+            }
         }
         if matches!(base, Expr::Sig { .. }) || unpacked {
             return bin(Op::Index, base, idx);
         }
         self.opaque_of(n, scope)
+    }
+
+    /// One element of a packed array (`grid[1]`, `grid[1][2]`, `d[3]`),
+    /// read from `sig` or from its bits `base_bits`: a bit range for a
+    /// constant index, an `index` per element bit for a variable one. None
+    /// when the selected dimension or the element width is unknown.
+    fn packed_element(&self, n: &J, v: &J, sig: &str, base_bits: Option<[u32; 2]>, idx: &Expr) -> Option<Expr> {
+        let w = self.type_width(s(n, "type")?)?;
+        let vt = s(v, "type")?;
+        let total = self.type_width(vt)?;
+        let (a, b) = first_dim(&self.resolve_type(vt))?;
+        let count = (a - b).unsigned_abs() as u32 + 1;
+        if w == 0 || count.checked_mul(w)? != total {
+            return None;
+        }
+        if let Some([m, l]) = base_bits {
+            if m < l || m - l + 1 != total {
+                return None;
+            }
+        }
+        let lo = base_bits.map_or(0, |[_, l]| l);
+        // Position of element `i` counted from the least significant element.
+        let (lo_i, hi_i) = (a.min(b), a.max(b));
+        if let Expr::Const { value } = idx {
+            let i = parse_int(value)?;
+            if i < lo_i || i > hi_i {
+                return None;
+            }
+            let pos = (if a >= b { i - b } else { b - i }) as u32;
+            let l = lo + pos * w;
+            return Some(Expr::Sig { sig: sig.to_string(), bits: Some([l + w - 1, l]) });
+        }
+        let base = Expr::Sig { sig: sig.to_string(), bits: base_bits };
+        let pos = match (a >= b, b) {
+            (true, 0) => idx.clone(),
+            (true, b) => bin(Op::Sub, idx.clone(), konst(b.to_string())),
+            (false, b) => bin(Op::Sub, konst(b.to_string()), idx.clone()),
+        };
+        if w == 1 {
+            return Some(bin(Op::Index, base, pos));
+        }
+        // Bit k of the element is bit pos * w + k of the base, most significant first.
+        let scaled = bin(Op::Mul, pos, konst(w.to_string()));
+        let bits = (0..w).rev().map(|k| bin(Op::Index, base.clone(), bin(Op::Add, scaled.clone(), konst(k.to_string())))).collect();
+        Some(Expr::Op { op: Op::Concat, args: bits })
     }
 
     fn range_select(&self, n: &J, scope: &Scope, depth: usize) -> Expr {
@@ -1837,6 +1881,21 @@ fn after_braces(t: &str) -> Option<&str> {
     Some(rest.find('[').map(|i| &rest[i..]).unwrap_or(""))
 }
 
+/// The first (outermost) packed dimension of a type string:
+/// `logic[1:0][2:0]` gives (1, 0). None for a struct, an enum, a typedef
+/// name or a type without dimensions.
+fn first_dim(t: &str) -> Option<(i64, i64)> {
+    let t = t.replace(" signed", "").replace(" unsigned", "");
+    let base_len = t.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(t.len());
+    let (base, dims) = t.split_at(base_len);
+    if !matches!(base, "logic" | "bit" | "reg" | "wire" | "tri" | "wand" | "wor" | "uwire") {
+        return None;
+    }
+    let (inner, _) = dims.trim().strip_prefix('[')?.split_once(']')?;
+    let (a, b) = inner.split_once(':')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
 /// The product of packed dimensions `[7:0][3:0]`; 1 for none.
 fn dims_product(d: &str) -> Option<u32> {
     let mut d = d.trim();
@@ -1861,6 +1920,10 @@ mod tests {
         assert_eq!(dims_product("[7:0]"), Some(8));
         assert_eq!(dims_product("[3:0][7:0]"), Some(32));
         assert_eq!(dims_product("[0:3]"), Some(4));
+        assert_eq!(first_dim("logic[1:0][2:0]"), Some((1, 0)));
+        assert_eq!(first_dim("logic signed[0:3]"), Some((0, 3)));
+        assert_eq!(first_dim("logic"), None);
+        assert_eq!(first_dim("pkg::t[3:0]"), None);
         let (f, rest) = struct_fields("{logic[3:0] tag;logic ok;}misc_pkg::s$1").unwrap();
         assert_eq!(f, vec![("logic[3:0]".into(), "tag".into()), ("logic".into(), "ok".into())]);
         assert_eq!(rest, "misc_pkg::s$1");

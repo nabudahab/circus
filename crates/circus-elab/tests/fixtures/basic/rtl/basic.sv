@@ -57,4 +57,14 @@ module basic (
   assign y_part = d[5:2];
   assign word[7:4] = a;
   assign word[3:0] = b;
+
+  // A packed two-dimensional array: an element select is a bit range.
+  logic [1:0][2:0] grid;
+  logic [2:0] g_row, g_rowvar;
+  logic g_bit, g_var;
+  assign grid = d[5:0];
+  assign g_row = grid[1];
+  assign g_bit = grid[1][2];
+  assign g_var = grid[0][sel];
+  assign g_rowvar = grid[sel[0]];
 endmodule

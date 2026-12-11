@@ -378,3 +378,67 @@ fn width_mismatch_is_reported_never_padded() {
     assert!(has_note(&s, "rhs not evaluated: width mismatch"), "{s:#?}");
     assert_eq!(s.inputs.iter().find(|i| i.path == "t.d").map(|i| i.value.as_str()), Some("0x5"), "{s:#?}");
 }
+
+/// `assign y = g[0][0] ? a : g[0][1] ? b : c;` over `logic [1:0][2:0] g`,
+/// as the elaborator writes it: each element select is a bit range of `g`.
+const PACKED_GRAPH: &str = r#"{"schema": "circus-impl-graph/2", "top": "pk", "files": {}, "modules": {"pk": {
+  "ports": [
+    {"name": "g", "dir": "in", "width": 6}, {"name": "a", "dir": "in", "width": 4},
+    {"name": "b", "dir": "in", "width": 4}, {"name": "c", "dir": "in", "width": 4},
+    {"name": "y", "dir": "out", "width": 4}],
+  "signals": [], "registers": [], "instances": [],
+  "assignments": [
+    {"id": "pk#1", "target": "y", "kind": "comb", "rhs": {"sig": "a"}, "sources": ["a", "g"], "text": "y = a",
+     "conditions": [{"expr": {"sig": "g", "bits": [0, 0]}, "taken": true}]},
+    {"id": "pk#2", "target": "y", "kind": "comb", "rhs": {"sig": "b"}, "sources": ["b", "g"], "text": "y = b",
+     "conditions": [{"expr": {"sig": "g", "bits": [0, 0]}, "taken": false}, {"expr": {"sig": "g", "bits": [1, 1]}, "taken": true}]},
+    {"id": "pk#3", "target": "y", "kind": "comb", "rhs": {"sig": "c"}, "sources": ["c", "g"], "text": "y = c",
+     "conditions": [{"expr": {"sig": "g", "bits": [0, 0]}, "taken": false}, {"expr": {"sig": "g", "bits": [1, 1]}, "taken": false}]}]
+}}}"#;
+
+const PACKED_VCD: &str = "$timescale 1ns $end
+$scope module tb $end
+$scope module dut $end
+$var wire 6 G g [5:0] $end
+$var wire 4 A a [3:0] $end
+$var wire 4 B b [3:0] $end
+$var wire 4 C c [3:0] $end
+$var wire 4 Y y [3:0] $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+b100001 G
+b1 A
+b10 B
+b11 C
+b1 Y
+#10
+b100010 G
+b10 Y
+#20
+b100000 G
+b11 Y
+#30
+b10000x G
+bx Y
+";
+
+#[test]
+fn packed_array_element_picks_the_taken_arm() {
+    let graph: ImplGraph = serde_json::from_str(PACKED_GRAPH).expect("graph parses");
+    let mut waves = Waves::open(PACKED_VCD.as_bytes().to_vec()).expect("waveform opens");
+    let mut at = |t: u64| trace::trace(&graph, &mut waves, "tb.dut", "pk.y", t).expect("trace runs");
+    // g[0][0] = 1: the first arm.
+    assert_eq!(at(5).assignment.as_deref(), Some("pk#1"));
+    // g[0][0] = 0, g[0][1] = 1: the second arm.
+    let s = at(15);
+    assert_eq!(s.assignment.as_deref(), Some("pk#2"));
+    assert!(s.candidates.is_empty());
+    // Both 0: the last arm.
+    assert_eq!(at(25).assignment.as_deref(), Some("pk#3"));
+    // g[0][0] = x: which arm applied is unknown.
+    let s = at(35);
+    assert_eq!(s.assignment, None);
+    assert!(!s.candidates.is_empty(), "{s:?}");
+}
