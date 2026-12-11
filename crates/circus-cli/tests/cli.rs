@@ -123,6 +123,81 @@ fn view_never_writes_over_an_input() {
     assert_eq!(std::fs::read_to_string(dir.join("rtl/top.sv")).unwrap(), RTL);
 }
 
+/// A project whose RTL includes `rtl/inc/defs.svh` and which reads an
+/// interface type file, with a symbolic and a hard link to the RTL.
+fn guarded_project(name: &str) -> PathBuf {
+    let dir = project(name, "u_a.y u_b.x");
+    std::fs::create_dir_all(dir.join("rtl/inc")).unwrap();
+    std::fs::write(dir.join("rtl/inc/defs.svh"), "`define W 8\n").unwrap();
+    std::fs::write(dir.join("rtl/top.sv"), format!("`include \"defs.svh\"\n{RTL}")).unwrap();
+    std::fs::write(dir.join("types.toml"), "").unwrap();
+    std::fs::write(
+        dir.join("circus.toml"),
+        "[design]\nsources = [\"rtl/*.sv\"]\ninclude_dirs = [\"rtl/inc\"]\ntop = \"top\"\n[interfaces]\npaths = [\"types.toml\"]\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("rtl/top.sv"), dir.join("alias.sv")).unwrap();
+    std::fs::hard_link(dir.join("rtl/top.sv"), dir.join("hard.sv")).unwrap();
+    dir
+}
+
+/// `--out` naming any input, directly or through a link, is refused with
+/// exit status 2 and leaves every input byte unchanged.
+#[test]
+fn check_and_view_never_write_over_an_input() {
+    let dir = guarded_project("guard_out");
+    let read = |f: &str| std::fs::read(dir.join(f)).unwrap();
+    let files = ["circus.toml", "rtl/top.sv", "rtl/inc/defs.svh", "diagrams/top.drawio", "types.toml"];
+    let before: Vec<Vec<u8>> = files.iter().map(|f| read(f)).collect();
+    let mut outs: Vec<&str> = files.to_vec();
+    outs.push("hard.sv");
+    if cfg!(unix) {
+        outs.push("alias.sv");
+    }
+    for verb in ["check", "view"] {
+        for out in &outs {
+            let o = circus(&dir, &[verb, "circus.toml", "--out", out]);
+            assert_eq!(o.status.code(), Some(2), "{verb} --out {out}: {}", text(&o));
+            assert!(text(&o).contains("is the input"), "{verb} --out {out}: {}", text(&o));
+        }
+    }
+    let after: Vec<Vec<u8>> = files.iter().map(|f| read(f)).collect();
+    assert_eq!(before, after);
+    // A new file is written.
+    let o = circus(&dir, &["check", "circus.toml", "--out", "report.txt"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(std::fs::read_to_string(dir.join("report.txt")).unwrap().contains("0 findings on 1 page"));
+}
+
+/// A project with nothing to compare is an input error, never a clean report.
+#[test]
+fn check_without_a_diagram_is_an_error() {
+    // A mistyped pattern.
+    let dir = project("no_diagram_glob", "u_a.y u_b.x");
+    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"top\"\n[diagrams]\npaths = [\"diagram/*.drawio\"]\n").unwrap();
+    for verb in ["check", "view"] {
+        let o = circus(&dir, &[verb, "circus.toml", "--out", "x.out"]);
+        assert_eq!(o.status.code(), Some(2), "{verb}: {}", text(&o));
+        assert!(text(&o).contains("\"diagram/*.drawio\" matches no file"), "{verb}: {}", text(&o));
+    }
+    // Files that hold no page with Circus data.
+    let dir = project("no_diagram_page", "u_a.y u_b.x");
+    std::fs::write(
+        dir.join("diagrams/top.drawio"),
+        r#"<mxfile><diagram id="a" name="notes"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>"#,
+    )
+    .unwrap();
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("no diagram page with Circus data"), "{}", text(&o));
+    // A malformed file is an error too.
+    std::fs::write(dir.join("diagrams/top.drawio"), r#"<mxfile><diagram id="a" name="top"></diagram></mxfile>"#).unwrap();
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("compressed content"), "{}", text(&o));
+}
+
 /// The interface fixture of circus-elab: `producer u_p` and `consumer u_c`
 /// joined by a `stream_if` interface instance.
 fn iface_project(name: &str, interfaces: Option<&str>) -> PathBuf {

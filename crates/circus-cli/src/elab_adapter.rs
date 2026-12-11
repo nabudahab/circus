@@ -55,14 +55,90 @@ impl Project {
         Ok(out)
     }
 
-    /// Every file the project reads: the manifest, the sources, the diagrams
-    /// and the interface types.
+    /// Every file the project reads: the manifest, the sources and the files
+    /// they `include, the diagrams and the interface types.
     pub fn inputs(&self) -> Result<Vec<PathBuf>, String> {
         let mut out = vec![self.manifest.path.clone()];
-        for globs in [&self.manifest.design.sources, &self.manifest.diagrams.paths, &self.manifest.interfaces.paths] {
+        let sources: Vec<PathBuf> = self.expand(&self.manifest.design.sources)?.into_iter().map(|(_, p)| p).collect();
+        out.extend(self.includes(&sources));
+        out.extend(sources);
+        for globs in [&self.manifest.diagrams.paths, &self.manifest.interfaces.paths] {
             out.extend(self.expand(globs)?.into_iter().map(|(_, p)| p));
         }
         Ok(out)
+    }
+
+    /// The files named by `` `include "..." `` in `sources` and, in turn, in
+    /// them: every existing candidate beside the including file, in the
+    /// manifest directory and in each include directory.
+    fn includes(&self, sources: &[PathBuf]) -> Vec<PathBuf> {
+        let dirs = self.manifest.include_dirs();
+        let mut seen: std::collections::BTreeSet<PathBuf> = sources.iter().cloned().collect();
+        let mut stack = sources.to_vec();
+        let mut out = Vec::new();
+        while let Some(file) = stack.pop() {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            for name in include_names(&text) {
+                let mut cands: Vec<PathBuf> = file.parent().map(|d| d.join(&name)).into_iter().collect();
+                cands.push(self.root.join(&name));
+                cands.extend(dirs.iter().map(|d| d.join(&name)));
+                for c in cands {
+                    if c.is_file() && seen.insert(c.clone()) {
+                        out.push(c.clone());
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Refuses `out` when it names an input of the project (through a
+    /// symbolic or hard link too): the manifest, a source or a file it
+    /// includes, a source file the elaboration read (`graph`), a diagram, an
+    /// interface file, or one of `extra` (a waveform).
+    pub fn guard_output(&self, verb: &str, out: &Path, graph: Option<&ImplGraph>, extra: &[PathBuf]) -> Result<(), String> {
+        let mut inputs = self.inputs()?;
+        if let Some(g) = graph {
+            inputs.extend(g.files.keys().map(|f| self.root.join(f)));
+        }
+        inputs.extend(extra.iter().cloned());
+        match inputs.iter().find(|i| same_file(i, out)) {
+            Some(input) => Err(format!(
+                "circus {verb}: --out {} is the input {}; inputs are never overwritten, so write the {} elsewhere",
+                out.display(),
+                input.display(),
+                if verb == "view" { "page" } else { "report" }
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Every diagram page for `check` and `view`. Each `[diagrams] paths`
+    /// pattern must match a file, and at least one page must carry Circus
+    /// data: a project with no diagram to compare is an error, not a clean
+    /// report.
+    pub fn intent_diagrams(&self) -> Result<Vec<Page>, String> {
+        let globs = &self.manifest.diagrams.paths;
+        for g in globs {
+            if self.expand(std::slice::from_ref(g))?.is_empty() {
+                return Err(format!(
+                    "{}: [diagrams] paths: \"{g}\" matches no file under {}",
+                    self.manifest.path.display(),
+                    self.root.display()
+                ));
+            }
+        }
+        let pages = self.diagrams().map_err(|e| e.join("\n"))?;
+        if pages.is_empty() {
+            let list: Vec<String> = globs.iter().map(|g| format!("\"{g}\"")).collect();
+            return Err(format!(
+                "{}: no diagram page with Circus data in [diagrams] paths {}; a page needs module and level data",
+                self.manifest.path.display(),
+                if list.is_empty() { "(none)".to_string() } else { list.join(", ") }
+            ));
+        }
+        Ok(pages)
     }
 
     /// Loads every diagram page, sorted by file then page.
@@ -95,6 +171,38 @@ impl Project {
             texts.push((rel, text));
         }
         InterfaceSet::parse(texts.iter().map(|(p, t)| (p.as_str(), t.as_str())))
+    }
+}
+
+/// The names in `` `include "name" `` and `` `include <name> `` directives.
+fn include_names(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("`include") {
+        let rest = text[at + "`include".len()..].trim_start();
+        let close = match rest.chars().next() {
+            Some('"') => '"',
+            Some('<') => '>',
+            _ => continue,
+        };
+        if let Some(end) = rest[1..].find(close) {
+            out.push(rest[1..1 + end].to_string());
+        }
+    }
+    out
+}
+
+/// True when `a` and `b` name the same existing file, through links too.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ma.dev() == mb.dev() && ma.ino() == mb.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (ma, mb);
+        matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
     }
 }
 

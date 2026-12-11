@@ -40,19 +40,21 @@ pub struct Args {
 
 /// Runs the verb on the arguments after `view`.
 pub fn run(args: Args) -> Result<i32, String> {
+    let project = Project::load(&args.manifest)?;
+    let waves: Vec<PathBuf> = args.wave.iter().cloned().collect();
     if let Some(out) = &args.out {
-        let mut inputs = Project::load(&args.manifest)?.inputs()?;
-        inputs.extend(args.wave.iter().cloned());
-        if let Some(input) = inputs.iter().find(|i| same_file(i, out)) {
-            return Err(format!("circus view: --out {} is the input {}; write the page elsewhere", out.display(), input.display()));
-        }
+        project.guard_output("view", out, None, &waves)?;
+    }
+    let (mut bundle, graph) = bundle(&project)?;
+    if let Some(out) = &args.out {
+        // The elaboration names every file it read, `include`d ones too.
+        project.guard_output("view", out, Some(&graph), &waves)?;
     }
     let dist = dist_dir()?;
     let template = read_text(&dist.join("template.html"))?;
     let wasm = read_bytes(&dist.join("circus_wasm_bg.wasm"))?;
     let glue = read_bytes(&dist.join("circus_wasm.js"))?;
 
-    let mut bundle = bundle(&args.manifest)?;
     if let Some(name) = &args.diagram {
         select_diagram(&mut bundle, name)?;
     }
@@ -80,21 +82,6 @@ pub fn run(args: Args) -> Result<i32, String> {
         }
     }
     Ok(0)
-}
-
-/// True when `a` and `b` name the same existing file, through links too.
-fn same_file(a: &Path, b: &Path) -> bool {
-    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        ma.dev() == mb.dev() && ma.ino() == mb.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (ma, mb);
-        matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
-    }
 }
 
 /// The directory holding the built page template and engine.
@@ -193,22 +180,23 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The view bundle (`circus-view/1`): graph, diagrams, check result and manifest.
-fn bundle(manifest: &Path) -> Result<serde_json::Value, String> {
-    let project = Project::load(manifest)?;
-    let pages = project.diagrams().map_err(|e| e.join("\n"))?;
+/// The view bundle (`circus-view/1`): graph, diagrams, check result and
+/// manifest; and the graph, whose files the output must not overwrite.
+fn bundle(project: &Project) -> Result<(serde_json::Value, circus_core::graph::ImplGraph), String> {
+    let pages = project.intent_diagrams()?;
     let ifaces = project.interfaces().map_err(|e| e.join("\n"))?;
     let graph = project.graph()?;
     let check = circus_core::check::check(&pages, &graph, &ifaces);
     let diagrams = circus_core::diagram::Diagrams { pages, ..Default::default() };
     let json = |v: Result<serde_json::Value, serde_json::Error>| v.map_err(|e| e.to_string());
-    Ok(serde_json::json!({
+    let bundle = serde_json::json!({
         "schema": "circus-view/1",
         "graph": json(serde_json::to_value(&graph))?,
         "diagrams": json(serde_json::to_value(&diagrams))?,
         "check": json(serde_json::to_value(&check))?,
         "manifest": { "top": project.top() },
-    }))
+    });
+    Ok((bundle, graph))
 }
 
 #[cfg(test)]

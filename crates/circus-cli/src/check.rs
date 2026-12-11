@@ -1,6 +1,7 @@
 //! `circus check circus.toml [--diagram NAME] [--format text|json] [--out FILE]`:
 //! compare the diagrams with the RTL. Exit status 1 when there is a finding,
-//! 0 when there is none, 2 on input errors.
+//! 0 when there is none, 2 on input errors. `--out` never overwrites an
+//! input of the project.
 
 use crate::elab_adapter::{select, Project};
 use std::path::PathBuf;
@@ -22,9 +23,16 @@ pub struct Args {
 
 pub fn run(args: Args) -> Result<i32, String> {
     let project = Project::load(&args.manifest)?;
-    let pages = project.diagrams().map_err(|e| e.join("\n"))?;
+    if let Some(out) = &args.out {
+        project.guard_output("check", out, None, &[])?;
+    }
+    let pages = project.intent_diagrams()?;
     let ifaces = project.interfaces().map_err(|e| e.join("\n"))?;
     let graph = project.graph()?;
+    if let Some(out) = &args.out {
+        // The elaboration names every file it read, `include`d ones too.
+        project.guard_output("check", out, Some(&graph), &[])?;
+    }
     let mut report = circus_core::check::check(&pages, &graph, &ifaces);
     if let Some(name) = &args.diagram {
         let keys: Vec<String> = select(&pages, Some(name))?.iter().map(|p| p.key()).collect();
