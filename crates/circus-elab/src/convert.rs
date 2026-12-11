@@ -1,0 +1,1582 @@
+//! Converts slang's elaborated AST JSON (`slang --ast-json
+//! --ast-json-source-info`, slang 12) into the implementation graph.
+//!
+//! What it recognises:
+//! - Ports, nets and variables with widths from their types (packed arrays,
+//!   integer types, enums, packed structs and unions, typedefs). A width of
+//!   0 means the type could not be sized.
+//! - Registers: an `always_ff`, or an `always` whose event list has an edge.
+//!   With several edge events, a top-level `if` that tests one of them
+//!   (`rst`, `!rst_n`, `~rst_n`, `rst_n == 0`) makes it an asynchronous
+//!   reset; the remaining edge is the clock. With one edge event, a
+//!   top-level `if` testing a one-bit signal whose name contains `rst` or
+//!   `reset`, whose taken side assigns only constants, is a synchronous
+//!   reset. Polarity comes from the test, the reset value from the constant
+//!   assigned in the reset branch.
+//! - Assignments from continuous assigns, net initialisers, procedural blocks
+//!   and interface instance port connections. Conditions come from `if`,
+//!   `case` (an `eq` per item, `or` over several items; `default` is the
+//!   `or` of all items, not taken) and a `?:` at the top of a right-hand
+//!   side, which splits into one assignment per side. `casez`/`casex` item
+//!   matches, loops and other statements become opaque conditions.
+//! - Struct member selects become bit ranges of the struct signal.
+//! - Instances with one connection per port. Interface ports are flattened
+//!   into `<port>.<signal>` ports (direction from the modport; `inout` for a
+//!   generic interface port), connected to `<instance>.<signal>` in the
+//!   parent. An interface instance contributes `<instance>.<signal>` signals
+//!   and its own assignments to the module that instantiates it.
+//! - Generate blocks prefix names with `<block>.` or `<block>[<index>].`.
+//!
+//! Known limitations:
+//! - A module appears once. When it is elaborated with different parameters,
+//!   the first elaboration in depth-first instance order is used.
+//! - Expressions outside the `Expr` ops (`/`, `%`, `**`, `===`, calls,
+//!   `$signed`, dynamic part-selects, ...) are `opaque` with their sources.
+//!   Signedness is not recorded.
+//! - Writes with a dynamic index (`mem[addr] <= d`) target the whole signal
+//!   and have an opaque right-hand side naming the index sources.
+//! - Assignments to procedural-local (automatic) variables are left out.
+//! - Instance arrays, interface arrays and top-level interface ports are not
+//!   expanded. `initial` and `final` blocks are not hardware and are skipped.
+
+use crate::Error;
+use circus_core::graph::{
+    AssignKind, Assignment, Condition, Connection, Direction, Edge, Expr, ImplGraph, Instance, Level, Module,
+    OpaqueTag, Op, Port, Register, Reset, ResetKind, Signal, Source, SCHEMA,
+};
+use serde_json::Value as J;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
+
+pub fn convert(ast: &J, top: &str, mut files: BTreeMap<String, String>, root: &Path) -> Result<ImplGraph, Error> {
+    let design = ast.get("design").unwrap_or(ast);
+    // Every file a source range names, including `include`d ones.
+    let mut named = BTreeSet::new();
+    collect_files(ast, &mut named);
+    for f in named {
+        if !files.contains_key(&f) {
+            let p = root.join(&f);
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                files.insert(f, text);
+            }
+        }
+    }
+    let mut index = HashMap::new();
+    index_symbols(ast, &mut index);
+    let lines = files.iter().map(|(k, v)| (k.clone(), line_starts(v))).collect();
+    let mut cx = Cx {
+        index,
+        files: &files,
+        lines,
+        modules: BTreeMap::new(),
+    };
+    let top_inst = design
+        .get("members")
+        .and_then(J::as_array)
+        .into_iter()
+        .flatten()
+        .find(|m| kind(m) == "Instance" && m.get("name").and_then(J::as_str) == Some(top))
+        .ok_or_else(|| Error::Ast(format!("no top instance named `{top}`")))?;
+    cx.instance_body(top_inst, &HashMap::new())?;
+    let modules = std::mem::take(&mut cx.modules);
+    Ok(ImplGraph {
+        schema: SCHEMA.to_string(),
+        top: top.to_string(),
+        files,
+        modules,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// JSON helpers
+
+fn kind(v: &J) -> &str {
+    v.get("kind").and_then(J::as_str).unwrap_or("")
+}
+
+fn name(v: &J) -> &str {
+    v.get("name").and_then(J::as_str).unwrap_or("")
+}
+
+fn s<'a>(v: &'a J, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(J::as_str)
+}
+
+fn arr<'a>(v: &'a J, key: &str) -> &'a [J] {
+    v.get(key).and_then(J::as_array).map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// Splits slang's `"<addr> <name>"` symbol reference.
+fn sym_ref(v: &str) -> Option<(u64, &str)> {
+    let (a, n) = v.split_once(' ').unwrap_or((v, ""));
+    a.parse().ok().map(|a| (a, n))
+}
+
+fn index_symbols<'a>(v: &'a J, index: &mut HashMap<u64, &'a J>) {
+    match v {
+        J::Object(o) => {
+            if let Some(a) = o.get("addr").and_then(J::as_u64) {
+                index.entry(a).or_insert(v);
+            }
+            for x in o.values() {
+                index_symbols(x, index);
+            }
+        }
+        J::Array(a) => a.iter().for_each(|x| index_symbols(x, index)),
+        _ => {}
+    }
+}
+
+fn collect_files(v: &J, out: &mut BTreeSet<String>) {
+    match v {
+        J::Object(o) => {
+            for (k, x) in o {
+                if matches!(k.as_str(), "source_file" | "source_file_start" | "source_file_end") {
+                    if let Some(f) = x.as_str() {
+                        out.insert(f.to_string());
+                    }
+                } else {
+                    collect_files(x, out);
+                }
+            }
+        }
+        J::Array(a) => a.iter().for_each(|x| collect_files(x, out)),
+        _ => {}
+    }
+}
+
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut v = vec![0];
+    v.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+    v
+}
+
+fn parse_int(v: &str) -> Option<i64> {
+    let v = v.trim();
+    if let Ok(i) = v.parse() {
+        return Some(i);
+    }
+    // Sized or based literal: 8'd3, 'h1f, 32'sd5.
+    let (_, rest) = v.split_once('\'')?;
+    let rest = rest.trim_start_matches(['s', 'S']);
+    let (radix, digits) = match rest.chars().next()? {
+        'd' | 'D' => (10, &rest[1..]),
+        'h' | 'H' => (16, &rest[1..]),
+        'b' | 'B' => (2, &rest[1..]),
+        'o' | 'O' => (8, &rest[1..]),
+        _ => return None,
+    };
+    i64::from_str_radix(&digits.replace('_', ""), radix).ok()
+}
+
+/// The size of a sized literal (`8'hA5` → 8).
+fn literal_size(v: &str) -> Option<u32> {
+    let (size, rest) = v.trim().split_once('\'')?;
+    if rest.is_empty() {
+        return None;
+    }
+    size.trim().parse().ok()
+}
+
+fn is_sized_literal(v: &str) -> bool {
+    let v = v.trim();
+    let Some((size, rest)) = v.split_once('\'') else {
+        return false;
+    };
+    let rest = rest.trim_start_matches(['s', 'S']);
+    !size.is_empty()
+        && size.chars().all(|c| c.is_ascii_digit())
+        && rest.len() > 1
+        && "dDhHbBoO".contains(&rest[..1])
+        && rest[1..].chars().all(|c| c.is_ascii_hexdigit() || "_xXzZ?".contains(c))
+}
+
+fn bin(op: Op, a: Expr, b: Expr) -> Expr {
+    Expr::Op { op, args: vec![a, b] }
+}
+
+fn un(op: Op, a: Expr) -> Expr {
+    Expr::Op { op, args: vec![a] }
+}
+
+fn konst(v: impl Into<String>) -> Expr {
+    Expr::Const { value: v.into() }
+}
+
+fn opaque(text: impl Into<String>, sources: Vec<String>) -> Expr {
+    Expr::Opaque {
+        op: OpaqueTag::Opaque,
+        text: text.into(),
+        sources,
+    }
+}
+
+/// Every signal an expression reads, sorted and deduplicated.
+fn expr_sources(e: &Expr, out: &mut BTreeSet<String>) {
+    match e {
+        Expr::Sig { sig, .. } => {
+            out.insert(sig.clone());
+        }
+        Expr::Const { .. } => {}
+        Expr::Opaque { sources, .. } => out.extend(sources.iter().cloned()),
+        Expr::Op { args, .. } => args.iter().for_each(|a| expr_sources(a, out)),
+    }
+}
+
+fn sources_of<'e>(exprs: impl IntoIterator<Item = &'e Expr>) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for e in exprs {
+        expr_sources(e, &mut out);
+    }
+    out.into_iter().collect()
+}
+
+// ---------------------------------------------------------------------------
+// Design walk
+
+struct Cx<'a> {
+    index: HashMap<u64, &'a J>,
+    files: &'a BTreeMap<String, String>,
+    lines: HashMap<String, Vec<usize>>,
+    modules: BTreeMap<String, Module>,
+}
+
+/// The interface instance and modport a parent connects to an interface port.
+#[derive(Clone, Copy)]
+struct IfaceConn {
+    instance: u64,
+    modport: Option<u64>,
+}
+
+/// Names visible in one module body.
+#[derive(Default, Clone)]
+struct Scope {
+    /// Symbol address → module-local signal name.
+    names: HashMap<u64, String>,
+    /// Every local signal name.
+    locals: HashSet<String>,
+    /// Interface instance address → local prefix (`s`, or a port name).
+    ifaces: HashMap<u64, String>,
+    /// Local name → declared type string.
+    types: HashMap<String, String>,
+}
+
+/// A raw assignment from a statement walk.
+struct Raw<'a> {
+    target: String,
+    bits: Option<[u32; 2]>,
+    rhs: Expr,
+    conditions: Vec<Condition>,
+    reset: bool,
+    /// The node whose text and lines the assignment reports.
+    at: &'a J,
+    /// Statement text, when it differs from `at`'s text.
+    text: Option<String>,
+}
+
+impl<'a> Cx<'a> {
+    fn lookup(&self, r: &str) -> Option<&'a J> {
+        sym_ref(r).and_then(|(a, _)| self.index.get(&a).copied())
+    }
+
+    fn body_of(&self, inst: &'a J) -> Option<&'a J> {
+        match inst.get("body")? {
+            J::String(r) => self.lookup(r),
+            b => Some(b),
+        }
+    }
+
+    fn definition_kind(&self, body: &J) -> &'a str {
+        s(body, "definition")
+            .and_then(|r| self.lookup(r))
+            .and_then(|d| s(d, "definitionKind"))
+            .unwrap_or("Module")
+    }
+
+    fn definition_name<'b>(&self, body: &'b J) -> &'b str {
+        s(body, "definition")
+            .and_then(|r| sym_ref(r))
+            .map(|(_, n)| n)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| name(body))
+    }
+
+    // ----- source text
+
+    fn text(&self, n: &J) -> Option<String> {
+        let f = s(n, "source_file_start")?;
+        if s(n, "source_file_end") != Some(f) {
+            return None;
+        }
+        let pos = |l: &str, c: &str| -> Option<usize> {
+            let l = n.get(l)?.as_u64()? as usize;
+            let c = n.get(c)?.as_u64()? as usize;
+            Some(self.lines.get(f)?.get(l.checked_sub(1)?)? + c.checked_sub(1)?)
+        };
+        let a = pos("source_line_start", "source_column_start")?;
+        let b = pos("source_line_end", "source_column_end")?;
+        self.files.get(f)?.get(a..b).map(str::to_string)
+    }
+
+    fn line_text(&self, file: &str, line: u32) -> Option<String> {
+        let starts = self.lines.get(file)?;
+        let text = self.files.get(file)?;
+        let a = *starts.get(line.checked_sub(1)? as usize)?;
+        let b = starts.get(line as usize).copied().unwrap_or(text.len());
+        Some(text[a..b].trim().to_string())
+    }
+
+    fn range_source(&self, n: &J) -> Option<Source> {
+        Some(Source {
+            file: s(n, "source_file_start")?.to_string(),
+            line: n.get("source_line_start")?.as_u64()? as u32,
+            end_line: n.get("source_line_end").and_then(J::as_u64).map(|l| l as u32),
+        })
+    }
+
+    fn symbol_source(&self, n: &J) -> Option<Source> {
+        Some(Source {
+            file: s(n, "source_file")?.to_string(),
+            line: n.get("source_line")?.as_u64()? as u32,
+            end_line: None,
+        })
+    }
+
+    // ----- types
+
+    /// Follows typedef references to a type string.
+    fn resolve_type(&self, t: &str) -> String {
+        let mut t = t.trim().to_string();
+        for _ in 0..16 {
+            let Some((addr, _)) = sym_ref(&t).filter(|(_, n)| !n.is_empty()) else {
+                break;
+            };
+            let Some(sym) = self.index.get(&addr) else { break };
+            let next = match kind(sym) {
+                "TypeAlias" => s(sym, "target"),
+                "EnumType" => s(sym, "baseType"),
+                _ => None,
+            };
+            match next {
+                Some(n) => t = n.trim().to_string(),
+                None => break,
+            }
+        }
+        t
+    }
+
+    fn type_width(&self, t: &str) -> Option<u32> {
+        let t = self.resolve_type(t);
+        if sym_ref(&t).is_some_and(|(_, n)| !n.is_empty()) {
+            return None;
+        }
+        // Unpacked dimensions (`$[0:3]`) do not change the element width.
+        let t = t.split('$').next().unwrap_or("");
+        for (prefix, union) in [("struct packed", false), ("union packed", true)] {
+            if let Some(rest) = t.strip_prefix(prefix) {
+                let (fields, _) = struct_fields(rest)?;
+                let widths: Option<Vec<u32>> = fields.iter().map(|(ft, _)| self.type_width(ft)).collect();
+                let widths = widths?;
+                let inner = if union {
+                    widths.into_iter().max().unwrap_or(0)
+                } else {
+                    widths.into_iter().sum()
+                };
+                return Some(inner * dims_product(after_braces(rest)?)?);
+            }
+        }
+        if let Some(rest) = t.strip_prefix("enum") {
+            // enum{A=2'd0,B=2'd1}name: the size of the first value.
+            let (_, v) = rest.split_once('=')?;
+            return literal_size(v.split([',', '}']).next()?);
+        }
+        let t = t.replace(" signed", "").replace(" unsigned", "");
+        let base_len = t.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(t.len());
+        let (base, dims) = t.split_at(base_len);
+        let w = match base {
+            "logic" | "bit" | "reg" | "wire" | "tri" | "wand" | "wor" | "uwire" | "supply0" | "supply1" => 1,
+            "byte" => 8,
+            "shortint" => 16,
+            "int" | "integer" => 32,
+            "longint" | "time" => 64,
+            _ => return None,
+        };
+        Some(w * dims_product(dims.trim())?)
+    }
+
+    /// `[msb, lsb]` of a packed struct member within the whole struct.
+    fn member_bits(&self, struct_type: &str, member: &str) -> Option<[u32; 2]> {
+        let t = self.resolve_type(struct_type);
+        let rest = t.strip_prefix("struct packed")?;
+        let (fields, _) = struct_fields(rest)?;
+        let widths: Option<Vec<u32>> = fields.iter().map(|(ft, _)| self.type_width(ft)).collect();
+        let widths = widths?;
+        let total: u32 = widths.iter().sum();
+        let mut hi = total;
+        for ((_, n), w) in fields.iter().zip(widths) {
+            if n == member {
+                return Some([hi - 1, hi - w]);
+            }
+            hi -= w;
+        }
+        None
+    }
+
+    // ----- instances and modules
+
+    /// Converts the body of a module instance, once per definition.
+    fn instance_body(&mut self, inst: &'a J, iface_conns: &HashMap<String, IfaceConn>) -> Result<(), Error> {
+        let body = self
+            .body_of(inst)
+            .ok_or_else(|| Error::Ast(format!("instance `{}` has no body", name(inst))))?;
+        let def = self.definition_name(body).to_string();
+        if self.modules.contains_key(&def) {
+            return Ok(());
+        }
+        // Reserve the name so recursive instances stop here.
+        self.modules.insert(def.clone(), empty_module(None));
+        let mut module = empty_module(self.symbol_source(body));
+        let mut scope = Scope::default();
+        let members = arr(body, "members");
+        self.declare(members, "", false, iface_conns, &mut scope, &mut module);
+        let mut children = Vec::new();
+        self.behave(members, "", &scope, &mut module, &mut children);
+        for (i, a) in module.assignments.iter_mut().enumerate() {
+            a.id = format!("{def}#{}", i + 1);
+        }
+        self.modules.insert(def, module);
+        for (child, conns) in children {
+            self.instance_body(child, &conns)?;
+        }
+        Ok(())
+    }
+
+    fn signal(&self, scope: &mut Scope, module: &mut Module, local: String, sym: &J) {
+        let t = s(sym, "type").unwrap_or("");
+        if let Some(a) = sym.get("addr").and_then(J::as_u64) {
+            scope.names.insert(a, local.clone());
+        }
+        if scope.locals.insert(local.clone()) {
+            scope.types.insert(local.clone(), t.to_string());
+            module.signals.push(Signal {
+                name: local,
+                width: self.type_width(t).unwrap_or(0),
+                source: self.symbol_source(sym),
+            });
+        }
+    }
+
+    /// First pass: names, ports and signals.
+    fn declare(
+        &self,
+        members: &'a [J],
+        prefix: &str,
+        in_iface: bool,
+        iface_conns: &HashMap<String, IfaceConn>,
+        scope: &mut Scope,
+        module: &mut Module,
+    ) {
+        for m in members {
+            match kind(m) {
+                "Port" if !in_iface && prefix.is_empty() => {
+                    let local = name(m).to_string();
+                    let t = s(m, "type").unwrap_or("");
+                    if let Some((a, _)) = s(m, "internalSymbol").and_then(sym_ref) {
+                        scope.names.insert(a, local.clone());
+                    }
+                    scope.locals.insert(local.clone());
+                    scope.types.insert(local.clone(), t.to_string());
+                    module.ports.push(Port {
+                        name: local,
+                        dir: direction(s(m, "direction")),
+                        width: self.type_width(t).unwrap_or(0),
+                        source: self.symbol_source(m),
+                    });
+                }
+                "Net" | "Variable" => {
+                    let a = m.get("addr").and_then(J::as_u64);
+                    if a.is_some_and(|a| scope.names.contains_key(&a)) {
+                        continue; // a port's internal symbol
+                    }
+                    self.signal(scope, module, format!("{prefix}{}", name(m)), m);
+                }
+                "InterfacePort" if prefix.is_empty() => {
+                    let port = name(m);
+                    let Some(conn) = iface_conns.get(port) else {
+                        // Not expanded: no connection to read the interface from.
+                        module.ports.push(Port {
+                            name: port.to_string(),
+                            dir: Direction::Inout,
+                            width: 0,
+                            source: self.symbol_source(m),
+                        });
+                        continue;
+                    };
+                    scope.ifaces.insert(conn.instance, port.to_string());
+                    for (sig, dir, t, addrs) in self.iface_members(*conn) {
+                        let local = format!("{port}.{sig}");
+                        for a in addrs {
+                            scope.names.entry(a).or_insert_with(|| local.clone());
+                        }
+                        scope.locals.insert(local.clone());
+                        scope.types.insert(local.clone(), t.to_string());
+                        module.ports.push(Port {
+                            name: local,
+                            dir,
+                            width: self.type_width(t).unwrap_or(0),
+                            source: self.symbol_source(m),
+                        });
+                    }
+                }
+                "Instance" => {
+                    let Some(body) = self.body_of(m) else { continue };
+                    if self.definition_kind(body) != "Interface" {
+                        continue;
+                    }
+                    let inner = format!("{prefix}{}.", name(m));
+                    if let Some(a) = m.get("addr").and_then(J::as_u64) {
+                        scope.ifaces.insert(a, inner.trim_end_matches('.').to_string());
+                    }
+                    let im = arr(body, "members");
+                    // Interface ports become signals of the instantiating module.
+                    for p in im.iter().filter(|p| kind(p) == "Port") {
+                        let local = format!("{inner}{}", name(p));
+                        if let Some(internal) = s(p, "internalSymbol").and_then(|r| self.lookup(r)) {
+                            self.signal(scope, module, local, internal);
+                        }
+                    }
+                    self.declare(im, &inner, true, iface_conns, scope, module);
+                    for mp in im.iter().filter(|p| kind(p) == "Modport") {
+                        for mm in arr(mp, "members") {
+                            if let (Some(a), Some(internal)) =
+                                (mm.get("addr").and_then(J::as_u64), s(mm, "internalSymbol").and_then(sym_ref))
+                            {
+                                if let Some(n) = scope.names.get(&internal.0).cloned() {
+                                    scope.names.insert(a, n);
+                                }
+                            }
+                        }
+                    }
+                }
+                "GenerateBlock" => {
+                    if m.get("isUninstantiated").and_then(J::as_bool) == Some(true) {
+                        continue;
+                    }
+                    let inner = if name(m).is_empty() {
+                        prefix.to_string()
+                    } else {
+                        format!("{prefix}{}.", name(m))
+                    };
+                    self.declare(arr(m, "members"), &inner, in_iface, iface_conns, scope, module);
+                }
+                "GenerateBlockArray" => {
+                    for (blk, inner) in self.generate_array(m, prefix) {
+                        self.declare(arr(blk, "members"), &inner, in_iface, iface_conns, scope, module);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The members of a generate loop with their name prefixes.
+    fn generate_array(&self, m: &'a J, prefix: &str) -> Vec<(&'a J, String)> {
+        let var = s(m, "loopVariable").and_then(sym_ref).map(|(_, n)| n).unwrap_or("");
+        let mut out = Vec::new();
+        for blk in arr(m, "members").iter().filter(|b| kind(b) == "GenerateBlock") {
+            if blk.get("isUninstantiated").and_then(J::as_bool) == Some(true) {
+                continue;
+            }
+            let idx = arr(blk, "members")
+                .iter()
+                .find(|p| kind(p) == "Parameter" && name(p) == var)
+                .and_then(|p| s(p, "value"))
+                .map(str::to_string)
+                .or_else(|| blk.get("constructIndex").map(|v| v.to_string()))
+                .unwrap_or_default();
+            out.push((blk, format!("{prefix}{}[{idx}].", name(m))));
+        }
+        out
+    }
+
+    /// Signals an interface connection exposes: name, direction, type and the
+    /// symbol addresses that refer to it.
+    fn iface_members(&self, conn: IfaceConn) -> Vec<(&'a str, Direction, &'a str, Vec<u64>)> {
+        let mut out = Vec::new();
+        if let Some(mp) = conn.modport.and_then(|a| self.index.get(&a).copied()) {
+            for mm in arr(mp, "members").iter().filter(|x| kind(x) == "ModportPort") {
+                let mut addrs: Vec<u64> = mm.get("addr").and_then(J::as_u64).into_iter().collect();
+                addrs.extend(s(mm, "internalSymbol").and_then(sym_ref).map(|(a, _)| a));
+                out.push((name(mm), direction(s(mm, "direction")), s(mm, "type").unwrap_or(""), addrs));
+            }
+            return out;
+        }
+        let Some(inst) = self.index.get(&conn.instance).copied() else {
+            return out;
+        };
+        let Some(body) = self.body_of(inst) else { return out };
+        let members = arr(body, "members");
+        let port_internal: HashSet<u64> = members
+            .iter()
+            .filter(|p| kind(p) == "Port")
+            .filter_map(|p| s(p, "internalSymbol").and_then(sym_ref).map(|(a, _)| a))
+            .collect();
+        for v in members.iter().filter(|v| matches!(kind(v), "Net" | "Variable")) {
+            let a = v.get("addr").and_then(J::as_u64);
+            if a.is_some_and(|a| port_internal.contains(&a)) {
+                continue;
+            }
+            out.push((name(v), Direction::Inout, s(v, "type").unwrap_or(""), a.into_iter().collect()));
+        }
+        out
+    }
+
+    /// Second pass: assignments, registers and instances.
+    #[allow(clippy::type_complexity)]
+    fn behave(
+        &self,
+        members: &'a [J],
+        prefix: &str,
+        scope: &Scope,
+        module: &mut Module,
+        children: &mut Vec<(&'a J, HashMap<String, IfaceConn>)>,
+    ) {
+        for m in members {
+            match kind(m) {
+                "ContinuousAssign" => {
+                    let Some(a) = m.get("assignment") else { continue };
+                    let text = self.text(a).map(|t| format!("{t};"));
+                    let mut raws = Vec::new();
+                    self.emit_assign(a, a, text, &[], false, scope, &mut raws);
+                    self.push_raws(raws, AssignKind::Comb, module);
+                }
+                "Net" => {
+                    let Some(init) = m.get("initializer") else { continue };
+                    let Some(target) = m.get("addr").and_then(J::as_u64).and_then(|a| scope.names.get(&a)) else {
+                        continue;
+                    };
+                    let source = self.symbol_source(m);
+                    let text = source.as_ref().and_then(|s| self.line_text(&s.file, s.line));
+                    let raw = Raw {
+                        target: target.clone(),
+                        bits: None,
+                        rhs: self.expr(init, scope),
+                        conditions: vec![],
+                        reset: false,
+                        at: init,
+                        text,
+                    };
+                    let mut a = self.finish(raw, AssignKind::Comb);
+                    a.source = source;
+                    module.assignments.push(a);
+                }
+                "ProceduralBlock" => self.procedural(m, scope, module),
+                "Instance" => {
+                    let Some(body) = self.body_of(m) else { continue };
+                    if self.definition_kind(body) == "Interface" {
+                        self.iface_instance(m, body, prefix, scope, module, children);
+                    } else {
+                        let (inst, conns) = self.module_instance(m, body, prefix, scope);
+                        module.instances.push(inst);
+                        children.push((m, conns));
+                    }
+                }
+                "GenerateBlock" => {
+                    if m.get("isUninstantiated").and_then(J::as_bool) == Some(true) {
+                        continue;
+                    }
+                    let inner = if name(m).is_empty() {
+                        prefix.to_string()
+                    } else {
+                        format!("{prefix}{}.", name(m))
+                    };
+                    self.behave(arr(m, "members"), &inner, scope, module, children);
+                }
+                "GenerateBlockArray" => {
+                    for (blk, inner) in self.generate_array(m, prefix) {
+                        self.behave(arr(blk, "members"), &inner, scope, module, children);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn iface_instance(
+        &self,
+        m: &'a J,
+        body: &'a J,
+        prefix: &str,
+        scope: &Scope,
+        module: &mut Module,
+        children: &mut Vec<(&'a J, HashMap<String, IfaceConn>)>,
+    ) {
+        let inner = format!("{prefix}{}.", name(m));
+        let source = self.symbol_source(m);
+        let text = source.as_ref().and_then(|s| self.line_text(&s.file, s.line));
+        // slang shares one body between identical interface instances, so
+        // rebind the body's symbols to this instance's names.
+        let mut own = scope.clone();
+        for v in arr(body, "members") {
+            let local = match kind(v) {
+                "Net" | "Variable" => format!("{inner}{}", name(v)),
+                _ => continue,
+            };
+            if let Some(a) = v.get("addr").and_then(J::as_u64) {
+                own.names.insert(a, local);
+            }
+        }
+        let scope = &own;
+        // Port connections of an interface instance drive its port signals.
+        for c in arr(m, "connections") {
+            let (Some(port), Some(e)) = (c.get("port"), c.get("expr")) else { continue };
+            let e = if kind(e) == "Assignment" { e.get("left").unwrap_or(e) } else { e };
+            let raw = Raw {
+                target: format!("{inner}{}", name(port)),
+                bits: None,
+                rhs: self.expr(e, scope),
+                conditions: vec![],
+                reset: false,
+                at: e,
+                text: text.clone(),
+            };
+            let mut a = self.finish(raw, AssignKind::Comb);
+            a.source = source.clone();
+            module.assignments.push(a);
+        }
+        self.behave(arr(body, "members"), &inner, scope, module, children);
+    }
+
+    fn module_instance(
+        &self,
+        m: &'a J,
+        body: &'a J,
+        prefix: &str,
+        scope: &Scope,
+    ) -> (Instance, HashMap<String, IfaceConn>) {
+        let mut conns = HashMap::new();
+        let mut connections = Vec::new();
+        for c in arr(m, "connections") {
+            let Some(port) = c.get("port") else { continue };
+            if kind(port) == "InterfacePort" {
+                let Some((inst_addr, inst_name)) = s(c, "ifaceInstance").and_then(sym_ref) else {
+                    continue;
+                };
+                let conn = IfaceConn {
+                    instance: inst_addr,
+                    modport: s(c, "modport").and_then(sym_ref).map(|(a, _)| a),
+                };
+                conns.insert(name(port).to_string(), conn);
+                let local = scope.ifaces.get(&inst_addr).cloned().unwrap_or_else(|| inst_name.to_string());
+                for (sig, _, _, _) in self.iface_members(conn) {
+                    let parent = format!("{local}.{sig}");
+                    connections.push(Connection {
+                        port: format!("{}.{sig}", name(port)),
+                        expr: Some(Expr::Sig {
+                            sig: parent.clone(),
+                            bits: None,
+                        }),
+                        sources: vec![parent],
+                    });
+                }
+                continue;
+            }
+            let expr = c.get("expr").map(|e| {
+                let e = if kind(e) == "Assignment" { e.get("left").unwrap_or(e) } else { e };
+                self.expr(e, scope)
+            });
+            let sources = expr.as_ref().map(|e| sources_of([e])).unwrap_or_default();
+            connections.push(Connection {
+                port: name(port).to_string(),
+                expr,
+                sources,
+            });
+        }
+        let inst = Instance {
+            name: format!("{prefix}{}", name(m)),
+            module: self.definition_name(body).to_string(),
+            connections,
+            source: self.symbol_source(m),
+        };
+        (inst, conns)
+    }
+
+    // ----- procedural blocks and registers
+
+    fn procedural(&self, pb: &'a J, scope: &Scope, module: &mut Module) {
+        let pk = s(pb, "procedureKind").unwrap_or("");
+        if matches!(pk, "Initial" | "Final") {
+            return;
+        }
+        let Some(body) = pb.get("body") else { return };
+        let (events, stmt) = if kind(body) == "Timed" {
+            (self.events(body.get("timing")), body.get("stmt"))
+        } else {
+            (vec![], Some(body))
+        };
+        let Some(stmt) = stmt else { return };
+        let edges: Vec<(String, Edge)> = events
+            .into_iter()
+            .filter_map(|(e, edge)| Some((self.local_sig(e, scope)?, edge?)))
+            .collect();
+        if edges.is_empty() || matches!(pk, "AlwaysComb" | "AlwaysLatch") {
+            let mut raws = Vec::new();
+            self.walk(stmt, &[], false, scope, &mut raws);
+            self.push_raws(raws, AssignKind::Comb, module);
+            return;
+        }
+
+        // Clocked: look for a reset branch at the top of the block.
+        let top = unwrap_single(stmt);
+        let mut reset: Option<(String, Level, ResetKind)> = None;
+        if kind(top) == "Conditional" {
+            if let Some(cond) = cond_expr(top) {
+                if let Some((sig, level)) = self.reset_test(cond, scope) {
+                    if edges.len() > 1 && edges.iter().any(|(n, _)| *n == sig) {
+                        reset = Some((sig, level, ResetKind::Async));
+                    } else if edges.len() == 1 && self.sync_reset_like(&sig, top, scope) {
+                        reset = Some((sig, level, ResetKind::Sync));
+                    }
+                }
+            }
+        }
+        let mut raws = Vec::new();
+        match (&reset, kind(top)) {
+            (Some(_), "Conditional") => {
+                let c = self.expr(cond_expr(top).unwrap_or(&J::Null), scope);
+                if let Some(t) = top.get("ifTrue") {
+                    self.walk(t, &[cond(c.clone(), true)], true, scope, &mut raws);
+                }
+                if let Some(f) = top.get("ifFalse") {
+                    self.walk(f, &[cond(c, false)], false, scope, &mut raws);
+                }
+            }
+            _ => self.walk(stmt, &[], false, scope, &mut raws),
+        }
+        let clock = edges
+            .iter()
+            .find(|(n, _)| reset.as_ref().is_none_or(|r| r.0 != *n))
+            .or(edges.first())
+            .cloned();
+        let Some((clock, edge)) = clock else { return };
+        // One register per target, in first-assignment order.
+        let mut order: Vec<String> = Vec::new();
+        for r in &raws {
+            if !order.contains(&r.target) {
+                order.push(r.target.clone());
+            }
+        }
+        for target in order {
+            if module.registers.iter().any(|r| r.signal == target) {
+                continue;
+            }
+            let reset_value = raws
+                .iter()
+                .filter(|r| r.reset && r.target == target && r.bits.is_none())
+                .last()
+                .and_then(|r| match &r.rhs {
+                    Expr::Const { value } => Some(value.clone()),
+                    _ => None,
+                });
+            let in_reset = raws.iter().any(|r| r.reset && r.target == target);
+            module.registers.push(Register {
+                signal: target.clone(),
+                clock: clock.clone(),
+                edge,
+                reset: reset.as_ref().filter(|_| in_reset).map(|(sig, level, k)| Reset {
+                    signal: sig.clone(),
+                    active: *level,
+                    kind: *k,
+                    value: reset_value,
+                }),
+                source: self.symbol_source(pb),
+            });
+        }
+        self.push_raws(raws, AssignKind::Seq, module);
+    }
+
+    fn events(&self, timing: Option<&'a J>) -> Vec<(&'a J, Option<Edge>)> {
+        let Some(t) = timing else { return vec![] };
+        let one = |ev: &'a J| -> Option<(&'a J, Option<Edge>)> {
+            if kind(ev) != "SignalEvent" {
+                return None;
+            }
+            let edge = match s(ev, "edge") {
+                Some("PosEdge") => Some(Edge::Pos),
+                Some("NegEdge") => Some(Edge::Neg),
+                _ => None,
+            };
+            Some((ev.get("expr")?, edge))
+        };
+        match kind(t) {
+            "EventList" => arr(t, "events").iter().filter_map(one).collect(),
+            _ => one(t).into_iter().collect(),
+        }
+    }
+
+    fn local_sig(&self, e: &J, scope: &Scope) -> Option<String> {
+        match self.expr(e, scope) {
+            Expr::Sig { sig, bits: None } => Some(sig),
+            _ => None,
+        }
+    }
+
+    /// `rst` → high, `!rst_n` / `~rst_n` / `rst_n == 0` → low.
+    fn reset_test(&self, c: &J, scope: &Scope) -> Option<(String, Level)> {
+        let c = strip_conv(c);
+        match kind(c) {
+            "NamedValue" | "HierarchicalValue" => Some((self.local_sig(c, scope)?, Level::High)),
+            "UnaryOp" if matches!(s(c, "op"), Some("LogicalNot" | "BitwiseNot")) => {
+                let (sig, l) = self.reset_test(c.get("operand")?, scope)?;
+                Some((sig, flip(l)))
+            }
+            "BinaryOp" if matches!(s(c, "op"), Some("Equality" | "Inequality" | "CaseEquality" | "CaseInequality")) => {
+                let (l, r) = (c.get("left")?, c.get("right")?);
+                let (sig_side, val) = match (self.local_sig(strip_conv(l), scope), self.local_sig(strip_conv(r), scope)) {
+                    (Some(sig), None) => (sig, r),
+                    (None, Some(sig)) => (sig, l),
+                    _ => return None,
+                };
+                let v = parse_int(&self.const_text(val)?)?;
+                let level = match v {
+                    0 => Level::Low,
+                    1 => Level::High,
+                    _ => return None,
+                };
+                let eq = matches!(s(c, "op"), Some("Equality" | "CaseEquality"));
+                Some((sig_side, if eq { level } else { flip(level) }))
+            }
+            _ => None,
+        }
+    }
+
+    fn sync_reset_like(&self, sig: &str, top: &'a J, scope: &Scope) -> bool {
+        let lower = sig.rsplit('.').next().unwrap_or(sig).to_ascii_lowercase();
+        if !(lower.contains("rst") || lower.contains("reset")) {
+            return false;
+        }
+        let width = scope.types.get(sig).and_then(|t| self.type_width(t));
+        if width != Some(1) {
+            return false;
+        }
+        let Some(t) = top.get("ifTrue") else { return false };
+        let mut raws = Vec::new();
+        self.walk(t, &[], true, scope, &mut raws);
+        !raws.is_empty() && raws.iter().all(|r| matches!(r.rhs, Expr::Const { .. }))
+    }
+
+    // ----- statements
+
+    fn walk(&self, st: &'a J, conds: &[Condition], reset: bool, scope: &Scope, out: &mut Vec<Raw<'a>>) {
+        match kind(st) {
+            "Block" => {
+                if let Some(b) = st.get("body") {
+                    self.walk(b, conds, reset, scope, out);
+                }
+            }
+            "List" => arr(st, "list").iter().for_each(|x| self.walk(x, conds, reset, scope, out)),
+            "Timed" => {
+                if let Some(b) = st.get("stmt") {
+                    self.walk(b, conds, reset, scope, out);
+                }
+            }
+            "ExpressionStatement" => {
+                if let Some(e) = st.get("expr").filter(|e| kind(e) == "Assignment") {
+                    self.emit_assign(e, st, self.text(st), conds, reset, scope, out);
+                }
+            }
+            "Conditional" => {
+                let c = self.expr(cond_expr(st).unwrap_or(&J::Null), scope);
+                if let Some(t) = st.get("ifTrue") {
+                    self.walk(t, &with(conds, cond(c.clone(), true)), reset, scope, out);
+                }
+                if let Some(f) = st.get("ifFalse") {
+                    self.walk(f, &with(conds, cond(c, false)), reset, scope, out);
+                }
+            }
+            "Case" => {
+                let wildcard = s(st, "condition").unwrap_or("Normal") != "Normal";
+                let sel = st.get("expr").unwrap_or(&J::Null);
+                let sel_e = self.expr(sel, scope);
+                let mut all = Vec::new();
+                for item in arr(st, "items") {
+                    let matches: Vec<Expr> = arr(item, "expressions")
+                        .iter()
+                        .map(|x| {
+                            if wildcard {
+                                let text = format!(
+                                    "{} matches {}",
+                                    self.text(sel).unwrap_or_default(),
+                                    self.text(x).unwrap_or_default()
+                                );
+                                opaque(text, sources_of([&sel_e, &self.expr(x, scope)]))
+                            } else {
+                                bin(Op::Eq, sel_e.clone(), self.expr(x, scope))
+                            }
+                        })
+                        .collect();
+                    let c = any_of(matches.clone());
+                    all.extend(matches);
+                    if let Some(b) = item.get("stmt") {
+                        self.walk(b, &with(conds, cond(c, true)), reset, scope, out);
+                    }
+                }
+                if let Some(d) = st.get("defaultCase") {
+                    if all.is_empty() {
+                        self.walk(d, conds, reset, scope, out);
+                    } else {
+                        self.walk(d, &with(conds, cond(any_of(all), false)), reset, scope, out);
+                    }
+                }
+            }
+            "Empty" | "VariableDeclaration" | "Return" | "Break" | "Continue" => {}
+            other => {
+                // Loops and anything else: keep the assignments inside, under
+                // an opaque condition naming the statement.
+                let head = match (self.text(st), st.get("body").and_then(|b| self.text(b))) {
+                    (Some(t), Some(b)) => t.split(&b).next().unwrap_or(&t).trim().to_string(),
+                    (Some(t), None) => t.lines().next().unwrap_or("").trim().to_string(),
+                    _ => other.to_string(),
+                };
+                let mut reads = BTreeSet::new();
+                for key in ["stopExpr", "count", "cond", "expr", "loopVariable"] {
+                    if let Some(x) = st.get(key) {
+                        expr_sources(&self.expr(x, scope), &mut reads);
+                    }
+                }
+                let c = cond(opaque(head, reads.into_iter().collect()), true);
+                let inner = with(conds, c);
+                if let Some(b) = st.get("body") {
+                    self.walk(b, &inner, reset, scope, out);
+                } else {
+                    let mut found = Vec::new();
+                    find_assignments(st, &mut found);
+                    for e in found {
+                        self.emit_assign(e, e, self.text(e).map(|t| format!("{t};")), &inner, reset, scope, out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// One assignment expression, split on a top-level `?:` and on a
+    /// concatenated left-hand side.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_assign(
+        &self,
+        a: &'a J,
+        at: &'a J,
+        text: Option<String>,
+        conds: &[Condition],
+        reset: bool,
+        scope: &Scope,
+        out: &mut Vec<Raw<'a>>,
+    ) {
+        let (Some(lhs), Some(rhs)) = (a.get("left"), a.get("right")) else { return };
+        self.emit_split(lhs, rhs, at, &text, conds.to_vec(), reset, scope, out);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_split(
+        &self,
+        lhs: &'a J,
+        rhs: &'a J,
+        at: &'a J,
+        text: &Option<String>,
+        conds: Vec<Condition>,
+        reset: bool,
+        scope: &Scope,
+        out: &mut Vec<Raw<'a>>,
+    ) {
+        let r = strip_conv(rhs);
+        if kind(r) == "ConditionalOp" && r.get("constant").is_none() && arr(r, "conditions").len() == 1 {
+            if let (Some(c), Some(t), Some(f)) = (cond_expr(r), r.get("left"), r.get("right")) {
+                let c = self.expr(c, scope);
+                self.emit_split(lhs, t, at, text, with(&conds, cond(c.clone(), true)), reset, scope, out);
+                self.emit_split(lhs, f, at, text, with(&conds, cond(c, false)), reset, scope, out);
+                return;
+            }
+        }
+        let rhs_e = self.expr(rhs, scope);
+        let lhs_s = strip_conv(lhs);
+        if kind(lhs_s) == "Concatenation" {
+            // `{a, b} = x`: each target gets the whole right-hand side, opaque.
+            let whole = text.clone().unwrap_or_default();
+            for op in arr(lhs_s, "operands") {
+                if let Some((target, bits, extra)) = self.target(op, scope) {
+                    let mut srcs = sources_of([&rhs_e]);
+                    srcs.extend(extra);
+                    srcs.sort();
+                    srcs.dedup();
+                    out.push(Raw {
+                        target,
+                        bits,
+                        rhs: opaque(whole.clone(), srcs),
+                        conditions: conds.clone(),
+                        reset,
+                        at,
+                        text: text.clone(),
+                    });
+                }
+            }
+            return;
+        }
+        let Some((target, bits, extra)) = self.target(lhs_s, scope) else { return };
+        let rhs_e = if extra.is_empty() {
+            rhs_e
+        } else {
+            let mut srcs = sources_of([&rhs_e]);
+            srcs.extend(extra);
+            srcs.sort();
+            srcs.dedup();
+            opaque(text.clone().unwrap_or_default(), srcs)
+        };
+        out.push(Raw {
+            target,
+            bits,
+            rhs: rhs_e,
+            conditions: conds,
+            reset,
+            at,
+            text: text.clone(),
+        });
+    }
+
+    /// The written signal, its bits, and signals a dynamic index reads.
+    fn target(&self, lhs: &J, scope: &Scope) -> Option<(String, Option<[u32; 2]>, Vec<String>)> {
+        match self.expr(lhs, scope) {
+            Expr::Sig { sig, bits } => Some((sig, bits, vec![])),
+            Expr::Op { op: Op::Index, args } => match args.as_slice() {
+                [Expr::Sig { sig, bits: None }, idx] => Some((sig.clone(), None, sources_of([idx]))),
+                _ => None,
+            },
+            Expr::Opaque { sources, .. } => {
+                // Dynamic part-select or similar: the base signal.
+                let base = self.base_signal(lhs, scope)?;
+                Some((base, None, sources))
+            }
+            _ => None,
+        }
+    }
+
+    fn base_signal(&self, e: &J, scope: &Scope) -> Option<String> {
+        let e = strip_conv(e);
+        match kind(e) {
+            "NamedValue" | "HierarchicalValue" => self.local_sig(e, scope),
+            "RangeSelect" | "ElementSelect" | "MemberAccess" => self.base_signal(e.get("value")?, scope),
+            _ => None,
+        }
+    }
+
+    fn push_raws(&self, raws: Vec<Raw<'a>>, k: AssignKind, module: &mut Module) {
+        for r in raws {
+            module.assignments.push(self.finish(r, k));
+        }
+    }
+
+    fn finish(&self, r: Raw<'a>, kind: AssignKind) -> Assignment {
+        let sources = sources_of(std::iter::once(&r.rhs).chain(r.conditions.iter().map(|c| &c.expr)));
+        let text = r.text.or_else(|| self.text(r.at)).unwrap_or_default();
+        Assignment {
+            id: String::new(),
+            target: r.target,
+            bits: r.bits,
+            kind,
+            reset: r.reset,
+            sources,
+            conditions: r.conditions,
+            rhs: r.rhs,
+            source: self.range_source(r.at),
+            text,
+        }
+    }
+
+    // ----- expressions
+
+    /// Literal text for a constant node: the source text when it is a sized
+    /// literal of the same size, otherwise slang's constant value.
+    fn const_text(&self, n: &J) -> Option<String> {
+        let c = s(n, "constant").or_else(|| {
+            let inner = strip_conv(n);
+            match kind(inner) {
+                "IntegerLiteral" | "UnbasedUnsizedIntegerLiteral" => s(inner, "value"),
+                _ => None,
+            }
+        })?;
+        if let Some(src) = self.text(n) {
+            let src = src.trim();
+            if is_sized_literal(src) && literal_size(src) == literal_size(c) {
+                return Some(src.to_string());
+            }
+        }
+        Some(c.to_string())
+    }
+
+    fn opaque_of(&self, n: &J, scope: &Scope) -> Expr {
+        let mut srcs = BTreeSet::new();
+        self.reads(n, scope, &mut srcs);
+        opaque(
+            self.text(n).unwrap_or_else(|| kind(n).to_string()),
+            srcs.into_iter().collect(),
+        )
+    }
+
+    /// Signals read anywhere under a node.
+    fn reads(&self, n: &J, scope: &Scope, out: &mut BTreeSet<String>) {
+        match n {
+            J::Object(o) => {
+                if matches!(kind(n), "NamedValue" | "HierarchicalValue") {
+                    if let Some(sig) = self.local_sig(n, scope) {
+                        out.insert(sig);
+                    }
+                    return;
+                }
+                o.values().for_each(|x| self.reads(x, scope, out));
+            }
+            J::Array(a) => a.iter().for_each(|x| self.reads(x, scope, out)),
+            _ => {}
+        }
+    }
+
+    fn expr(&self, n: &J, scope: &Scope) -> Expr {
+        if n.get("constant").is_some() {
+            if let Some(c) = self.const_text(n) {
+                return konst(c);
+            }
+        }
+        let arg = |k: &str| n.get(k).map(|x| self.expr(x, scope));
+        match kind(n) {
+            "Conversion" => n.get("operand").map(|o| self.expr(o, scope)).unwrap_or_else(|| self.opaque_of(n, scope)),
+            "IntegerLiteral" | "UnbasedUnsizedIntegerLiteral" => match self.const_text(n) {
+                Some(c) => konst(c),
+                None => self.opaque_of(n, scope),
+            },
+            "NamedValue" | "HierarchicalValue" => {
+                // A hierarchical reference (`out.valid`) is resolved by its
+                // text first: slang shares symbols between identical bodies.
+                if kind(n) == "HierarchicalValue" {
+                    if let Some(t) = self.text(n).map(|t| t.split_whitespace().collect::<String>()) {
+                        if scope.locals.contains(&t) {
+                            return Expr::Sig { sig: t, bits: None };
+                        }
+                    }
+                }
+                let r = s(n, "symbol").and_then(sym_ref);
+                if let Some(local) = r.and_then(|(a, _)| scope.names.get(&a)) {
+                    return Expr::Sig {
+                        sig: local.clone(),
+                        bits: None,
+                    };
+                }
+                let sym = r.and_then(|(a, _)| self.index.get(&a));
+                if let Some(v) = sym.filter(|s| matches!(kind(s), "EnumValue" | "Parameter")).and_then(|s| s.get("value")) {
+                    if let Some(v) = v.as_str() {
+                        return konst(v);
+                    }
+                }
+                self.opaque_of(n, scope)
+            }
+            "UnaryOp" => {
+                let Some(a) = arg("operand") else { return self.opaque_of(n, scope) };
+                match s(n, "op").unwrap_or("") {
+                    "LogicalNot" => un(Op::Not, a),
+                    "BitwiseNot" => un(Op::Bnot, a),
+                    "Minus" => un(Op::Neg, a),
+                    "Plus" => a,
+                    "BitwiseAnd" => un(Op::Redand, a),
+                    "BitwiseOr" => un(Op::Redor, a),
+                    "BitwiseXor" => un(Op::Redxor, a),
+                    "BitwiseNand" => un(Op::Not, un(Op::Redand, a)),
+                    "BitwiseNor" => un(Op::Not, un(Op::Redor, a)),
+                    "BitwiseXnor" => un(Op::Not, un(Op::Redxor, a)),
+                    _ => self.opaque_of(n, scope),
+                }
+            }
+            "BinaryOp" => {
+                let (Some(l), Some(r)) = (arg("left"), arg("right")) else {
+                    return self.opaque_of(n, scope);
+                };
+                let op = match s(n, "op").unwrap_or("") {
+                    "Add" => Op::Add,
+                    "Subtract" => Op::Sub,
+                    "Multiply" => Op::Mul,
+                    "BinaryAnd" => Op::Band,
+                    "BinaryOr" => Op::Bor,
+                    "BinaryXor" => Op::Bxor,
+                    "BinaryXnor" => return un(Op::Bnot, bin(Op::Bxor, l, r)),
+                    "Equality" => Op::Eq,
+                    "Inequality" => Op::Ne,
+                    "LessThan" => Op::Lt,
+                    "LessThanEqual" => Op::Le,
+                    "GreaterThan" => Op::Gt,
+                    "GreaterThanEqual" => Op::Ge,
+                    "LogicalAnd" => Op::And,
+                    "LogicalOr" => Op::Or,
+                    "LogicalShiftLeft" | "ArithmeticShiftLeft" => Op::Shl,
+                    "LogicalShiftRight" => Op::Shr,
+                    "ArithmeticShiftRight" => Op::Ashr,
+                    _ => return self.opaque_of(n, scope),
+                };
+                bin(op, l, r)
+            }
+            "ConditionalOp" => {
+                let c = cond_expr(n).map(|c| self.expr(c, scope));
+                match (c, arg("left"), arg("right")) {
+                    (Some(c), Some(l), Some(r)) if arr(n, "conditions").len() == 1 => Expr::Op {
+                        op: Op::Cond,
+                        args: vec![c, l, r],
+                    },
+                    _ => self.opaque_of(n, scope),
+                }
+            }
+            "Concatenation" => Expr::Op {
+                op: Op::Concat,
+                args: arr(n, "operands").iter().map(|x| self.expr(x, scope)).collect(),
+            },
+            "Replication" => match (arg("count"), arg("concat")) {
+                (Some(c), Some(v)) => bin(Op::Repl, c, v),
+                _ => self.opaque_of(n, scope),
+            },
+            "ElementSelect" => self.element_select(n, scope),
+            "RangeSelect" => self.range_select(n, scope),
+            "MemberAccess" => {
+                let (Some(v), Some(m)) = (n.get("value"), s(n, "member").and_then(sym_ref)) else {
+                    return self.opaque_of(n, scope);
+                };
+                if let Expr::Sig { sig, bits: None } = self.expr(v, scope) {
+                    let t = s(v, "type").unwrap_or("");
+                    if let Some(bits) = self.member_bits(t, m.1) {
+                        return Expr::Sig { sig, bits: Some(bits) };
+                    }
+                }
+                self.opaque_of(n, scope)
+            }
+            _ => self.opaque_of(n, scope),
+        }
+    }
+
+    fn element_select(&self, n: &J, scope: &Scope) -> Expr {
+        let (Some(v), Some(sel)) = (n.get("value"), n.get("selector")) else {
+            return self.opaque_of(n, scope);
+        };
+        let base = self.expr(v, scope);
+        let unpacked = s(v, "type").is_some_and(|t| self.resolve_type(t).contains('$'));
+        let idx = self.expr(sel, scope);
+        if let (Expr::Sig { sig, bits: None }, Expr::Const { value }, false) = (&base, &idx, unpacked) {
+            let width = s(n, "type").and_then(|t| self.type_width(t));
+            if let (Some(i), Some(1)) = (parse_int(value), width) {
+                if i >= 0 {
+                    return Expr::Sig {
+                        sig: sig.clone(),
+                        bits: Some([i as u32, i as u32]),
+                    };
+                }
+            }
+            return self.opaque_of(n, scope);
+        }
+        if matches!(base, Expr::Sig { .. }) || unpacked {
+            return bin(Op::Index, base, idx);
+        }
+        self.opaque_of(n, scope)
+    }
+
+    fn range_select(&self, n: &J, scope: &Scope) -> Expr {
+        let (Some(v), Some(l), Some(r)) = (n.get("value"), n.get("left"), n.get("right")) else {
+            return self.opaque_of(n, scope);
+        };
+        let Expr::Sig { sig, bits: None } = self.expr(v, scope) else {
+            return self.opaque_of(n, scope);
+        };
+        let ci = |x: &J| self.const_text(x).and_then(|c| parse_int(&c));
+        let (Some(a), Some(b)) = (ci(l), ci(r)) else {
+            return self.opaque_of(n, scope);
+        };
+        let bits = match s(n, "selectionKind").unwrap_or("Simple") {
+            "Simple" => [a, b],
+            "IndexedUp" => [a + b - 1, a],
+            "IndexedDown" => [a, a - b + 1],
+            _ => return self.opaque_of(n, scope),
+        };
+        if bits.iter().any(|&x| x < 0) {
+            return self.opaque_of(n, scope);
+        }
+        Expr::Sig {
+            sig,
+            bits: Some([bits[0] as u32, bits[1] as u32]),
+        }
+    }
+}
+
+fn empty_module(source: Option<Source>) -> Module {
+    Module {
+        source,
+        ports: vec![],
+        signals: vec![],
+        registers: vec![],
+        assignments: vec![],
+        instances: vec![],
+    }
+}
+
+fn direction(d: Option<&str>) -> Direction {
+    match d {
+        Some("In") => Direction::In,
+        Some("Out") => Direction::Out,
+        _ => Direction::Inout,
+    }
+}
+
+fn flip(l: Level) -> Level {
+    match l {
+        Level::Low => Level::High,
+        Level::High => Level::Low,
+    }
+}
+
+fn cond(expr: Expr, taken: bool) -> Condition {
+    Condition { expr, taken }
+}
+
+fn with(conds: &[Condition], c: Condition) -> Vec<Condition> {
+    let mut v = conds.to_vec();
+    v.push(c);
+    v
+}
+
+fn any_of(mut v: Vec<Expr>) -> Expr {
+    if v.len() == 1 {
+        v.pop().unwrap()
+    } else {
+        Expr::Op { op: Op::Or, args: v }
+    }
+}
+
+/// The guard of an `if` or `?:`; several (`&&&`) are not split.
+fn cond_expr(n: &J) -> Option<&J> {
+    arr(n, "conditions").first()?.get("expr")
+}
+
+fn strip_conv(mut n: &J) -> &J {
+    while kind(n) == "Conversion" {
+        match n.get("operand") {
+            Some(o) => n = o,
+            None => break,
+        }
+    }
+    n
+}
+
+/// A block holding one statement is that statement.
+fn unwrap_single(mut n: &J) -> &J {
+    loop {
+        match kind(n) {
+            "Block" | "Timed" => match n.get("body").or_else(|| n.get("stmt")) {
+                Some(b) => n = b,
+                None => return n,
+            },
+            "List" => {
+                let real: Vec<&J> = arr(n, "list").iter().filter(|x| kind(x) != "Empty").collect();
+                if real.len() == 1 {
+                    n = real[0];
+                } else {
+                    return n;
+                }
+            }
+            _ => return n,
+        }
+    }
+}
+
+fn find_assignments<'a>(v: &'a J, out: &mut Vec<&'a J>) {
+    match v {
+        J::Object(o) => {
+            if kind(v) == "Assignment" {
+                out.push(v);
+                return;
+            }
+            o.values().for_each(|x| find_assignments(x, out));
+        }
+        J::Array(a) => a.iter().for_each(|x| find_assignments(x, out)),
+        _ => {}
+    }
+}
+
+/// Splits `{logic[3:0] tag;logic ok;}name` into `(type, name)` fields and the
+/// text after the closing brace.
+fn struct_fields(t: &str) -> Option<(Vec<(String, String)>, &str)> {
+    let t = t.trim_start();
+    let t = t.strip_prefix("signed").or_else(|| t.strip_prefix("unsigned")).unwrap_or(t).trim_start();
+    let body = t.strip_prefix('{')?;
+    let mut depth = 0usize;
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    for (i, c) in body.char_indices() {
+        match c {
+            '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            '}' if depth == 0 => return Some((fields, &body[i + 1..])),
+            '}' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            ';' if depth == 0 => {
+                let f = cur.trim();
+                let (ty, n) = f.rsplit_once(' ')?;
+                fields.push((ty.trim().to_string(), n.trim().to_string()));
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    None
+}
+
+fn after_braces(t: &str) -> Option<&str> {
+    let (_, rest) = struct_fields(t)?;
+    // `name[3:0]`: packed dimensions of a struct array follow its name.
+    Some(rest.find('[').map(|i| &rest[i..]).unwrap_or(""))
+}
+
+/// The product of packed dimensions `[7:0][3:0]`; 1 for none.
+fn dims_product(d: &str) -> Option<u32> {
+    let mut d = d.trim();
+    let mut w = 1u32;
+    while let Some(rest) = d.strip_prefix('[') {
+        let (inner, after) = rest.split_once(']')?;
+        let (a, b) = inner.split_once(':')?;
+        let (a, b): (i64, i64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        w = w.checked_mul(((a - b).unsigned_abs() + 1) as u32)?;
+        d = after.trim_start();
+    }
+    d.is_empty().then_some(w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widths_from_type_strings() {
+        assert_eq!(dims_product(""), Some(1));
+        assert_eq!(dims_product("[7:0]"), Some(8));
+        assert_eq!(dims_product("[3:0][7:0]"), Some(32));
+        assert_eq!(dims_product("[0:3]"), Some(4));
+        let (f, rest) = struct_fields("{logic[3:0] tag;logic ok;}misc_pkg::s$1").unwrap();
+        assert_eq!(f, vec![("logic[3:0]".into(), "tag".into()), ("logic".into(), "ok".into())]);
+        assert_eq!(rest, "misc_pkg::s$1");
+    }
+
+    #[test]
+    fn literals() {
+        assert!(is_sized_literal("8'hA5"));
+        assert!(is_sized_literal("4'b1??0"));
+        assert!(!is_sized_literal("'0"));
+        assert!(!is_sized_literal("`LEAF_RESET"));
+        assert_eq!(parse_int("8'd165"), Some(165));
+        assert_eq!(parse_int("32'sd5"), Some(5));
+        assert_eq!(parse_int("7"), Some(7));
+        assert_eq!(literal_size("8'd3"), Some(8));
+    }
+}

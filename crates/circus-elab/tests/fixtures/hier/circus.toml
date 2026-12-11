@@ -1,0 +1,8 @@
+[design]
+sources = ["rtl/*.sv"]
+include_dirs = ["rtl/include"]
+defines = { SECOND_STAGE = 1 }
+top = "top"
+
+[design.parameters]
+WIDTH = 8
