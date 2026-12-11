@@ -578,3 +578,11 @@ fn system_bundle_clock_needs_no_partner() {
     let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
     assert!(has(&r, "e_dmem", Rule::Unconnected, "u_mem.s has no signal matching u_core.dmem_extra"), "{}", show(&r));
 }
+
+#[test]
+fn rules_sort_by_name() {
+    let mut rules = vec![Rule::Width, Rule::Unconnected, Rule::Direction, Rule::Crossing, Rule::Stage, Rule::Module, Rule::Undrawn, Rule::Unbound];
+    rules.sort();
+    let names: Vec<&str> = rules.iter().map(|r| r.name()).collect();
+    assert_eq!(names, ["crossing", "direction", "module", "stage", "unbound", "unconnected", "undrawn", "width"]);
+}

@@ -19,7 +19,7 @@ use std::fmt;
 
 pub const SCHEMA: &str = "circus-check/1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rule {
     Unbound,
@@ -30,6 +30,19 @@ pub enum Rule {
     Direction,
     Width,
     Crossing,
+}
+
+/// Rules order by name, so findings sort by the rule name the JSON shows.
+impl Ord for Rule {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.name().cmp(other.name())
+    }
+}
+
+impl PartialOrd for Rule {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Rule {

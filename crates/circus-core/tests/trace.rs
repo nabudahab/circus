@@ -272,6 +272,9 @@ fn top_input_ends_the_trace() {
     assert_eq!((s.element, s.value.as_str()), (Element::Input, "0x10"));
     assert!(s.inputs.is_empty());
     assert_eq!(s.source.as_ref().map(|s| s.line), Some(8));
+    // No assignment: the JSON leaves the key out rather than writing null.
+    let json = serde_json::to_value(&s).unwrap();
+    assert!(json.get("assignment").is_none(), "{json}");
 }
 
 #[test]

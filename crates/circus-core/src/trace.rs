@@ -47,6 +47,8 @@ pub struct TraceStep {
     pub element: Element,
     pub module: String,
     pub instance: String,
+    /// Left out when no single assignment is certain.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub assignment: Option<String>,
     pub branch: Vec<BranchStep>,
     pub source: Option<SourceRef>,
