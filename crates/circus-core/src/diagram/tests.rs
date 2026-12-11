@@ -118,6 +118,29 @@ fn page_without_circus_data_is_skipped() {
     assert_eq!(pages[0].page, "fetch");
 }
 
+/// A malformed file is an error, never a file with no pages: an empty
+/// report would read as an all-clear.
+#[test]
+fn malformed_files_are_rejected() {
+    // A second document root after the mxfile.
+    let two_roots = format!("{}<mxfile/>", file_with(FETCH_MODEL));
+    assert!(load_err(&two_roots)[0].contains("2 root elements"), "{:?}", load_err(&two_roots));
+    // A page with neither a model nor compressed content.
+    let empty = r#"<mxfile><diagram id="a" name="fetch"></diagram></mxfile>"#;
+    assert!(load_err(empty)[0].contains("neither an <mxGraphModel> nor compressed content"));
+    // A model without its root element.
+    let no_root = file_with("<mxGraphModel></mxGraphModel>");
+    assert!(load_err(&no_root)[0].contains("without <root>"));
+    // Compressed content that is not a model.
+    let wrong = format!(r#"<mxfile><diagram id="a" name="fetch">{}</diagram></mxfile>"#, compress("<other/>"));
+    assert!(load_err(&wrong)[0].contains("expected <mxGraphModel>"));
+    // Two cells without a parent: which one holds the page data is unknown.
+    let two = file_with(&model_with(r#"<mxCell id="9"/>"#, r#"module="core" level="register""#));
+    assert!(load_err(&two)[0].contains("2 root cells"), "{:?}", load_err(&two));
+    // The well-formed file still loads.
+    load_one(&file_with(FETCH_MODEL));
+}
+
 #[test]
 fn loose_connector_end_is_rejected() {
     let cells = format!(

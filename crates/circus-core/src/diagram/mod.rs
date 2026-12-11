@@ -360,26 +360,36 @@ pub fn load(file: &str, text: &str) -> Result<Vec<Page>, Vec<LoadError>> {
             for (i, d) in mxfile.children.iter().filter(|c| c.name == "diagram").enumerate() {
                 let name = d.attr("name").map(String::from).unwrap_or_else(|| format!("Page-{}", i + 1));
                 let id = d.attr("id").map(String::from).unwrap_or_else(|| name.clone());
+                let page_err = |m: String| vec![LoadError { file: file.into(), page: Some(name.clone()), cell: None, label: None, message: m }];
                 let model = match d.child("mxGraphModel") {
                     Some(m) => m.clone(),
                     None => {
                         let text = d.text.trim();
                         if text.is_empty() {
-                            continue;
+                            return Err(page_err(
+                                "page has neither an <mxGraphModel> nor compressed content; save it again in draw.io".into(),
+                            ));
                         }
-                        let xml_text = decompress(text).map_err(|m| {
-                            vec![LoadError { file: file.into(), page: Some(name.clone()), cell: None, label: None, message: m }]
-                        })?;
-                        xml::parse(&xml_text).map_err(|m| {
-                            vec![LoadError { file: file.into(), page: Some(name.clone()), cell: None, label: None, message: m }]
-                        })?
+                        let xml_text = decompress(text).map_err(page_err)?;
+                        xml::parse(&xml_text).map_err(page_err)?
                     }
                 };
+                if model.name != "mxGraphModel" {
+                    return Err(page_err(format!("page content is <{}>, expected <mxGraphModel>", model.name)));
+                }
+                if model.child("root").is_none() {
+                    return Err(page_err("page has an <mxGraphModel> without <root>; save it again in draw.io".into()));
+                }
                 v.push((name, id, model));
             }
             v
         }
-        "mxGraphModel" => vec![("Page-1".to_string(), "Page-1".to_string(), mxfile.clone())],
+        "mxGraphModel" => {
+            if mxfile.child("root").is_none() {
+                return Err(err("<mxGraphModel> has no <root>; save the file again in draw.io".into()));
+            }
+            vec![("Page-1".to_string(), "Page-1".to_string(), mxfile.clone())]
+        }
         other => return Err(err(format!("not a draw.io file: root element is <{other}>, expected <mxfile>"))),
     };
 
@@ -536,7 +546,12 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
     let by_id: BTreeMap<&str, &Cell> = cells.iter().map(|c| (c.id.as_str(), c)).collect();
 
     // The root cell has no parent; layers are its children.
-    let root_id = cells.iter().find(|c| c.parent.is_none()).map(|c| c.id.clone()).unwrap_or_else(|| "0".into());
+    let roots: Vec<&str> = cells.iter().filter(|c| c.parent.is_none()).map(|c| c.id.as_str()).collect();
+    if roots.len() > 1 {
+        let message = format!("page has {} root cells without a parent ({}); a page has one", roots.len(), roots.join(", "));
+        return Err(vec![LoadError { file: file.into(), page: Some(name.into()), cell: None, label: None, message }]);
+    }
+    let root_id = roots.first().map(|r| r.to_string()).unwrap_or_else(|| "0".into());
     let is_layer = |c: &Cell| c.parent.as_deref() == Some(root_id.as_str());
 
     // Page data lives on the root cell's wrapper.

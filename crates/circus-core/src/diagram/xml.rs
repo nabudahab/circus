@@ -73,6 +73,10 @@ pub fn parse(text: &str) -> Result<Element, String> {
         return Err("unexpected end of file inside an element".into());
     }
     let doc = stack.pop().expect("document");
+    if doc.children.len() > 1 {
+        let names: Vec<String> = doc.children.iter().map(|c| format!("<{}>", c.name)).collect();
+        return Err(format!("the XML document has {} root elements ({}); a draw.io file has one", names.len(), names.join(", ")));
+    }
     doc.children
         .into_iter()
         .next()
