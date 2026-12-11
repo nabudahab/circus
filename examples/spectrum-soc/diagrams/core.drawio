@@ -76,7 +76,7 @@
             <mxGeometry x="600" y="190" width="120" height="60" as="geometry" />
           </mxCell>
         </object>
-        <object id="rf" label="Register file&lt;br&gt;u_rf" kind="mem" rtl="rs1_val rs2_val">
+        <object id="rf" label="Register file&lt;br&gt;u_rf" kind="mem" rtl="u_rf rs1_val rs2_val">
           <mxCell vertex="1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;">
             <mxGeometry x="600" y="380" width="120" height="200" as="geometry" />
           </mxCell>
@@ -569,7 +569,7 @@
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
-        <object id="e_wb_rf_addr" label="" rtl="wb_rd rs1_val">
+        <object id="e_wb_rf_addr" label="" rtl="wb_rd rf_if.write_address">
           <mxCell edge="1" parent="1" source="exwb" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.9342;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.3333;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
@@ -587,7 +587,7 @@
             </mxGeometry>
           </mxCell>
         </object>
-        <object id="e_wb_rf_data" label="wb_result" rtl="wb_result rs1_val">
+        <object id="e_wb_rf_data" label="wb_result" rtl="wb_result rf_if.write_data">
           <mxCell edge="1" parent="1" source="wb_mux" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.6667;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">

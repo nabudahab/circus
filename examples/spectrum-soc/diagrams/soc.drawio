@@ -81,12 +81,12 @@
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
-        <object id="e_dec_addr" label="address" rtl="u_bus.dec u_dec.address">
+        <object id="e_dec_addr" label="address" rtl="u_bus.dec_addr u_dec.address">
           <mxCell edge="1" parent="1" source="bus" target="dec" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.25;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.25;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
-        <object id="e_dec_hit" label="hit" rtl="u_dec.hit u_bus.dec">
+        <object id="e_dec_hit" label="hit" rtl="u_dec.hit u_bus.dec_hit">
           <mxCell edge="1" parent="1" source="dec" target="bus" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.75;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
