@@ -297,10 +297,10 @@ impl Env for ModEnv<'_, '_> {
         let wf = format!("{}.{name}", self.prefix);
         let t = self.time.ok_or_else(|| format!("no data: nothing is recorded before time 0 for `{wf}`"))?;
         let v = self.waves.value_at(&wf, t)?;
-        Ok(match self.module.signal_width(name) {
-            Some(w) => v.resize(w, false),
-            None => v,
-        })
+        match self.module.signal_width(name) {
+            Some(w) if w != v.width() => Err(width_mismatch(&wf, v.width(), w)),
+            _ => Ok(v),
+        }
     }
 
     fn width(&self, name: &str) -> Option<u32> {
@@ -387,6 +387,12 @@ impl Notes {
             self.0.push(n);
         }
     }
+}
+
+/// The reason a value recorded with another width than the design declares
+/// is not used: it is never padded or truncated to fit.
+fn width_mismatch(wf: &str, recorded: u32, declared: u32) -> String {
+    format!("width mismatch: the waveform records `{wf}` with {recorded} bits; the design declares {declared}")
 }
 
 fn display(v: &Result<Value, String>) -> String {
@@ -546,9 +552,22 @@ impl<'a, 'g> Tracer<'a, 'g> {
             if let Err(e) = &v {
                 self.notes.push(e.clone());
             }
+            self.check_width(&path, &wf, &v);
             out.push(InputValue { path, time: time.unwrap_or(0), value: display(&v) });
         }
         out
+    }
+
+    /// Notes a recorded value whose width differs from the design's. The
+    /// value is shown as recorded and evaluation does not use it.
+    fn check_width(&mut self, path: &str, wf: &str, v: &Result<Value, String>) {
+        let Ok(v) = v else { return };
+        let Ok(loc) = locate(self.graph, path) else { return };
+        if let Some(w) = loc.frame().module.signal_width(&loc.signal) {
+            if w != v.width() {
+                self.notes.push(width_mismatch(wf, v.width(), w));
+            }
+        }
     }
 
     fn local_inputs(&mut self, frame: &Frame<'g>, names: &BTreeSet<String>, time: Option<u64>) -> Vec<InputValue> {
@@ -1106,6 +1125,7 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
     if let Err(e) = &recorded {
         t.notes.push(e.clone());
     }
+    t.check_width(path, &wf, &recorded);
     let mut step = TraceStep {
         path: path.to_string(),
         time,

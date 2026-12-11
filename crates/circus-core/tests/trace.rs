@@ -349,3 +349,42 @@ fn signed_comparison_picks_the_branch_the_simulator_took() {
     let s = trace::trace(&graph, &mut waves, "tb.dut", "t.y", 0).unwrap();
     assert_eq!(s.assignment.as_deref(), Some("t#1"), "{s:#?}");
 }
+
+#[test]
+fn width_mismatch_is_reported_never_padded() {
+    // y = d with d declared 8 bits; the waveform records d with 4 bits.
+    let graph: ImplGraph = serde_json::from_value(serde_json::json!({
+        "schema": "circus-impl-graph/1", "top": "t", "files": {},
+        "modules": { "t": {
+            "source": null,
+            "ports": [
+                { "name": "d", "dir": "in", "width": 8, "source": null },
+                { "name": "y", "dir": "out", "width": 8, "source": null }
+            ],
+            "assignments": [
+                { "id": "t#1", "target": "y", "bits": null, "kind": "comb", "reset": false, "sources": ["d"],
+                  "conditions": [], "rhs": { "sig": "d" }, "source": null, "text": "y = d;" }
+            ]
+        } }
+    }))
+    .unwrap();
+    let vcd = |dw: u32| {
+        format!(
+            "$timescale 1ns $end\n$scope module tb $end\n$scope module dut $end\n\
+             $var wire {dw} ! d [{}:0] $end\n$var wire 8 \" y [7:0] $end\n\
+             $upscope $end\n$upscope $end\n$enddefinitions $end\n#0\nb101 !\nb101 \"\n",
+            dw - 1
+        )
+    };
+    // Matching widths: no note, the rhs agrees.
+    let mut waves = Waves::open(vcd(8).into_bytes()).unwrap();
+    let s = trace::trace(&graph, &mut waves, "tb.dut", "t.y", 0).unwrap();
+    assert!(!has_note(&s, "width mismatch"), "{s:#?}");
+    assert!(!has_note(&s, "rhs not evaluated"), "{s:#?}");
+    // The mistake: d recorded with 4 bits. Reported, shown as recorded, not evaluated.
+    let mut waves = Waves::open(vcd(4).into_bytes()).unwrap();
+    let s = trace::trace(&graph, &mut waves, "tb.dut", "t.y", 0).unwrap();
+    assert!(has_note(&s, "width mismatch: the waveform records `tb.dut.d` with 4 bits; the design declares 8"), "{s:#?}");
+    assert!(has_note(&s, "rhs not evaluated: width mismatch"), "{s:#?}");
+    assert_eq!(s.inputs.iter().find(|i| i.path == "t.d").map(|i| i.value.as_str()), Some("0x5"), "{s:#?}");
+}
