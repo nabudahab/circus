@@ -283,15 +283,17 @@ MUTATIONS = {
       const s = l.getBBox(), r = g.querySelector('rect').getBBox();
       g.setAttribute('transform', `translate(${s.x + s.width / 2 - r.x - r.width / 2} ${s.y + s.height / 2 - r.y - r.height / 2})`);
     }""",
-    "wire end": """() => {
+    "wire end": r"""() => {
+      // Move the source end of the first wire 8 units off its outline. When
+      // the author pinned that end (exitPerimeter=0), drop the pin from the
+      // page model in memory first, so the gap counts as the viewer's.
       const svg = document.querySelector('svg.diagram');
-      const app = window.circus, page = app.currentPage();
-      const pinned = (e, p) => (e.style || {})[p + 'Perimeter'] === '0' && (e.style || {})[p + 'X'] !== undefined;
-      const e = (page.edges || []).find((e) => !pinned(e, 'exit') || !pinned(e, 'entry'));
+      const page = window.circus.currentPage();
+      const e = (page.edges || []).find((e) => svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`));
+      if (e.style) delete e.style.exitPerimeter;
       const hit = svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`);
       const pts = hit.getAttribute('d').match(/-?[\d.]+/g).map(Number);
-      const k = pinned(e, 'exit') ? pts.length - 2 : 0;
-      pts[k] -= 8; pts[k + 1] -= 8;
+      pts[0] -= 8; pts[1] -= 8;
       hit.setAttribute('d', pts.reduce((d, v, i) => d + (i % 2 ? ' ' + v : (i ? ' L' : 'M') + v), ''));
     }""",
     "extent": """() => {
@@ -385,27 +387,31 @@ class Tally:
         print(f"FAIL {msg}")
 
 
-def prove_checks(run, tally, name, key):
-    """Each check reports its mistake when the mistake is drawn."""
+def prove_checks(run, tally, name, order):
+    """Each check reports its mistake when the mistake is drawn: on the first
+    page of `order` that has something to draw it with."""
     page = run.open(name)
-    show(page, key)
-    goto(page, 8)
     for cat, script in MUTATIONS.items():
-        page.reload()
-        page.wait_for_function("window.circus && window.circus.times.length > 0", timeout=30000)
-        show(page, key)
-        goto(page, 8)
-        before = len(geometry(page)["viewer"].get(cat, []))
-        try:
-            page.evaluate(script)
-        except Exception as e:  # the page offers nothing to move for this check
-            tally.fail(f"self-test {cat}: could not draw the mistake on {name} {key}: {e}")
-            continue
-        after = len(geometry(page)["viewer"].get(cat, []))
-        if after <= before:
-            tally.fail(f"self-test {cat}: the check did not report the mistake on {name} {key}")
+        errors = []
+        for key in order:
+            page.reload()
+            page.wait_for_function("window.circus && window.circus.times.length > 0", timeout=30000)
+            show(page, key)
+            goto(page, 8)
+            before = len(geometry(page)["viewer"].get(cat, []))
+            try:
+                page.evaluate(script)
+            except Exception as e:  # nothing on this page to draw the mistake with
+                errors.append(f"{key}: {str(e).splitlines()[0]}")
+                continue
+            after = len(geometry(page)["viewer"].get(cat, []))
+            if after <= before:
+                tally.fail(f"self-test {cat}: the check did not report the mistake on {name} {key}")
+            else:
+                print(f"ok   self-test {cat}: reported when drawn on {key} ({before} -> {after})")
+            break
         else:
-            print(f"ok   self-test {cat}: reported when drawn ({before} -> {after})")
+            tally.fail(f"self-test {cat}: could not draw the mistake on any page of {name}: " + "; ".join(errors))
     page.close()
 
 
@@ -503,9 +509,9 @@ def main():
             run = Run(pw, args[0], viewport)
             if k == 0 and not report:
                 first = run.open(RUNS[example][0])
-                datapath = [x for x in keys(first) if "core" in x][0]
+                order = sorted(keys(first), key=lambda k: "core" not in k)
                 first.close()
-                prove_checks(run, tally, RUNS[example][0], datapath)
+                prove_checks(run, tally, RUNS[example][0], order)
             for name in RUNS[example]:
                 try:
                     survey(run, tally, name, viewport, do_clicks=(k == 0 and name == RUNS[example][0] and not report))
