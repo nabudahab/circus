@@ -188,7 +188,8 @@ fn mis_polarized_reset_shows_the_wrong_branch() {
 fn case_and_if_branch_selection() {
     let s = step("m", 30);
     assert_eq!((s.value.as_str(), s.assignment.as_deref()), ("0x5", Some("trace_top#11")));
-    assert_eq!(branch(&s), vec![("sel == 2'd1".into(), "0x1".into(), true)]);
+    // A case item holds when no earlier item matched (`===`, first match wins).
+    assert_eq!(branch(&s), vec![("sel === 2'd0".into(), "0x0".into(), false), ("sel === 2'd1".into(), "0x1".into(), true)]);
     assert_eq!(inputs(&s), vec![input("b", 30, "0x5"), input("sel", 30, "0x1")]);
 
     let s = step("m", 40);
@@ -197,7 +198,7 @@ fn case_and_if_branch_selection() {
     assert_eq!(
         branch(&s),
         vec![
-            ("(sel == 2'd0) || (sel == 2'd1)".into(), "0x0".into(), false),
+            ("(sel === 2'd0) || (sel === 2'd1)".into(), "0x0".into(), false),
             ("en".into(), "0x0".into(), false)
         ]
     );

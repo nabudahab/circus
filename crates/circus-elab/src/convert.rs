@@ -10,9 +10,11 @@
 //!   (`rst`, `!rst_n`, `~rst_n`, `rst_n == 0`) makes it an asynchronous
 //!   reset; the remaining edge is the clock. With one edge event, a
 //!   top-level `if` testing a one-bit signal whose name contains `rst` or
-//!   `reset`, whose taken side assigns only constants, is a synchronous
-//!   reset. Polarity comes from the test, the reset value from the constant
-//!   assigned in the reset branch.
+//!   `reset`, one of whose sides assigns only constants, is a synchronous
+//!   reset. The reset branch is the side that assigns only constants (when
+//!   both or neither do, the side the test selects at the active level).
+//!   Polarity comes from the async event edge or the sync test, the reset
+//!   value from the constant assigned in the reset branch.
 //! - Assignments from continuous assigns, net initialisers, procedural blocks
 //!   and interface instance port connections. Conditions come from `if`,
 //!   `case` (an `eq` per item, `or` over several items; `default` is the
@@ -27,12 +29,19 @@
 //!   and its own assignments to the module that instantiates it.
 //! - Generate blocks prefix names with `<block>.` or `<block>[<index>].`.
 //!
+//! - Every assignment names its process (always block, continuous assign,
+//!   net initialiser, interface connection). A `case` item matches with
+//!   `===` and only when no earlier item matched. A read whose value at that
+//!   point of a procedural block differs from the waveform's (after a
+//!   blocking write in a clocked block, before a later write in a
+//!   combinational one) is opaque. A narrowing cast or conversion is a select
+//!   of the low bits of a signal, else opaque.
+//!
 //! Known limitations:
-//! - A module appears once. When it is elaborated with different parameters,
-//!   the first elaboration in depth-first instance order is used.
-//! - Expressions outside the `Expr` ops (`/`, `%`, `**`, `===`, calls,
-//!   `$signed`, dynamic part-selects, ...) are `opaque` with their sources.
-//!   Signedness is not recorded.
+//! - A module elaborated with different parameters gets one key per
+//!   parameterization (`stage(W=39)`).
+//! - Expressions outside the `Expr` ops (`/`, `%`, `**`, calls, `$signed`,
+//!   dynamic part-selects, ...) are `opaque` with their sources.
 //! - An expression nested more than `MAX_EXPR_DEPTH` operators deep (a long
 //!   `a + b + c + ...` chain) keeps its outer operators; the rest is one
 //!   `opaque` expression with its sources.
@@ -86,6 +95,8 @@ pub fn convert(ast: &J, top: &str, mut files: BTreeMap<String, String>, root: &P
         iface_targets,
         aliases,
         specs: Default::default(),
+        process: Default::default(),
+        blk: Default::default(),
     };
     let top_inst = design
         .get("members")
@@ -283,6 +294,53 @@ struct Cx<'a> {
     aliases: HashMap<String, &'a str>,
     /// Definition name → its parameterizations seen so far.
     specs: std::cell::RefCell<HashMap<String, Vec<Spec>>>,
+    /// The process (statement) whose assignments are being converted,
+    /// numbered from 1 within the current module.
+    process: std::cell::Cell<u32>,
+    /// While a procedural block is walked the second time: where it writes.
+    blk: std::cell::RefCell<Option<Blk>>,
+}
+
+/// The writes of one procedural block, by target, as positions in the
+/// block's assignment list. A read whose value at that point of the block
+/// differs from the settled waveform value is not evaluable.
+struct Blk {
+    writes: HashMap<String, Vec<usize>>,
+    /// A clocked block: the waveform holds a variable's value from before
+    /// the edge, so a read after a blocking write in the block differs. In a
+    /// combinational block the waveform holds the settled value, so a read
+    /// before a later write differs.
+    clocked: bool,
+}
+
+impl Blk {
+    fn hazard(&self, sig: &str, pos: usize) -> Option<&'static str> {
+        let w = self.writes.get(sig)?;
+        if self.clocked {
+            w.iter().any(|&i| i < pos).then_some("as written earlier in this block, not the value before the edge")
+        } else {
+            w.iter().any(|&i| i >= pos).then_some("before a later write in this block, not the settled value")
+        }
+    }
+
+    /// Replaces each read with a hazard by an opaque expression naming it.
+    fn mark(&self, e: Expr, pos: usize) -> Expr {
+        match e {
+            Expr::Sig { sig, bits } => match self.hazard(&sig, pos) {
+                Some(why) => {
+                    let name = match bits {
+                        Some([m, l]) if m == l => format!("{sig}[{m}]"),
+                        Some([m, l]) => format!("{sig}[{m}:{l}]"),
+                        None => sig.clone(),
+                    };
+                    opaque(format!("{name} ({why})"), vec![sig])
+                }
+                None => Expr::Sig { sig, bits },
+            },
+            Expr::Op { op, args } => Expr::Op { op, args: args.into_iter().map(|a| self.mark(a, pos)).collect() },
+            other => other,
+        }
+    }
 }
 
 /// One parameterization of a module: its port parameters (name, value) and
@@ -309,6 +367,16 @@ struct Scope {
     types: HashMap<String, String>,
 }
 
+/// The statement an assignment comes from.
+struct Stmt<'a> {
+    /// The node whose text and lines the assignment reports.
+    at: &'a J,
+    /// Statement text, when it differs from `at`'s text.
+    text: Option<String>,
+    reset: bool,
+    blocking: bool,
+}
+
 /// A raw assignment from a statement walk.
 struct Raw<'a> {
     target: String,
@@ -320,6 +388,10 @@ struct Raw<'a> {
     at: &'a J,
     /// Statement text, when it differs from `at`'s text.
     text: Option<String>,
+    /// A blocking (`=`) procedural assignment.
+    blocking: bool,
+    /// The selected side of a `?:` the assignment was split from.
+    arm: Option<&'a J>,
 }
 
 impl<'a> Cx<'a> {
@@ -427,10 +499,14 @@ impl<'a> Cx<'a> {
     }
 
     fn range_source(&self, n: &J) -> Option<Source> {
+        let num = |k: &str| n.get(k).and_then(J::as_u64).map(|v| v as u32);
+        let same_file = s(n, "source_file_end").is_none_or(|f| Some(f) == s(n, "source_file_start"));
         Some(Source {
             file: s(n, "source_file_start")?.to_string(),
-            line: n.get("source_line_start")?.as_u64()? as u32,
-            end_line: n.get("source_line_end").and_then(J::as_u64).map(|l| l as u32),
+            line: num("source_line_start")?,
+            end_line: num("source_line_end"),
+            column: num("source_column_start"),
+            end_column: num("source_column_end").filter(|_| same_file),
         })
     }
 
@@ -439,7 +515,52 @@ impl<'a> Cx<'a> {
             file: s(n, "source_file")?.to_string(),
             line: n.get("source_line")?.as_u64()? as u32,
             end_line: None,
+            column: None,
+            end_column: None,
         })
+    }
+
+    /// Starts the next process of the current module.
+    fn next_process(&self) {
+        self.process.set(self.process.get() + 1);
+    }
+
+    /// `e` as read at position `pos` of the procedural block being walked.
+    fn at_pos(&self, e: Expr, pos: usize) -> Expr {
+        match self.blk.borrow().as_ref() {
+            Some(b) => b.mark(e, pos),
+            None => e,
+        }
+    }
+
+    /// Walks a procedural block with `walk`. When a read in the block sees
+    /// a value that differs from the waveform's (see [`Blk`]), walks it again
+    /// with those reads marked not evaluable.
+    fn walk_block(&self, clocked: bool, walk: impl Fn(&mut Vec<Raw<'a>>)) -> Vec<Raw<'a>> {
+        let mut first = Vec::new();
+        walk(&mut first);
+        let mut writes: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, r) in first.iter().enumerate() {
+            if !clocked || r.blocking {
+                writes.entry(r.target.clone()).or_default().push(i);
+            }
+        }
+        let blk = Blk { writes, clocked };
+        let read_hazard = first.iter().enumerate().any(|(i, r)| {
+            let mut reads = BTreeSet::new();
+            expr_sources(&r.rhs, &mut reads);
+            r.conditions.iter().for_each(|c| expr_sources(&c.expr, &mut reads));
+            // Conditions are read at or before `i`; the earliest write decides.
+            reads.iter().any(|v| blk.writes.contains_key(v) && (blk.hazard(v, i).is_some() || blk.hazard(v, 0).is_some()))
+        });
+        if !read_hazard {
+            return first;
+        }
+        *self.blk.borrow_mut() = Some(blk);
+        let mut second = Vec::new();
+        walk(&mut second);
+        *self.blk.borrow_mut() = None;
+        second
     }
 
     // ----- types
@@ -569,6 +690,7 @@ impl<'a> Cx<'a> {
         module.definition = (declared != def).then(|| declared.to_string());
         let mut scope = Scope::default();
         let members = arr(body, "members");
+        self.process.set(0);
         self.declare(members, "", false, iface_conns, &mut scope, &mut module);
         let mut children = Vec::new();
         self.behave(members, "", &scope, &mut module, &mut children);
@@ -786,6 +908,7 @@ impl<'a> Cx<'a> {
             match kind(m) {
                 "ContinuousAssign" => {
                     let Some(a) = m.get("assignment") else { continue };
+                    self.next_process();
                     let text = self.text(a).map(|t| format!("{t};"));
                     let mut raws = Vec::new();
                     self.emit_assign(a, a, text, &[], false, scope, &mut raws);
@@ -798,6 +921,7 @@ impl<'a> Cx<'a> {
                     };
                     let source = self.symbol_source(m);
                     let text = source.as_ref().and_then(|s| self.line_text(&s.file, s.line));
+                    self.next_process();
                     let raw = Raw {
                         target: target.clone(),
                         bits: None,
@@ -806,12 +930,17 @@ impl<'a> Cx<'a> {
                         reset: false,
                         at: init,
                         text,
+                        blocking: false,
+                        arm: None,
                     };
                     let mut a = self.finish(raw, AssignKind::Comb);
                     a.source = source;
                     module.assignments.push(a);
                 }
-                "ProceduralBlock" => self.procedural(m, scope, module),
+                "ProceduralBlock" => {
+                    self.next_process();
+                    self.procedural(m, scope, module)
+                }
                 "Instance" => {
                     let Some(body) = self.body_of(m) else { continue };
                     if self.is_interface(m, body) {
@@ -872,6 +1001,7 @@ impl<'a> Cx<'a> {
         for c in arr(m, "connections") {
             let (Some((port_name, _)), Some(e)) = (self.port_of(c), c.get("expr")) else { continue };
             let e = if kind(e) == "Assignment" { e.get("left").unwrap_or(e) } else { e };
+            self.next_process();
             let raw = Raw {
                 target: format!("{inner}{port_name}"),
                 bits: None,
@@ -880,6 +1010,8 @@ impl<'a> Cx<'a> {
                 reset: false,
                 at: e,
                 text: text.clone(),
+                blocking: false,
+                arm: None,
             };
             let mut a = self.finish(raw, AssignKind::Comb);
             a.source = source.clone();
@@ -918,19 +1050,19 @@ impl<'a> Cx<'a> {
                             bits: None,
                         }),
                         sources: vec![parent],
+                        source: None,
                     });
                 }
                 continue;
             }
-            let expr = c.get("expr").map(|e| {
-                let e = if kind(e) == "Assignment" { e.get("left").unwrap_or(e) } else { e };
-                self.expr(e, scope)
-            });
+            let node = c.get("expr").map(|e| if kind(e) == "Assignment" { e.get("left").unwrap_or(e) } else { e });
+            let expr = node.map(|e| self.expr(e, scope));
             let sources = expr.as_ref().map(|e| sources_of([e])).unwrap_or_default();
             connections.push(Connection {
                 port: port_name.to_string(),
                 expr,
                 sources,
+                source: node.and_then(|e| self.range_source(e)),
             });
         }
         let inst = Instance {
@@ -961,43 +1093,49 @@ impl<'a> Cx<'a> {
             .filter_map(|(e, edge)| Some((self.local_sig(e, scope)?, edge?)))
             .collect();
         if edges.is_empty() || matches!(pk, "AlwaysComb" | "AlwaysLatch") {
-            let mut raws = Vec::new();
-            self.walk(stmt, &[], false, scope, &mut raws);
+            let raws = self.walk_block(false, |out| self.walk(stmt, &[], false, scope, out));
             self.push_raws(raws, AssignKind::Comb, module);
             return;
         }
 
-        // Clocked: look for a reset branch at the top of the block.
+        // Clocked: look for a reset branch at the top of the block. The
+        // branch that holds the reset is the one that loads only constants;
+        // when both or neither do, the one the test selects at the reset's
+        // active level. An async reset is active at the level its event
+        // reaches (`negedge rst_n`: low), whatever the branch tests, so a
+        // mis-polarized `if (rst_n) q <= 0;` stays visible.
         let top = unwrap_single(stmt);
         let mut reset: Option<(String, Level, ResetKind)> = None;
+        let mut reset_on_true = true;
         if kind(top) == "Conditional" {
             if let Some(cond) = cond_expr(top) {
                 if let Some((sig, level)) = self.reset_test(cond, scope) {
+                    let const_t = self.loads_constants(top.get("ifTrue"), scope);
+                    let const_f = self.loads_constants(top.get("ifFalse"), scope);
                     if let Some((_, e)) = edges.iter().find(|(n, _)| *n == sig).filter(|_| edges.len() > 1) {
-                        // An async reset is active at the level its event
-                        // reaches (`negedge rst_n`: low), whatever the branch
-                        // tests: a mis-polarized `if (rst_n)` stays visible.
                         let active = if *e == Edge::Neg { Level::Low } else { Level::High };
+                        reset_on_true = if const_t != const_f { const_t } else { level == active };
                         reset = Some((sig, active, ResetKind::Async));
-                    } else if edges.len() == 1 && self.sync_reset_like(&sig, top, scope) {
-                        reset = Some((sig, level, ResetKind::Sync));
+                    } else if edges.len() == 1 && (const_t || const_f) && self.sync_reset_like(&sig, scope) {
+                        reset_on_true = const_t;
+                        let active = if reset_on_true { level } else { flip(level) };
+                        reset = Some((sig, active, ResetKind::Sync));
                     }
                 }
             }
         }
-        let mut raws = Vec::new();
-        match (&reset, kind(top)) {
+        let raws = self.walk_block(true, |out| match (&reset, kind(top)) {
             (Some(_), "Conditional") => {
                 let c = self.expr(cond_expr(top).unwrap_or(&J::Null), scope);
                 if let Some(t) = top.get("ifTrue") {
-                    self.walk(t, &[cond(c.clone(), true)], true, scope, &mut raws);
+                    self.walk(t, &[cond(c.clone(), true)], reset_on_true, scope, out);
                 }
                 if let Some(f) = top.get("ifFalse") {
-                    self.walk(f, &[cond(c, false)], false, scope, &mut raws);
+                    self.walk(f, &[cond(c, false)], !reset_on_true, scope, out);
                 }
             }
-            _ => self.walk(stmt, &[], false, scope, &mut raws),
-        }
+            _ => self.walk(stmt, &[], false, scope, out),
+        });
         let clock = edges
             .iter()
             .find(|(n, _)| reset.as_ref().is_none_or(|r| r.0 != *n))
@@ -1094,18 +1232,20 @@ impl<'a> Cx<'a> {
         }
     }
 
-    fn sync_reset_like(&self, sig: &str, top: &'a J, scope: &Scope) -> bool {
+    /// A one-bit signal whose name contains `rst` or `reset`.
+    fn sync_reset_like(&self, sig: &str, scope: &Scope) -> bool {
         let lower = sig.rsplit('.').next().unwrap_or(sig).to_ascii_lowercase();
         if !(lower.contains("rst") || lower.contains("reset")) {
             return false;
         }
-        let width = scope.types.get(sig).and_then(|t| self.type_width(t));
-        if width != Some(1) {
-            return false;
-        }
-        let Some(t) = top.get("ifTrue") else { return false };
+        scope.types.get(sig).and_then(|t| self.type_width(t)) == Some(1)
+    }
+
+    /// Whether a branch assigns, and assigns only constants.
+    fn loads_constants(&self, branch: Option<&'a J>, scope: &Scope) -> bool {
+        let Some(b) = branch else { return false };
         let mut raws = Vec::new();
-        self.walk(t, &[], true, scope, &mut raws);
+        self.walk(b, &[], true, scope, &mut raws);
         !raws.is_empty() && raws.iter().all(|r| matches!(r.rhs, Expr::Const { .. }))
     }
 
@@ -1134,7 +1274,7 @@ impl<'a> Cx<'a> {
                 }
             }
             "Conditional" => {
-                let c = self.expr(cond_expr(st).unwrap_or(&J::Null), scope);
+                let c = self.at_pos(self.expr(cond_expr(st).unwrap_or(&J::Null), scope), out.len());
                 if let Some(t) = st.get("ifTrue") {
                     self.walk(t, &with(conds, cond(c.clone(), true)), reset, scope, out);
                 }
@@ -1143,30 +1283,42 @@ impl<'a> Cx<'a> {
                 }
             }
             "Case" => {
+                // An item matches with case equality (`===`), and the first
+                // matching item wins: each item also requires that no
+                // earlier item matched.
                 let wildcard = s(st, "condition").unwrap_or("Normal") != "Normal";
+                let pos = out.len();
                 let sel = st.get("expr").unwrap_or(&J::Null);
-                let sel_e = self.expr(sel, scope);
+                let sel_e = self.at_pos(self.expr(sel, scope), pos);
                 let mut all = Vec::new();
                 for item in arr(st, "items") {
                     let matches: Vec<Expr> = arr(item, "expressions")
                         .iter()
                         .map(|x| {
+                            let item_e = self.at_pos(self.expr(x, scope), pos);
                             if wildcard {
                                 let text = format!(
                                     "{} matches {}",
                                     self.text(sel).unwrap_or_default(),
                                     self.text(x).unwrap_or_default()
                                 );
-                                opaque(text, sources_of([&sel_e, &self.expr(x, scope)]))
+                                opaque(text, sources_of([&sel_e, &item_e]))
                             } else {
-                                bin(Op::Eq, sel_e.clone(), self.expr(x, scope))
+                                bin(Op::Ceq, sel_e.clone(), item_e)
                             }
                         })
                         .collect();
-                    let c = any_of(matches.clone());
+                    if matches.is_empty() {
+                        continue;
+                    }
+                    let mut guard = conds.to_vec();
+                    if !all.is_empty() {
+                        guard.push(cond(any_of(all.clone()), false));
+                    }
+                    guard.push(cond(any_of(matches.clone()), true));
                     all.extend(matches);
                     if let Some(b) = item.get("stmt") {
-                        self.walk(b, &with(conds, cond(c, true)), reset, scope, out);
+                        self.walk(b, &guard, reset, scope, out);
                     }
                 }
                 if let Some(d) = st.get("defaultCase") {
@@ -1221,7 +1373,13 @@ impl<'a> Cx<'a> {
         out: &mut Vec<Raw<'a>>,
     ) {
         let (Some(lhs), Some(rhs)) = (a.get("left"), a.get("right")) else { return };
-        self.emit_split(lhs, rhs, at, &text, conds.to_vec(), reset, scope, out);
+        let stmt = Stmt {
+            at,
+            text,
+            reset,
+            blocking: !a.get("isNonBlocking").and_then(J::as_bool).unwrap_or(false),
+        };
+        self.emit_split(lhs, rhs, None, &stmt, conds.to_vec(), scope, out);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1229,16 +1387,13 @@ impl<'a> Cx<'a> {
         &self,
         lhs: &'a J,
         rhs: &'a J,
-        at: &'a J,
-        text: &Option<String>,
+        arm: Option<&'a J>,
+        stmt: &Stmt<'a>,
         conds: Vec<Condition>,
-        reset: bool,
         scope: &Scope,
         out: &mut Vec<Raw<'a>>,
     ) {
-        stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW, || {
-            self.emit_split_now(lhs, rhs, at, text, conds, reset, scope, out)
-        });
+        stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW, || self.emit_split_now(lhs, rhs, arm, stmt, conds, scope, out));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1246,24 +1401,47 @@ impl<'a> Cx<'a> {
         &self,
         lhs: &'a J,
         rhs: &'a J,
-        at: &'a J,
-        text: &Option<String>,
+        arm: Option<&'a J>,
+        stmt: &Stmt<'a>,
         conds: Vec<Condition>,
-        reset: bool,
         scope: &Scope,
         out: &mut Vec<Raw<'a>>,
     ) {
+        let pos = out.len();
         let r = strip_conv(rhs);
         if kind(r) == "ConditionalOp" && r.get("constant").is_none() && arr(r, "conditions").len() == 1 {
             if let (Some(c), Some(t), Some(f)) = (cond_expr(r), r.get("left"), r.get("right")) {
-                let c = self.expr(c, scope);
-                self.emit_split(lhs, t, at, text, with(&conds, cond(c.clone(), true)), reset, scope, out);
-                self.emit_split(lhs, f, at, text, with(&conds, cond(c, false)), reset, scope, out);
+                let c = self.at_pos(self.expr(c, scope), pos);
+                self.emit_split(lhs, t, Some(t), stmt, with(&conds, cond(c.clone(), true)), scope, out);
+                self.emit_split(lhs, f, Some(f), stmt, with(&conds, cond(c, false)), scope, out);
                 return;
             }
         }
-        let rhs_e = self.expr(rhs, scope);
+        let text = &stmt.text;
         let lhs_s = strip_conv(lhs);
+        // A conversion to the target's own width changes nothing the
+        // assignment's truncation does not: leave it out so the right-hand
+        // side stays evaluable.
+        let lhs_width = s(lhs_s, "type").and_then(|t| self.type_width(t));
+        let mut rhs_n = rhs;
+        while kind(rhs_n) == "Conversion" && lhs_width.is_some() && s(rhs_n, "type").and_then(|t| self.type_width(t)) == lhs_width {
+            match rhs_n.get("operand") {
+                Some(o) => rhs_n = o,
+                None => break,
+            }
+        }
+        let rhs_e = self.at_pos(self.expr(rhs_n, scope), pos);
+        let raw = |target: String, bits: Option<[u32; 2]>, rhs: Expr| Raw {
+            target,
+            bits,
+            rhs,
+            conditions: conds.clone(),
+            reset: stmt.reset,
+            at: stmt.at,
+            text: text.clone(),
+            blocking: stmt.blocking,
+            arm,
+        };
         if kind(lhs_s) == "Concatenation" {
             // `{a, b} = x`: each target gets the whole right-hand side, opaque.
             let whole = text.clone().unwrap_or_default();
@@ -1273,15 +1451,7 @@ impl<'a> Cx<'a> {
                     srcs.extend(extra);
                     srcs.sort();
                     srcs.dedup();
-                    out.push(Raw {
-                        target,
-                        bits,
-                        rhs: opaque(whole.clone(), srcs),
-                        conditions: conds.clone(),
-                        reset,
-                        at,
-                        text: text.clone(),
-                    });
+                    out.push(raw(target, bits, opaque(whole.clone(), srcs)));
                 }
             }
             return;
@@ -1296,15 +1466,7 @@ impl<'a> Cx<'a> {
             srcs.dedup();
             opaque(text.clone().unwrap_or_default(), srcs)
         };
-        out.push(Raw {
-            target,
-            bits,
-            rhs: rhs_e,
-            conditions: conds,
-            reset,
-            at,
-            text: text.clone(),
-        });
+        out.push(raw(target, bits, rhs_e));
     }
 
     /// The written signal, its bits, and signals a dynamic index reads.
@@ -1353,6 +1515,8 @@ impl<'a> Cx<'a> {
             rhs: r.rhs,
             source: self.range_source(r.at),
             text,
+            process: Some(self.process.get()),
+            arm: r.arm.and_then(|a| self.range_source(a)),
         }
     }
 
@@ -1463,7 +1627,22 @@ impl<'a> Cx<'a> {
         let depth = depth + 1;
         let arg = |k: &str| n.get(k).map(|x| self.expr_at(x, scope, depth));
         match kind(n) {
-            "Conversion" => n.get("operand").map(|o| self.expr_at(o, scope, depth)).unwrap_or_else(|| self.opaque_of(n, scope)),
+            "Conversion" => {
+                let Some(o) = n.get("operand") else { return self.opaque_of(n, scope) };
+                let inner = self.expr_at(o, scope, depth);
+                let width = |x: &J| s(x, "type").and_then(|t| self.type_width(t));
+                match (width(n), width(o)) {
+                    // A narrowing cast or conversion keeps the low bits: a
+                    // select of a signal, otherwise not evaluated.
+                    (Some(to), Some(from)) if to < from && to > 0 => match inner {
+                        Expr::Sig { sig, bits: None } => Expr::Sig { sig, bits: Some([to - 1, 0]) },
+                        Expr::Sig { sig, bits: Some([m, l]) } if m >= l => Expr::Sig { sig, bits: Some([l + to - 1, l]) },
+                        Expr::Const { .. } | Expr::Opaque { .. } => inner,
+                        _ => self.opaque_of(n, scope),
+                    },
+                    _ => inner,
+                }
+            }
             "IntegerLiteral" | "UnbasedUnsizedIntegerLiteral" => match self.const_text(n) {
                 Some(c) => konst(c),
                 None => self.opaque_of(n, scope),
@@ -1510,6 +1689,8 @@ impl<'a> Cx<'a> {
                     "BinaryXnor" => return un(Op::Bnot, bin(Op::Bxor, l, r)),
                     "Equality" => Op::Eq,
                     "Inequality" => Op::Ne,
+                    "CaseEquality" => Op::Ceq,
+                    "CaseInequality" => Op::Cne,
                     "LessThan" => Op::Lt,
                     "LessThanEqual" => Op::Le,
                     "GreaterThan" => Op::Gt,

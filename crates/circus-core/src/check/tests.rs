@@ -578,7 +578,7 @@ fn system_bundle_clock_needs_no_partner() {
     core.registers.iter_mut().for_each(|r| r.clock = "dmem_clk".into());
     let soc = g.modules.get_mut("soc").unwrap();
     let u_core = soc.instances.iter_mut().find(|i| i.name == "u_core").unwrap();
-    u_core.connections.push(Connection { port: "dmem_clk".into(), expr: None, sources: vec!["clk".into()] });
+    u_core.connections.push(Connection { port: "dmem_clk".into(), expr: None, sources: vec!["clk".into()], source: None });
     let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
     assert!(!r.findings.iter().any(|f| f.element == "e_dmem"), "{}", show(&r));
     // A data port without a partner is still a mismatch.

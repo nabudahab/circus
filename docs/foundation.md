@@ -154,6 +154,7 @@ produced it and the values it was produced from:
 | Register | The edge that last loaded it: the data input, the enable, and whether reset or the load branch applied, at that edge |
 | Register held in reset | The reset signal, its polarity, synchronous or asynchronous, and the reset value |
 | Port connection or edge | The driving block on the other side, in the parent or child diagram |
+| Several causes | No single cause: every candidate assignment or driver with its source line, and why (a condition that is x or not evaluated, a value written in parts, several drivers or clocked processes) |
 
 **Descending three levels.** A trace moves through whatever is drawn:
 

@@ -42,14 +42,16 @@ Written by `circus-elab` (native only). Read by everything else.
           "sources": ["pc_plus4"],
           "conditions": [ { "expr": <Expr>, "taken": true } ],
           "rhs": <Expr>,
-          "source": { "file": "rtl/core.sv", "line": 40, "end_line": 40 },
-          "text": "pc_q <= pc_plus4;"
+          "source": { "file": "rtl/core.sv", "line": 40, "end_line": 40, "column": 7, "end_column": 24 },
+          "text": "pc_q <= pc_plus4;",
+          "process": 3
         }
       ],
       "instances": [
         {
           "name": "u_alu", "module": "alu",
-          "connections": [ { "port": "a", "expr": <Expr>, "sources": ["rs1_val"] } ],
+          "connections": [ { "port": "a", "expr": <Expr>, "sources": ["rs1_val"],
+                             "source": { "file": "rtl/core.sv", "line": 88, "end_line": 88, "column": 12, "end_column": 19 } } ],
           "source": {...}
         }
       ]
@@ -60,14 +62,31 @@ Written by `circus-elab` (native only). Read by everything else.
 
 - `kind` is `comb` (continuous assign or `always_comb`/`always @*`) or `seq`
   (assigned in a clocked block). Every `seq` target appears in `registers`.
+- `process` numbers, from 1 within the module, the statement that makes the
+  assignment: one `always` block, one continuous `assign`, one net
+  initialiser or one interface port connection. Assignments of one process
+  run in source order; different processes are independent drivers. A graph
+  without `process` counts as one process per module.
+- A `source` of a statement or expression carries `column` and `end_column`
+  (1-based; `end_column` is just past the end on `end_line`); a declaration's
+  `source` is its line. `arm` (left out when absent) is the range of the
+  selected side of a `?:` the assignment was split from. A connection's
+  `source` is the range of its expression.
 - `conditions` lists, outermost first, every `if`/`case`/`?:` guard that must
   hold for this assignment to apply; `taken: false` means the else side.
-  A `case` item becomes an `eq` condition between the case expression and the
-  item (several items → `or`, nested two at a time). `reset: true` marks the
-  reset branch of a register: the side of the block's top `if` that tests the
-  reset signal. An async reset's `active` level comes from its sensitivity
-  edge (`negedge rst_n`: `low`), so a branch that tests the other level
-  (`if (rst_n)`) stays visible as a mis-polarized reset.
+  A `case` item becomes a `ceq` (`===`) condition between the case
+  expression and the item (several items → `or`, nested two at a time),
+  preceded by a `taken: false` condition on the `or` of every earlier item:
+  the first matching item wins. `reset: true` marks the reset branch of a
+  register: the side of the block's top `if` that loads only constants, or,
+  when both or neither do, the side the test selects at the reset's active
+  level. An async reset's `active` level comes from its sensitivity edge
+  (`negedge rst_n`: `low`), so a constant branch on the other level
+  (`if (rst_n) q <= 0;`) stays visible as a mis-polarized reset.
+- A condition or right-hand side that reads a variable whose value at that
+  point of its block differs from the waveform's (after a blocking write in
+  a clocked block; before a later write in a combinational block) reads it
+  as an `opaque` expression naming why, so it is never evaluated.
 - `sources` lists every signal read by `rhs` and by `conditions`, including
   the module signals a called function reads in its body.
 - Later assignments to the same target in one block override earlier ones
@@ -91,7 +110,8 @@ A small expression tree the tracer can evaluate on waveform values.
 ```
 
 Ops: `not` (logical), `bnot`, `neg`, `and`, `or` (logical), `band`, `bor`,
-`bxor`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `shl`, `shr`,
+`bxor`, `eq`, `ne`, `ceq` and `cne` (`===`, `!==`: x and z compare as values),
+`lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `shl`, `shr`,
 `ashr`, `concat`, `repl` (`args[0]` is the count), `cond` (`?:`, three args),
 `redand`, `redor`, `redxor`, `index` (`args[1]` is the index). Anything else
 is `opaque`; the tracer reports it as "not evaluated" and still lists its
@@ -332,14 +352,31 @@ returns structured data returns a JSON string.
   "held": { "edge_time": 1150, "branch": [ { "expr": "en", "value": "0x0", "taken": false } ],
             "inputs": [ { "path": "soc.u_core.en", "time": 1149, "value": "0x0" } ] },
   "reset": { "signal": "soc.rst_n", "value": "0x1", "active": "low", "kind": "async", "reset_value": "32'h0" },
-  "notes": [ "rhs not evaluated: opaque expression" ]
+  "notes": [ "rhs not evaluated: opaque expression" ],
+  "span": { "file": "rtl/core.sv", "line": 31, "end_line": 31, "column": 30, "end_column": 38 },
+  "unresolved": "parts",
+  "candidates": [ { "assignment": "core#7", "bits": [3, 0], "source": { "file": "rtl/core.sv", "line": 31 } } ]
 }
 ```
 
+- `source` and `span` may carry `end_line`, `column` and `end_column`, as in
+  the graph. `span` (left out when absent) is the exact range the step
+  stands for when narrower than `source`: the selected side of a `?:`, or a
+  port connection.
+- The tracer never invents a single cause. `unresolved` (left out when the
+  step names one assignment) says why it names none, and `candidates` lists
+  every candidate, sorted, each with `assignment` or `driver` (a child
+  output port's path), `bits` when it writes part of the signal, and
+  `source`: `ambiguous` — a condition is x or not evaluated; `parts` — the
+  value comes from several assignments, each to its own bits and each
+  certain; `not-run` — several drivers (continuous assignments, child
+  outputs) or several clocked processes write the signal, which Circus does
+  not resolve. A `not-run` register step has no `load` and no `inputs`.
+
 - `comb`: `inputs` are the taken assignment's sources at the same time. When
-  no single assignment is certain (a condition could not be evaluated),
-  `assignment` is left out, `inputs` are the sources of every candidate and
-  `source` is the first candidate's line; `notes` lists the candidates.
+  no single assignment is certain, `assignment` is left out, `inputs` are the
+  sources of every candidate and `source` is the first candidate's line;
+  `unresolved` and `candidates` say why and list them.
 - `register`: `load.edge_time` is the active clock edge that last changed or
   loaded the value at or before `time`; `inputs` are the sources of the
   assignment taken at that edge, valued just before the edge; `load.reset` is
@@ -348,7 +385,8 @@ returns structured data returns a JSON string.
   condition guarding the register's assignments and their sources, valued just
   before that edge. It answers why the register did not load.
 - `port`: crossing an instance boundary; `inputs` holds the one signal on the
-  other side (parent connection or child port).
+  other side (parent connection or child port). `source` is the port
+  connection's line, not the instance header.
 - `input`: a top-level input driven by the testbench; the trace ends.
 - `path` names a signal inside a generate block with the block's dotted name
   (`soc.u_alu.datapath.stages`); the longest instance name that matches a

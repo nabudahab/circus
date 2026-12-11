@@ -138,6 +138,12 @@ fn x_propagation() {
     assert_eq!(ev1(op(Op::Eq, vec![sig("a"), c("4'b1001")]), &mut env), "x");
     assert_eq!(ev1(op(Op::Ne, vec![sig("a"), c("4'b1001")]), &mut env), "x");
     assert_eq!(ev1(op(Op::Lt, vec![sig("a"), sig("b")]), &mut env), "x");
+    // Case equality compares x and z as values: always 0 or 1.
+    assert_eq!(ev1(op(Op::Ceq, vec![sig("a"), c("4'b10x1")]), &mut env), "0x1");
+    assert_eq!(ev1(op(Op::Ceq, vec![sig("a"), c("4'b1001")]), &mut env), "0x0");
+    assert_eq!(ev1(op(Op::Ceq, vec![sig("z"), c("4'bzzzz")]), &mut env), "0x1");
+    assert_eq!(ev1(op(Op::Ceq, vec![sig("z"), c("4'bxxxx")]), &mut env), "0x0");
+    assert_eq!(ev1(op(Op::Cne, vec![sig("a"), c("4'b1001")]), &mut env), "0x1");
     // ?: with unknown select merges agreeing bits.
     assert_eq!(ev1(op(Op::Cond, vec![sig("u"), c("4'b1100"), c("4'b1010")]), &mut env), "0b1xx0");
     assert_eq!(ev1(op(Op::Cond, vec![sig("t"), sig("a"), sig("b")]), &mut env), "0b10x1");

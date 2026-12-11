@@ -10,6 +10,7 @@
      "conditions": [],
      "id": "trace_inv#1",
      "kind": "comb",
+     "process": 1,
      "reset": false,
      "rhs": {
       "args": [
@@ -20,6 +21,9 @@
       "op": "bnot"
      },
      "source": {
+      "column": 10,
+      "end_column": 16,
+      "end_line": 48,
       "file": "trace_top.sv",
       "line": 48
      },
@@ -27,7 +31,7 @@
       "i"
      ],
      "target": "o",
-     "text": "assign o = ~i;"
+     "text": "o = ~i;"
     }
    ],
    "instances": [],
@@ -54,7 +58,6 @@
    "registers": [],
    "signals": [],
    "source": {
-    "end_line": 49,
     "file": "trace_top.sv",
     "line": 44
    }
@@ -66,6 +69,7 @@
      "conditions": [],
      "id": "trace_top#1",
      "kind": "comb",
+     "process": 1,
      "reset": false,
      "rhs": {
       "args": [
@@ -79,6 +83,9 @@
       "op": "add"
      },
      "source": {
+      "column": 10,
+      "end_column": 21,
+      "end_line": 14,
       "file": "trace_top.sv",
       "line": 14
      },
@@ -87,13 +94,14 @@
       "b"
      ],
      "target": "sum",
-     "text": "assign sum = a + b;"
+     "text": "sum = a + b;"
     },
     {
      "bits": null,
      "conditions": [],
      "id": "trace_top#2",
      "kind": "comb",
+     "process": 2,
      "reset": false,
      "rhs": {
       "args": [
@@ -107,6 +115,9 @@
       "op": "shl"
      },
      "source": {
+      "column": 10,
+      "end_column": 24,
+      "end_line": 15,
       "file": "trace_top.sv",
       "line": 15
      },
@@ -114,7 +125,7 @@
       "sum"
      ],
      "target": "dbl",
-     "text": "assign dbl = sum << 1;"
+     "text": "dbl = sum << 1;"
     },
     {
      "bits": null,
@@ -133,11 +144,15 @@
      ],
      "id": "trace_top#3",
      "kind": "seq",
+     "process": 3,
      "reset": true,
      "rhs": {
       "const": "8'h0"
      },
      "source": {
+      "column": 17,
+      "end_column": 27,
+      "end_line": 18,
       "file": "trace_top.sv",
       "line": 18
      },
@@ -145,7 +160,7 @@
       "rst_n"
      ],
      "target": "q",
-     "text": "if (!rst_n) q <= 8'h0;"
+     "text": "q <= 8'h0;"
     },
     {
      "bits": null,
@@ -170,11 +185,15 @@
      ],
      "id": "trace_top#4",
      "kind": "seq",
+     "process": 3,
      "reset": false,
      "rhs": {
       "sig": "dbl"
      },
      "source": {
+      "column": 18,
+      "end_column": 27,
+      "end_line": 19,
       "file": "trace_top.sv",
       "line": 19
      },
@@ -184,7 +203,7 @@
       "rst_n"
      ],
      "target": "q",
-     "text": "else if (en) q <= dbl;"
+     "text": "q <= dbl;"
     },
     {
      "bits": null,
@@ -198,11 +217,15 @@
      ],
      "id": "trace_top#5",
      "kind": "seq",
+     "process": 4,
      "reset": true,
      "rhs": {
       "const": "8'h0"
      },
      "source": {
+      "column": 16,
+      "end_column": 27,
+      "end_line": 22,
       "file": "trace_top.sv",
       "line": 22
      },
@@ -210,7 +233,7 @@
       "rst_n"
      ],
      "target": "qb",
-     "text": "if (rst_n) qb <= 8'h0;"
+     "text": "qb <= 8'h0;"
     },
     {
      "bits": null,
@@ -224,11 +247,15 @@
      ],
      "id": "trace_top#6",
      "kind": "seq",
+     "process": 4,
      "reset": false,
      "rhs": {
       "sig": "a"
      },
      "source": {
+      "column": 10,
+      "end_column": 18,
+      "end_line": 23,
       "file": "trace_top.sv",
       "line": 23
      },
@@ -237,7 +264,7 @@
       "rst_n"
      ],
      "target": "qb",
-     "text": "else qb <= a;"
+     "text": "qb <= a;"
     },
     {
      "bits": null,
@@ -251,11 +278,15 @@
      ],
      "id": "trace_top#7",
      "kind": "seq",
+     "process": 5,
      "reset": false,
      "rhs": {
       "sig": "b"
      },
      "source": {
+      "column": 13,
+      "end_column": 21,
+      "end_line": 26,
       "file": "trace_top.sv",
       "line": 26
      },
@@ -264,13 +295,14 @@
       "en"
      ],
      "target": "xr",
-     "text": "if (en) xr <= b;"
+     "text": "xr <= b;"
     },
     {
      "bits": null,
      "conditions": [],
      "id": "trace_top#8",
      "kind": "comb",
+     "process": 6,
      "reset": false,
      "rhs": {
       "args": [
@@ -284,6 +316,9 @@
       "op": "add"
      },
      "source": {
+      "column": 10,
+      "end_column": 24,
+      "end_line": 28,
       "file": "trace_top.sv",
       "line": 28
      },
@@ -291,18 +326,22 @@
       "xr"
      ],
      "target": "xo",
-     "text": "assign xo = xr + 8'd1;"
+     "text": "xo = xr + 8'd1;"
     },
     {
      "bits": null,
      "conditions": [],
      "id": "trace_top#9",
      "kind": "comb",
+     "process": 7,
      "reset": false,
      "rhs": {
       "const": "8'h0"
      },
      "source": {
+      "column": 5,
+      "end_column": 14,
+      "end_line": 31,
       "file": "trace_top.sv",
       "line": 31
      },
@@ -323,18 +362,22 @@
           "const": "2'd0"
          }
         ],
-        "op": "eq"
+        "op": "ceq"
        },
        "taken": true
       }
      ],
      "id": "trace_top#10",
      "kind": "comb",
+     "process": 7,
      "reset": false,
      "rhs": {
       "sig": "a"
      },
      "source": {
+      "column": 13,
+      "end_column": 19,
+      "end_line": 33,
       "file": "trace_top.sv",
       "line": 33
      },
@@ -343,7 +386,7 @@
       "sel"
      ],
      "target": "m",
-     "text": "2'd0: m = a;"
+     "text": "m = a;"
     },
     {
      "bits": null,
@@ -355,21 +398,39 @@
           "sig": "sel"
          },
          {
+          "const": "2'd0"
+         }
+        ],
+        "op": "ceq"
+       },
+       "taken": false
+      },
+      {
+       "expr": {
+        "args": [
+         {
+          "sig": "sel"
+         },
+         {
           "const": "2'd1"
          }
         ],
-        "op": "eq"
+        "op": "ceq"
        },
        "taken": true
       }
      ],
      "id": "trace_top#11",
      "kind": "comb",
+     "process": 7,
      "reset": false,
      "rhs": {
       "sig": "b"
      },
      "source": {
+      "column": 13,
+      "end_column": 19,
+      "end_line": 34,
       "file": "trace_top.sv",
       "line": 34
      },
@@ -378,7 +439,7 @@
       "sel"
      ],
      "target": "m",
-     "text": "2'd1: m = b;"
+     "text": "m = b;"
     },
     {
      "bits": null,
@@ -395,7 +456,7 @@
             "const": "2'd0"
            }
           ],
-          "op": "eq"
+          "op": "ceq"
          },
          {
           "args": [
@@ -406,7 +467,7 @@
             "const": "2'd1"
            }
           ],
-          "op": "eq"
+          "op": "ceq"
          }
         ],
         "op": "or"
@@ -422,11 +483,15 @@
      ],
      "id": "trace_top#12",
      "kind": "comb",
+     "process": 7,
      "reset": false,
      "rhs": {
       "sig": "sum"
      },
      "source": {
+      "column": 24,
+      "end_column": 32,
+      "end_line": 35,
       "file": "trace_top.sv",
       "line": 35
      },
@@ -436,7 +501,7 @@
       "sum"
      ],
      "target": "m",
-     "text": "default: if (en) m = sum; else m = q;"
+     "text": "m = sum;"
     },
     {
      "bits": null,
@@ -453,7 +518,7 @@
             "const": "2'd0"
            }
           ],
-          "op": "eq"
+          "op": "ceq"
          },
          {
           "args": [
@@ -464,7 +529,7 @@
             "const": "2'd1"
            }
           ],
-          "op": "eq"
+          "op": "ceq"
          }
         ],
         "op": "or"
@@ -480,11 +545,15 @@
      ],
      "id": "trace_top#13",
      "kind": "comb",
+     "process": 7,
      "reset": false,
      "rhs": {
       "sig": "q"
      },
      "source": {
+      "column": 38,
+      "end_column": 44,
+      "end_line": 35,
       "file": "trace_top.sv",
       "line": 35
      },
@@ -494,18 +563,22 @@
       "sel"
      ],
      "target": "m",
-     "text": "default: if (en) m = sum; else m = q;"
+     "text": "m = q;"
     },
     {
      "bits": null,
      "conditions": [],
      "id": "trace_top#14",
      "kind": "comb",
+     "process": 8,
      "reset": false,
      "rhs": {
       "sig": "q"
      },
      "source": {
+      "column": 10,
+      "end_column": 19,
+      "end_line": 39,
       "file": "trace_top.sv",
       "line": 39
      },
@@ -513,7 +586,7 @@
       "q"
      ],
      "target": "ghost",
-     "text": "assign ghost = q;"
+     "text": "ghost = q;"
     }
    ],
    "instances": [
@@ -524,6 +597,13 @@
         "sig": "m"
        },
        "port": "i",
+       "source": {
+        "column": 23,
+        "end_column": 24,
+        "end_line": 41,
+        "file": "trace_top.sv",
+        "line": 41
+       },
        "sources": [
         "m"
        ]
@@ -533,6 +613,13 @@
         "sig": "y"
        },
        "port": "o",
+       "source": {
+        "column": 30,
+        "end_column": 31,
+        "end_line": 41,
+        "file": "trace_top.sv",
+        "line": 41
+       },
        "sources": [
         "y"
        ]
@@ -623,7 +710,6 @@
      },
      "signal": "q",
      "source": {
-      "end_line": 19,
       "file": "trace_top.sv",
       "line": 17
      }
@@ -639,7 +725,6 @@
      },
      "signal": "qb",
      "source": {
-      "end_line": 23,
       "file": "trace_top.sv",
       "line": 21
      }
@@ -650,7 +735,6 @@
      "reset": null,
      "signal": "xr",
      "source": {
-      "end_line": 26,
       "file": "trace_top.sv",
       "line": 25
      }
@@ -723,7 +807,6 @@
     }
    ],
    "source": {
-    "end_line": 42,
     "file": "trace_top.sv",
     "line": 3
    }

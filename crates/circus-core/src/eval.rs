@@ -626,7 +626,7 @@ pub fn self_width(e: &Expr, env: &dyn Env) -> Result<u32, String> {
         Expr::Const { value } => parse_literal(value)?.value.width(),
         Expr::Opaque { text, .. } => return Err(format!("opaque expression `{text}`")),
         Expr::Op { op, args } => match op {
-            Op::Not | Op::And | Op::Or | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => 1,
+            Op::Not | Op::And | Op::Or | Op::Eq | Op::Ne | Op::Ceq | Op::Cne | Op::Lt | Op::Le | Op::Gt | Op::Ge => 1,
             Op::Redand | Op::Redor | Op::Redxor | Op::Index => 1,
             Op::Bnot | Op::Neg | Op::Shl | Op::Shr | Op::Ashr => self_width(arg(args, 0, *op)?, env)?,
             Op::Band | Op::Bor | Op::Bxor | Op::Add | Op::Sub | Op::Mul => {
@@ -769,7 +769,7 @@ fn ev(e: &Expr, env: &mut dyn Env, w: u32, s: bool) -> Result<Value, String> {
                     let b = ev(arg(args, 1, op)?, env, w, s)?;
                     a.arith(&b, op)
                 }
-                Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                Op::Eq | Op::Ne | Op::Ceq | Op::Cne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                     let (ea, eb) = (a0()?, arg(args, 1, op)?);
                     let ow = self_width(ea, env)?.max(self_width(eb, env)?);
                     let os = is_signed(ea, env) && is_signed(eb, env);
@@ -777,6 +777,8 @@ fn ev(e: &Expr, env: &mut dyn Env, w: u32, s: bool) -> Result<Value, String> {
                     let b = ev(eb, env, ow, os)?;
                     let r = match op {
                         Op::Eq => a.logic_eq(&b),
+                        Op::Ceq => bool_bit(a == b),
+                        Op::Cne => bool_bit(a != b),
                         Op::Ne => match a.logic_eq(&b) {
                             Bit::One => Bit::Zero,
                             Bit::Zero => Bit::One,
@@ -843,6 +845,14 @@ fn ev(e: &Expr, env: &mut dyn Env, w: u32, s: bool) -> Result<Value, String> {
     }
 }
 
+fn bool_bit(b: bool) -> Bit {
+    if b {
+        Bit::One
+    } else {
+        Bit::Zero
+    }
+}
+
 pub fn op_name(op: Op) -> &'static str {
     match op {
         Op::Not => "!",
@@ -855,6 +865,8 @@ pub fn op_name(op: Op) -> &'static str {
         Op::Bxor => "^",
         Op::Eq => "==",
         Op::Ne => "!=",
+        Op::Ceq => "===",
+        Op::Cne => "!==",
         Op::Lt => "<",
         Op::Le => "<=",
         Op::Gt => ">",

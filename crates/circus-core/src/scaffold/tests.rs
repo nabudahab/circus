@@ -89,7 +89,7 @@ fn plan_graph(plan: &Plan) -> ImplGraph {
             connections: i
                 .conns
                 .iter()
-                .map(|(p, n)| Connection { port: p.clone(), expr: Some(Expr::Sig { sig: n.clone(), bits: None }), sources: vec![n.clone()] })
+                .map(|(p, n)| Connection { port: p.clone(), expr: Some(Expr::Sig { sig: n.clone(), bits: None }), sources: vec![n.clone()], source: None })
                 .collect(),
             source: None,
         })
@@ -109,6 +109,8 @@ fn plan_graph(plan: &Plan) -> ImplGraph {
             rhs: Expr::Sig { sig: r.clone(), bits: None },
             source: None,
             text: String::new(),
+            process: None,
+            arm: None,
         })
         .collect();
     modules.insert(plan.top.clone(), top);

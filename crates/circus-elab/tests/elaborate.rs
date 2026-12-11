@@ -198,12 +198,14 @@ fn case_items_and_default() {
     let m = &g.modules["basic"];
     let a = assigns(m, "y_case");
     assert_eq!(a.len(), 4, "{a:#?}");
-    let eq = |v: &str| op(Op::Eq, vec![sig("sel"), c(v)]);
+    // An item matches with case equality (`===`), and only when no earlier
+    // item matched: the first matching item wins.
+    let eq = |v: &str| op(Op::Ceq, vec![sig("sel"), c(v)]);
     assert!(a[0].conditions.is_empty());
     assert_eq!(a[0].rhs, c("4'h0"));
     assert_eq!(a[1].conditions, vec![taken(eq("2'd0"))]);
     assert_eq!(a[1].rhs, sig("a"));
-    assert_eq!(a[2].conditions, vec![taken(op(Op::Or, vec![eq("2'd1"), eq("2'd2")]))]);
+    assert_eq!(a[2].conditions, vec![not_taken(eq("2'd0")), taken(op(Op::Or, vec![eq("2'd1"), eq("2'd2")]))]);
     assert_eq!(a[2].rhs, sig("b"));
     // Operators take two arguments: three items nest.
     let first_two = op(Op::Or, vec![eq("2'd0"), eq("2'd1")]);

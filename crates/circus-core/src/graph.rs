@@ -33,6 +33,13 @@ pub struct Source {
     pub line: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u32>,
+    /// First column (1-based) of an expression or statement range; left out
+    /// for a declaration's line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    /// The column just past the range's end on `end_line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_column: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,6 +170,17 @@ pub struct Assignment {
     /// The statement's source text.
     #[serde(default)]
     pub text: String,
+    /// The process that makes this assignment, numbered within the module:
+    /// one `always` block, one continuous `assign`, one net initialiser or
+    /// one interface port connection. Assignments of one process run in
+    /// source order; different processes are independent drivers. Left out
+    /// by older graphs, which then count as one process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<u32>,
+    /// The selected side of a `?:` this assignment was split from: the range
+    /// of its right-hand side within the statement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arm: Option<Source>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -171,6 +189,9 @@ pub struct Connection {
     pub expr: Option<Expr>,
     /// Parent-module signals read or driven by `expr`.
     pub sources: Vec<String>,
+    /// The range of the connected expression (`.port(expr)`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -227,6 +248,11 @@ pub enum Op {
     Bxor,
     Eq,
     Ne,
+    /// Case equality `===` (also how a `case` item matches): x and z bits
+    /// compare as values, so the result is always 0 or 1.
+    Ceq,
+    /// Case inequality `!==`.
+    Cne,
     Lt,
     Le,
     Gt,

@@ -10,7 +10,7 @@ pub struct M {
 }
 
 fn src(line: u32) -> Option<Source> {
-    Some(Source { file: "rtl/x.sv".into(), line, end_line: None })
+    Some(Source { file: "rtl/x.sv".into(), line, end_line: None, column: None, end_column: None })
 }
 
 impl M {
@@ -57,6 +57,8 @@ impl M {
             rhs,
             source: src(10 + n as u32),
             text: String::new(),
+            process: Some(n as u32),
+            arm: None,
         });
         self
     }
@@ -93,6 +95,7 @@ impl M {
                     port: p.to_string(),
                     expr: s.first().map(|x| Expr::Sig { sig: x.to_string(), bits: None }),
                     sources: s.iter().map(|x| x.to_string()).collect(),
+                    source: None,
                 })
                 .collect(),
             source: src(6),

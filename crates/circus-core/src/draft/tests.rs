@@ -89,6 +89,8 @@ fn connections_through_logic_are_omitted() {
         rhs: Expr::Opaque { op: crate::graph::OpaqueTag::Opaque, text: "btn & led[0]".into(), sources: vec!["btn".into(), "led".into()] },
         source: None,
         text: String::new(),
+        process: None,
+        arm: None,
     });
     for i in &mut soc.instances {
         if i.name == "u_sync" {

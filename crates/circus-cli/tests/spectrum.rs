@@ -87,7 +87,9 @@ fn forward_ex_trace_reaches_the_forwarding_mux() {
 #[test]
 fn ex_reset_polarity_trace_reaches_the_reset_connection() {
     let steps = trace_bug("ex-reset-polarity", "soc.gpio_out");
-    ends_at(&steps, "soc.u_core.u_ex.n_rst", Element::Port, "rtl/core.sv", ") u_ex (");
+    // A port step names the connection's own line (the one the patch
+    // changes), not the instance header.
+    ends_at(&steps, "soc.u_core.u_ex.n_rst", Element::Port, "rtl/core.sv", ".n_rst(rst_n), .load_enable(issue)");
 }
 
 #[test]
