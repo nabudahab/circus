@@ -700,7 +700,8 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
     let frame = loc.frame().clone();
     let signal = loc.signal.as_str();
     let mut t = Tracer { graph, waves, scope, notes: Notes::default() };
-    let recorded = t.waves.value_at(&t.wf(path), time);
+    let wf = t.wf(path);
+    let recorded = t.waves.value_at(&wf, time);
     if let Err(e) = &recorded {
         t.notes.push(e.clone());
     }
