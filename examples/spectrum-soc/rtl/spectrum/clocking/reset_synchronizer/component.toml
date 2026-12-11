@@ -1,0 +1,3 @@
+top = "reset_synchronizer"
+sources = ["rtl/reset_synchronizer.sv"]
+testbench = "tb/reset_synchronizer_tb.sv"

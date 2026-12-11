@@ -1,0 +1,3 @@
+top = "rom"
+sources = ["rtl/rom.sv"]
+testbench = "tb/rom_tb.sv"

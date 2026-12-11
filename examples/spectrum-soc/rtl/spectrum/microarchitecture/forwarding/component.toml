@@ -1,0 +1,3 @@
+top = "forwarding"
+sources = ["rtl/forwarding.sv"]
+testbench = "tb/forwarding_tb.sv"
