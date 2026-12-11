@@ -104,5 +104,6 @@ fn decoder_trace_reaches_the_window_offset() {
     let path = "soc.u_dec.window[0].enabled_window.offset";
     let file = "rtl/spectrum/interconnect/address_decoder/rtl/address_decoder.sv";
     ends_at(&steps, path, Element::Comb, file, "- BASE;");
-    assert!(steps.last().unwrap().inputs.iter().all(|i| i.path == "soc.u_dec.address"));
+    let inputs: Vec<&str> = steps.last().unwrap().inputs.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(inputs, ["soc.u_dec.address"]);
 }

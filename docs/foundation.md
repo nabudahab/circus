@@ -25,8 +25,11 @@ Not implemented:
 - `--format` on `draft`, `scaffold` and `view`; only `check` takes it.
 - Prototypes P1, P2, P3 and P5 have not been run, so objective 4's speed
   targets are unmeasured. P4 has run only on the two examples' seeded value
-  bugs (minisoc: 2, spectrum-soc: 4; each trace ends at the seeded line, in
-  10 to 39 steps), not on the CirFix scenarios.
+  bugs (minisoc: 2, spectrum-soc: 4), not on the CirFix scenarios. Five
+  traces end at the seeded line, in 10 to 39 steps. The sixth (a decoder
+  parameter swapped at its instance) ends at the decoder line that uses the
+  parameter, with a correct address: the trace does not step into
+  parameter values.
 
 Circus shows an RTL design as functional block diagrams and plays a testbench
 run on them. When a wrong value appears at an output, the designer follows it
