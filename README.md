@@ -35,49 +35,93 @@ RTL. Circus elaborates the RTL with slang and binds each block and wire to it.
 It never changes either side to make them agree: a difference is a finding.
 
 ```sh
-circus draft    circus.toml --module core --level register --out diagrams/core.drawio  # diagram from RTL
-circus scaffold circus.toml --diagram soc --out rtl/                                    # RTL and testbench from a diagram
+circus draft    circus.toml --module core --level register --out diagrams/core.drawio  # a new diagram from the RTL
+circus scaffold circus.toml --diagram soc --out new_rtl/                                # new RTL files and a testbench template from a system diagram
 circus check    circus.toml                                                             # diagrams versus RTL
 circus view     circus.toml --wave run.vcd --out view.html                              # play and trace a run
 ```
+
+Every command takes the manifest `circus.toml` first and reads paths in it
+relative to the manifest's directory. A page is named by its page name or as
+`FILE#PAGE`, with `FILE` relative to the manifest
+(`diagrams/core.drawio#datapath`). `circus check` exits 0 with no findings,
+1 with at least one finding and 2 on an input error; the other commands exit
+0 or 2. `circus --version` prints the version and `circus COMMAND --help` the
+options.
 
 `view.html` opens from disk with no network. It plays the waveform (VCD, FST
 or GHW) on the diagrams; click any value to trace it back to its cause. Open
 another waveform from the page without rebuilding it.
 
+## Prerequisites
+
+The versions are the ones Circus is tested with.
+
+| Tool | Version | Needed for |
+| --- | --- | --- |
+| Rust, with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`) | 1.93 | building |
+| `wasm-bindgen-cli` (`cargo install wasm-bindgen-cli --version 0.2.100`) | exactly 0.2.100 | building the view |
+| Node.js | 22 | building the view |
+| [slang](https://github.com/MikePopoloski/slang) | 12.2 | `draft`, `scaffold`, `check`, `view` (elaborates the RTL) |
+| [Icarus Verilog](https://steveicarus.github.io/iverilog/) | 12.0 | the minisoc example |
+| [Verilator](https://verilator.org), with GNU Make and a C++ compiler (g++ 13) | 5.020 or newer | the spectrum-soc example |
+| Git and GNU patch | 2.43, 2.7 | applying the examples' bug patches (`run.sh` uses `git apply`, the tests `patch`) |
+| Python 3 with [Playwright for Python](https://playwright.dev/python/), and Google Chrome or Playwright's Chromium (`python3 -m playwright install chromium`) | 3.13, Playwright 1.66 | `scripts/test-view.sh` and the screenshots |
+
+`slang` must be on `PATH`.
+
 ## Build
 
-You need Rust with the `wasm32-unknown-unknown` target, `wasm-bindgen-cli`
-0.2.100, Node.js and [slang](https://github.com/MikePopoloski/slang) on
-`PATH`.
+From the repository root:
 
 ```sh
 scripts/build-view.sh                 # the page template and the WebAssembly engine, into viewer/dist/
 cargo build --release -p circus-cli   # target/release/circus
+export PATH="$PWD/target/release:$PATH"
 ```
+
+`circus view` reads `viewer/dist/` from the repository it was built in; set
+`CIRCUS_VIEW_DIST` to use another copy.
 
 ## Try it
 
+From the repository root, after the build:
+
 ```sh
 cd examples/minisoc
-./run.sh bug alu-op                   # needs Icarus Verilog 12
-../../target/release/circus check circus.toml
-../../target/release/circus view build/bug-alu-op/circus.toml --wave build/bug-alu-op/run.vcd --out view.html
+./run.sh bug alu-op                   # prints FAIL and exits 1; the waveform is written
+circus check circus.toml              # 0 findings: alu-op is a value bug
+circus view build/bug-alu-op/circus.toml --wave build/bug-alu-op/run.vcd --out view.html
 ```
 
-`check` reports no findings on the clean example. [examples/minisoc](examples/minisoc/README.md)
-lists each seeded bug, its findings and where its trace ends;
+Open `view.html` in a browser. `check` reports no findings on the clean
+example. [examples/minisoc](examples/minisoc/README.md) lists each seeded bug,
+its findings and where its trace ends;
 [examples/spectrum-soc](examples/spectrum-soc/README.md) does the same for a
-pipelined core with a second clock domain (needs Verilator 5.020 or newer).
+pipelined core with a second clock domain.
 [screenshots/](screenshots/README.md) shows the view on both.
+
+To draw your own diagrams, follow [docs/authoring.md](docs/authoring.md). To
+start a new design from a system diagram, follow
+[docs/scaffold.md](docs/scaffold.md).
 
 ## Test
 
+From the repository root:
+
 ```sh
-cargo test --workspace     # runs both examples end to end: needs slang, Icarus Verilog and Verilator
+cargo fmt --check          # formatting (rustfmt.toml)
+cargo clippy --workspace --all-targets
+cargo test --workspace     # runs both examples end to end: needs slang, Icarus Verilog, Verilator and patch
+scripts/build-view.sh
 scripts/test-view.sh       # the view page in headless Chrome: needs Playwright for Python (set PYTHON)
 python3 scripts/diagram-lint.py examples/*/diagrams/*.drawio   # layout of the example pages
 ```
+
+`cargo test` also fails when a JSON Schema under `schemas/` no longer matches
+the contract types (`docs/contracts.md` says how to rewrite them).
+`scripts/test-view.sh` uses Google Chrome; with `CIRCUS_BROWSER_CHANNEL=`
+(empty) it uses Playwright's Chromium.
 
 `diagram-lint.py` reports overlapping blocks, wires through blocks, wires of
 different signals on one line, blocks closer than 60 units vertically or 84
@@ -89,5 +133,8 @@ exits 1 on any of them and works on drafts too. It reads geometry only;
 
 | Topic | Document |
 | --- | --- |
+| Draw a diagram and check it | [docs/authoring.md](docs/authoring.md) |
+| Start a design from a system diagram | [docs/scaffold.md](docs/scaffold.md) |
 | Objectives, architecture, commands and plan | [docs/foundation.md](docs/foundation.md) |
+| Internal contracts and their JSON Schemas | [docs/contracts.md](docs/contracts.md), `schemas/` |
 | Related tools and research | [docs/research.md](docs/research.md) |

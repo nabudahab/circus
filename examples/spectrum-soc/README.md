@@ -61,7 +61,10 @@ core's requests by decoder hit and returns the selected response), `gpio.sv`
 
 ## Run the testbench
 
-Requires Verilator 5.020 or newer with `--timing`.
+Requires Verilator 5.020 or newer (with `--timing`), GNU Make and a C++
+compiler, and Git for the bug patches. Run every command below from
+`examples/spectrum-soc`, with `circus` on `PATH` (see Build in the top-level
+README).
 
 ```sh
 cd examples/spectrum-soc
@@ -84,26 +87,25 @@ PASS tb_soc
 
 The bench runs 300 `clk` cycles (10 ns) with `io_clk` at 33 ns, then compares
 `r1`–`r10`, two RAM words and `gpio_out`. A mismatch prints `MISMATCH` with
-the observed and expected values, and the bench ends with `FAIL tb_soc` and
-exit status 1.
+the observed and expected values, and the bench ends with `FAIL tb_soc`;
+`run.sh` then exits 1 (2 when the build fails).
 
 **Simulator choice.** Icarus Verilog 12 would show X in its waveforms but
 cannot build this design: it rejects the interface port of Spectrum's
 `register_file`, rejects the loop-variable index into packed port arrays in
 `forwarding`, aborts on an internal assertion in `address_decoder`, and
 reports unsupported constant selects in the ALU's `always_comb`. Verilator
-simulates two-state, so these waveforms hold no X or Z values; Circus states
-that as a domain limit.
+simulates two-state, so these waveforms hold no X or Z values, and the view
+shows none.
 
 ## Bugs
 
-Each patch in [`bugs/`](bugs/) changes only the glue. Run one in a temporary
-copy with `./run.sh bug <name>` (output in `out/<name>/`). To apply one to
-your working tree instead, run from the repository root:
-
-```sh
-git apply --directory=examples/spectrum-soc examples/spectrum-soc/bugs/<name>.patch
-```
+Each patch in [`bugs/`](bugs/) changes only the glue. `./run.sh bug <name>`
+copies `circus.toml`, `rtl/`, `tb/` and `diagrams/` to `out/<name>/`, applies
+the patch there and simulates the copy; the waveforms `tb_soc.vcd` and
+`tb_soc.fst` land beside it. Your `rtl/` is not changed. Every bug prints
+`FAIL`, so `run.sh` exits 1 even though it wrote the waveforms; in a script
+that uses `set -e`, write `./run.sh bug <name> || true`.
 
 | Bug | Change | Observed |
 | --- | --- | --- |
@@ -137,8 +139,12 @@ diagram files. Both diagrams are plain draw.io XML.
   register file's range flags, which `core` never reads.
 
 `u_imem` and `u_alu` register their outputs inside the Spectrum components.
-Their blocks bind those outputs (`id_instr`, `ex_result`) and are drawn on the
-IF/ID and ID/EX bars, which their internal registers implement.
+Their blocks bind those outputs (`id_instr`, `ex_result`). The ALU block is
+drawn on the ID/EX bar, which its internal register implements: a block on a
+bar stands for a component that registers its output, so its operands come
+from ID and `mem_wait`, which holds that register, comes from EX. IMEM is a
+block of kind `mem`, which may hold its own register, drawn just after the
+IF/ID bar.
 
 ### Bundle naming
 
@@ -166,8 +172,15 @@ circus check circus.toml
 The clean design has no findings (exit 0). The `not applicable` list names
 the edges a rule has nothing to compare on, such as `crossing` on edges that
 start or end at a port of the page module; the parent's page compares their
-clocks. With a bug applied
-(`git apply` as above, or `tests/spectrum.rs` in `crates/circus-cli`):
+clocks. On a bug copy:
+
+```sh
+./run.sh bug cdc-bridge-bypassed
+circus check out/cdc-bridge-bypassed/circus.toml
+```
+
+`check` exits 1 when it reports a finding and 0 when it reports none
+(`tests/spectrum.rs` in `crates/circus-cli` checks this table):
 
 | Bug | Findings |
 | --- | --- |
@@ -178,11 +191,14 @@ clocks. With a bug applied
 ### Trace a bug
 
 ```sh
-circus view circus.toml --wave out/clean/tb_soc.vcd --out view.html
+./run.sh
+circus view circus.toml --wave out/clean/tb_soc.vcd --out clean.html
+./run.sh bug forward-ex-disconnected
+circus view out/forward-ex-disconnected/circus.toml --wave out/forward-ex-disconnected/tb_soc.vcd --out view.html
 ```
 
-`view.html` is self-contained. To view a bug, apply it, run `./run.sh`
-(the bench prints `FAIL`) and run the same command. Click a wrong value to
+Each page is self-contained; open it in a browser. The bug's page shows the
+patched source of its copy. Click a wrong value to
 trace it and step back through the inputs that differ from the clean run.
 Take, at each step, the input that went wrong first: step back to it, and
 when it went wrong earlier than the step shows, inspect it at that time with

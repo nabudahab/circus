@@ -1,0 +1,193 @@
+# Start a design from a system diagram
+
+You draw a system diagram of two modules that do not exist yet, and
+`circus scaffold` writes their RTL skeletons, the top module that connects
+them and a testbench template. `circus check` then reports no findings,
+because the RTL implements the page. The files are yours once written:
+`scaffold` never overwrites a file.
+
+You need `circus` and `slang` on `PATH` (see Build in the top-level
+README), and Icarus Verilog 12 to compile the result.
+
+## 1. The manifest
+
+Make an empty directory and work in it:
+
+```sh
+mkdir pipe && cd pipe
+mkdir diagrams interfaces
+```
+
+`circus.toml`. `rtl/` does not exist yet: its glob matches nothing now and
+the scaffolded files later.
+
+```toml
+[design]
+# rtl/ does not exist yet: scaffold writes it, and this glob then finds it.
+sources = ["rtl/*.sv"]
+top = "pipe"
+
+[interfaces]
+paths = ["interfaces/*.toml"]
+
+[diagrams]
+paths = ["diagrams/*.drawio"]
+```
+
+## 2. The interface type
+
+A connection between two modules is a bundle of ports. An interface type file
+declares the bundle once, for `check` and `scaffold`
+(`docs/contracts.md`, "Interface type files"). `interfaces/stream.toml`:
+
+```toml
+# A valid/ready byte stream, clocked by clk with an active-low reset.
+[[interface]]
+name = "stream"
+clock = "clk"
+reset = "rst_n"
+reset_active = "low"
+signal = [
+  { name = "valid", role = "valid", dir = "out", width = 1 },
+  { name = "ready", role = "ready", dir = "in",  width = 1 },
+  { name = "data",  role = "data",  dir = "out", width = 8 },
+]
+
+# The producer sends on out_valid, out_ready and out_data.
+[[bundle]]
+module = "producer"
+name = "out"
+interface = "stream"
+side = "initiator"
+prefix = "out_"
+
+# The consumer receives on in_valid, in_ready and in_data.
+[[bundle]]
+module = "consumer"
+name = "in"
+interface = "stream"
+side = "target"
+prefix = "in_"
+```
+
+## 3. The system page
+
+One page, `module` = `pipe`, `level` = `system`. Each block of kind `module`
+binds one instance in `rtl` and names its module in `module`; the edge names
+a bundle at each end as `<instance>.<bundle>`. Every module takes `clk` and
+`rst_n`; the page does not draw them, so an omission note lists them.
+
+In draw.io: add a page named `pipe` with page data `module` and `level`, drag
+two Module shapes and one Omission from the Circus library, fill in their
+data, and draw one connector from producer to consumer. The file, as plain
+XML, `diagrams/pipe.drawio`:
+
+```xml
+<mxfile>
+  <diagram id="p1" name="pipe">
+    <mxGraphModel>
+      <root>
+        <object id="0" label="" module="pipe" level="system">
+          <mxCell />
+        </object>
+        <mxCell id="1" parent="0" />
+        <object id="prod" label="producer" kind="module" rtl="u_prod" module="producer">
+          <mxCell style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+            <mxGeometry x="40" y="60" width="160" height="100" as="geometry" />
+          </mxCell>
+        </object>
+        <object id="cons" label="consumer" kind="module" rtl="u_cons" module="consumer">
+          <mxCell style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+            <mxGeometry x="320" y="60" width="160" height="100" as="geometry" />
+          </mxCell>
+        </object>
+        <object id="n_clk" label="clk, rst_n" kind="omit" rtl="clk rst_n" reason="Every module takes the same clock and reset.">
+          <mxCell style="shape=note;size=14;whiteSpace=wrap;html=1;align=left;spacingLeft=6;" vertex="1" parent="1">
+            <mxGeometry x="40" y="220" width="200" height="60" as="geometry" />
+          </mxCell>
+        </object>
+        <object id="e_stream" label="bytes" rtl="u_prod.out u_cons.in">
+          <mxCell edge="1" parent="1" source="prod" target="cons" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+```
+
+## 4. Scaffold
+
+```sh
+circus scaffold circus.toml --diagram pipe --out rtl
+```
+
+`scaffold` creates `rtl/` and prints each file it writes. Expected output,
+exit status 0:
+
+```text
+rtl/stream.sv
+rtl/consumer.sv
+rtl/producer.sv
+rtl/pipe.sv
+rtl/tb_pipe.sv
+```
+
+## 5. Check and compile
+
+```sh
+circus check circus.toml
+```
+
+Expected output, exit status 0:
+
+```text
+not applicable (1):
+  diagrams/pipe.drawio#pipe e_stream: crossing: no register launches a value onto the edge and captures it within one cycle in this module; a page port's clocks are compared on the parent's page
+0 findings on 1 page
+```
+
+```sh
+iverilog -g2012 -o sim.vvp rtl/*.sv && vvp -n sim.vvp
+```
+
+The skeletons have empty bodies, so the testbench only runs its clock and
+reset and writes `tb_pipe.vcd`:
+
+```text
+VCD info: dumpfile tb_pipe.vcd opened for output.
+rtl/tb_pipe.sv:26: $finish called at 100000000 (1ps)
+```
+
+`rtl/producer.sv`, for example:
+
+```systemverilog
+`timescale 1ns/1ps
+// producer: generated by circus scaffold from diagrams/pipe.drawio#pipe.
+// The ports come from the diagram's edges and interface types; the body is yours.
+module producer (
+  input  logic clk,
+  input  logic rst_n,
+  output logic [7:0] out_data,
+  input  logic out_ready,
+  output logic out_valid
+);
+
+endmodule
+```
+
+`rtl/pipe.sv` instantiates `u_prod` and `u_cons` and wires the bundle;
+`rtl/stream.sv` declares `interface stream` with a modport per side;
+`rtl/tb_pipe.sv` drives `clk` and `rst_n` (asserted for four cycles) and
+dumps the waveform for `circus view circus.toml --wave tb_pipe.vcd`.
+
+## 6. What to do next
+
+Fill in the module bodies. Each run of `circus check` reports where the RTL
+drifts from the page. Running `scaffold` again exits 2 and writes nothing,
+because the design now exists:
+
+```text
+circus: diagrams/pipe.drawio#pipe: module pipe already exists in the design sources; scaffold starts a new design
+```

@@ -273,8 +273,11 @@ rerunning the testbench needs only a reload of the waveform. An RTL change needs
 a new `view`, because the implementation graph changes.
 
 The implementation graph and the bound model are the two internal contracts.
-Each has a JSON schema with a version string, so the elaborator and the engine
-can change independently and tests can pin fixtures.
+Each carries a version string and has a JSON Schema generated from its Rust
+types, committed under `schemas/` with the diagram model, the view bundle and
+the WebAssembly API results (`docs/contracts.md`). A test fails when a
+committed schema differs from the types, so the elaborator and the engine can
+change independently and tests can pin fixtures.
 
 ### Binding by level
 
@@ -368,7 +371,7 @@ other representation, which then belongs to the user.
 | `scaffold` or `draft` onto an existing file | Rejected, naming the file |
 | `draft` or `scaffold` with `--wave` | Rejected: they state structure and read no waveform |
 | `--scope` without `--wave` | Rejected: a scope belongs to a waveform |
-| X and Z values from a two-state simulator (Verilator) | Domain limit: the view states that the waveform has no X or Z |
+| X and Z values from a two-state simulator (Verilator) | Domain limit: the waveform holds no X or Z, so none is shown; the view does not claim more |
 | Value of a signal the simulator did not record | Domain limit: shown as "no data"; the trace names the signal and continues through its drivers' recorded values where it can |
 | An item present in only some parameterizations | Not implemented: planned `when` data on parameters; until then the absent build reports `unbound` |
 
@@ -447,18 +450,20 @@ frontend, which runs natively and writes the implementation graph:
 | R1. Circus renderer | Draw each page from its geometry with Circus's own SVG code | Full control of appearance, light and dark themes, animation | draw.io computes orthogonal connector routes when it draws; a faithful renderer must reproduce its router and every shape the author used |
 | R2. draw.io viewer | Embed draw.io's read-only viewer (Apache-2.0) in the page and restyle cells by id each cycle | The view matches the editor exactly | Larger page; appearance limited to what draw.io styles express |
 
-Leaning R2, because objective 3 asks for the diagram exactly as drawn, and the
-Circus shape library can carry most of the intended look. P2 decides.
+The view implements R1, chosen without running P2: it draws each block's
+outline from its draw.io style and routes connectors as draw.io does
+(`docs/contracts.md`, diagram model). P2 would still compare it with R2.
 
 ## 11. Open questions and prototypes
 
 Each prototype holds its inputs and correctness checks constant and reports
-failures alongside successes. None has been run.
+failures alongside successes. P1, P2, P3 and P5 have not been run; P4 has run
+only on the two examples' seeded bugs (see Implementation status).
 
 | ID | Question | Method | Decides |
 | --- | --- | --- | --- |
 | P1 | Which elaborator gives a usable implementation graph? | Run the four candidates on the three representative designs. Measure elaboration success; the fraction of registers and bound signals that resolve to a waveform signal from Verilator and Icarus runs; register clock, enable and reset (signal, polarity, kind, value) against hand-checked lists; assignment conditions and source spans; run time | Elaborator |
-| P2 | Does draw.io carry diagrams well, and how should the view render them? | Build the shape library; draw one pipelined datapath and one SoC in draw.io desktop and the VS Code extension; confirm where page and shape data are stored and that the loader reads `.drawio`, `.drawio.svg` and compressed pages; render both with R1 and R2 and compare fidelity, page size and restyling control; lay out drafts with ELK and check they are readable | Shape library, loader rules, rendering option |
+| P2 | Does draw.io carry diagrams well, and how should the view render them? | Build the shape library; draw one pipelined datapath and one SoC in draw.io desktop and the VS Code extension; confirm where page and shape data are stored and that the loader reads `.drawio`, `.drawio.svg` and compressed pages; render both with R1 and R2 and compare fidelity, page size and restyling control; check that drafts are readable | Shape library, loader rules, rendering option |
 | P3 | Is the WebAssembly engine fast enough in the browser? | Open FST and VCD runs of 10^4 to 10^7 cycles in the page; measure open time, memory, cycle step and trace step against the objective 4 targets, loading only the signals in view | Value source design, browser limits to document |
 | P4 | Does tracing reach real bugs? | Seed bugs from the CirFix scenarios and hand-written mutations (wrong comb expression, missing register, extra bypass, wrong reset polarity or value, swapped bundle, unsynchronized crossing) into the representative designs; trace from the first wrong output and count steps | Tracer behavior and the bug-legibility target |
 | P5 | Is scaffolded RTL useful? | Scaffold the representative SoC page; compile the result and its testbench with Verilator and Icarus; confirm `check` reports nothing and `view` derives the scope from the testbench's waveform | Interface type format, testbench template |

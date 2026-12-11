@@ -5,7 +5,9 @@ that match its RTL, and five patches that each add one bug. Use it to try
 Circus on a design small enough to check by hand.
 
 The outputs below are what the commands print. The tests in
-`crates/circus-cli/tests/minisoc.rs` check them.
+`crates/circus-cli/tests/minisoc.rs` check them. Run every command from
+`examples/minisoc`, with `circus` on `PATH` (see Build in the top-level
+README).
 
 ## The design
 
@@ -60,7 +62,7 @@ PASS
 
 Each entry is a value of `gpio_out` and the clock cycle at which it first
 appears. `run.sh` writes the waveform to `run.vcd` and exits 0 on `PASS`,
-1 on `FAIL`.
+1 on `FAIL` and 2 when it cannot start.
 
 ## Run a bug
 
@@ -80,7 +82,9 @@ there and simulates the copy. The waveform is `build/bug-NAME/run.vcd`. Your
 | `swapped-bundle` | `soc` connects xbar target `s0` to GPIO and `s1` to RAM | `0015@12` | Yes: `soc.drawio` edges `e_xbar_ram`, `e_xbar_gpio` |
 | `no-sync` | The core reads `btn_async` directly | `0008@7 0005@9 0015@13 0095@17 0085@43` | Yes: `soc.drawio` edge `e_sync_core` |
 
-Every bug prints `FAIL`. In `no-sync` the last write comes two cycles early:
+Every bug prints `FAIL`, so `./run.sh bug NAME` exits 1 even though it
+wrote the waveform; in a script that uses `set -e`, write
+`./run.sh bug NAME || true`. In `no-sync` the last write comes two cycles early:
 the button reaches the core without the two synchronizer flops. Its edge
 `e_btn_sync` still holds, because `btn_async` still reaches `u_sync.d`.
 
@@ -129,7 +133,10 @@ not applicable (4):
 ```
 
 On a bug copy, `circus check build/bug-NAME/circus.toml` reports the findings
-in the table above and exits 1. For `swapped-bundle`:
+in the table above. It exits 1 for `missing-bypass`, `swapped-bundle` and
+`no-sync`. `alu-op` and `reset-polarity` change values, not structure: `check`
+reports 0 findings and exits 0, and the bug is found by tracing (below). For
+`swapped-bundle`:
 
 ```text
 diagrams/soc.drawio#soc e_xbar_gpio: unconnected: u_xbar.s1 does not connect to u_gpio.s: u_xbar.s1_addr is on ram_addr, u_gpio.s_addr on io_addr; ...

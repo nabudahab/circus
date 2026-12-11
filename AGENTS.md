@@ -49,7 +49,14 @@ implemented until the code and tests say so.
 - Findings, traces and layout are deterministic: sort by stable keys, never by hash
   order or time.
 - Inputs are read-only. Test fixtures are small, tracked RTL and waveforms;
-  generated output stays out of tracked files.
+  generated output stays out of tracked files. Two exceptions are tracked on
+  purpose: the curated screenshots under `screenshots/` (retake them with
+  `viewer/test/screenshots.py` when the view changes; `screenshots/README.md`
+  lists the scenes) and the JSON Schemas under `schemas/` (rewritten by the
+  schema test, `docs/contracts.md`).
+- Code is formatted with `cargo fmt` (`rustfmt.toml`); `cargo fmt --check`,
+  `cargo clippy --workspace --all-targets` and `cargo test --workspace` pass
+  before a commit.
 - Every finding rule has a passing case and a case that reintroduces the
   mistake it catches.
 - Preserve existing workspace changes. Name branches for the feature, such as

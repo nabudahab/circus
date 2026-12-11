@@ -11,9 +11,10 @@ reproduced for Circus yet.
    [doi:10.1016/j.jvlc.2013.11.005](https://doi.org/10.1016/j.jvlc.2013.11.005),
    [preprint](https://rtsys.informatik.uni-kiel.de/~biblio/downloads/papers/jvlc13.pdf).
    Extends Sugiyama-style layered layout with port constraints for data-flow
-   diagrams; the basis of ELK Layered and elkjs. *Changes:* draft layout uses
-   ELK Layered with fixed port sides; P2 tests whether partly pinned layouts
-   stay stable.
+   diagrams; the basis of ELK Layered and elkjs. *Changes:* draft layout is
+   layered in the same way, with fixed port sides (inputs left, outputs
+   right) and one pin per connection; it is Circus's own code, not ELK. P2
+   would test whether partly pinned layouts stay stable.
 2. **Klemmer, Große. "WAL: A Novel Waveform Analysis Language for Advanced
    Design Understanding and Debugging." ASP-DAC 2022, 358–364.**
    [paper](https://ics.jku.at/files/2022ASPDAC_WAL.pdf),
@@ -89,7 +90,7 @@ reproduced for Circus yet.
 
 | Tool | What it does | What Circus takes from it |
 | --- | --- | --- |
-| [netlistsvg](https://github.com/nturley/netlistsvg) | SVG schematic of one module from Yosys JSON, laid out with elkjs; accepts non-Yosys JSON too | Draft rendering path; evidence that full netlists read poorly at architecture scale |
+| [netlistsvg](https://github.com/nturley/netlistsvg) | SVG schematic of one module from Yosys JSON, laid out with elkjs; accepts non-Yosys JSON too | Considered for drafts, not used; evidence that full netlists read poorly at architecture scale |
 | [DigitalJS](https://github.com/tilk/digitaljs) (Materzok, CSERC 2019, [doi:10.1145/3375258.3375272](https://doi.org/10.1145/3375258.3375272)) | Simulates Yosys output in the browser and animates values on the schematic | Values on wires make behavior legible; but it runs its own simulator, not the user's |
 | [d3-hwschematic](https://github.com/Nic30/d3-hwschematic) | Hierarchical ELK JSON schematics with expand-on-click and net highlighting | Drill-down and net highlighting as interaction patterns |
 | Synopsys Verdi ([product page](https://www.synopsys.com/verification/debug/verdi.html)) | Schematic and source with active annotation of simulation values; driver tracing; temporal flow view combining time and structure for cause-and-effect tracing | The commercial baseline for Circus's trace, which follows the same cause-and-effect steps across the designer's own diagrams |
