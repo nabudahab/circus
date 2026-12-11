@@ -3,6 +3,7 @@
 
 use crate::manifest::Manifest;
 use crate::Error;
+use serde_json::Value as J;
 use std::path::Path;
 use std::process::Command;
 
@@ -12,7 +13,7 @@ pub const SLANG: &str = "slang";
 /// Elaborates the design with slang and returns the parsed AST JSON. slang
 /// runs in the manifest directory with relative paths, so every source file
 /// name in the AST is relative to the manifest, like the `files` keys.
-pub fn run(manifest: &Manifest, sources: &[String]) -> Result<serde_json::Value, Error> {
+pub fn run(manifest: &Manifest, sources: &[String]) -> Result<Ast, Error> {
     let dir = tempfile::tempdir().map_err(|e| Error::io(std::env::temp_dir(), e))?;
     let out = dir.path().join("ast.json");
     let mut cmd = Command::new(SLANG);
@@ -53,31 +54,67 @@ pub fn run(manifest: &Manifest, sources: &[String]) -> Result<serde_json::Value,
         )));
     }
     let text = std::fs::read_to_string(&out).map_err(|e| Error::io(&out, e))?;
-    let mut ast: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| Error::Slang(format!("slang wrote unreadable AST JSON: {e}")))?;
+    let mut ast = parse(&text).map_err(|e| Error::Slang(format!("slang wrote unreadable AST JSON: {e}")))?;
     let root = manifest.root.canonicalize().unwrap_or_else(|_| manifest.root.clone());
-    relativize(&mut ast, &root);
+    relativize(&mut ast.0, &root);
     Ok(ast)
+}
+
+/// slang's AST JSON. It nests one level per statement or operator, so a long
+/// `else if` chain or operator chain in real RTL goes far deeper than
+/// serde_json's default limit of 128. It is parsed without that limit, on a
+/// stack that grows on the heap, and dropped without recursion.
+pub struct Ast(J);
+
+impl Ast {
+    pub fn json(&self) -> &J {
+        &self.0
+    }
+}
+
+impl Drop for Ast {
+    fn drop(&mut self) {
+        let mut stack = vec![self.0.take()];
+        while let Some(v) = stack.pop() {
+            match v {
+                J::Object(o) => stack.extend(o.into_iter().map(|(_, x)| x)),
+                J::Array(a) => stack.extend(a),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Parses AST JSON of any nesting depth.
+pub(crate) fn parse(text: &str) -> serde_json::Result<Ast> {
+    use serde::Deserialize;
+    let mut de = serde_json::Deserializer::from_str(text);
+    de.disable_recursion_limit();
+    let v = J::deserialize(serde_stacker::Deserializer::new(&mut de))?;
+    de.end()?;
+    Ok(Ast(v))
 }
 
 /// Rewrites every source file name in the AST relative to `root`, with `/`
 /// separators, so names match the `files` keys.
-fn relativize(v: &mut serde_json::Value, root: &Path) {
-    use serde_json::Value as J;
-    match v {
-        J::Object(o) => {
-            for (k, x) in o.iter_mut() {
-                if matches!(k.as_str(), "source_file" | "source_file_start" | "source_file_end") {
-                    if let J::String(f) = x {
-                        *f = relative_name(f, root);
+fn relativize(v: &mut J, root: &Path) {
+    let mut stack = vec![v];
+    while let Some(v) = stack.pop() {
+        match v {
+            J::Object(o) => {
+                for (k, x) in o.iter_mut() {
+                    if matches!(k.as_str(), "source_file" | "source_file_start" | "source_file_end") {
+                        if let J::String(f) = x {
+                            *f = relative_name(f, root);
+                        }
+                    } else {
+                        stack.push(x);
                     }
-                } else {
-                    relativize(x, root);
                 }
             }
+            J::Array(a) => stack.extend(a.iter_mut()),
+            _ => {}
         }
-        J::Array(a) => a.iter_mut().for_each(|x| relativize(x, root)),
-        _ => {}
     }
 }
 

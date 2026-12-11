@@ -99,8 +99,15 @@ fn basic_graph_header_and_ports() {
     check_ids(&g);
     let m = &g.modules["basic"];
     assert_eq!(m.source.as_ref().unwrap().file, "rtl/basic.sv");
-    assert_eq!(m.ports.len(), 18);
-    assert_eq!(m.ports[0].name, "clk");
+    // basic.sv declares 16 ports; they keep declaration order.
+    let names: Vec<_> = m.ports.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "clk", "rst_n", "srst", "en", "d", "sel", "a", "b", "q_async", "q_sync", "y_if", "y_case", "y_tern",
+            "y_assign", "y_part", "word",
+        ]
+    );
     assert_eq!(port_dir(m, "clk"), (Direction::In, 1));
     assert_eq!(port_dir(m, "d"), (Direction::In, 8));
     assert_eq!(port_dir(m, "sel"), (Direction::In, 2));
@@ -400,4 +407,65 @@ fn deterministic_output() {
     let a = serde_json::to_string(&graph("iface")).unwrap();
     let b = serde_json::to_string(&graph("iface")).unwrap();
     assert_eq!(a, b);
+}
+
+/// slang's AST nests one level per `else if` and per operator. A design
+/// deeper than serde_json's default limit (128) elaborates on a test thread's
+/// small stack, keeps every branch, and yields a graph that default
+/// serde_json readers (the view bundle) can read back.
+#[test]
+fn deep_ast_elaborates() {
+    const N: usize = 300;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("rtl")).unwrap();
+    std::fs::write(dir.path().join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"deep\"\n").unwrap();
+    let mut sv = String::from(
+        "module deep (input logic [15:0] s, input logic [7:0] a, output logic [7:0] y, output logic [7:0] z,\n\
+         \x20            output logic [7:0] t);\n  always_comb begin\n",
+    );
+    for i in 0..N {
+        let els = if i == 0 { "" } else { "else " };
+        sv.push_str(&format!("    {els}if (s == 16'd{i}) y = a + 8'd{};\n", i % 256));
+    }
+    sv.push_str("    else y = '0;\n  end\n");
+    sv.push_str(&format!("  assign z = {};\n", vec!["a"; N].join(" + ")));
+    let tern: String = (0..N).map(|i| format!("s == 16'd{i} ? 8'd{} : ", i % 256)).collect();
+    sv.push_str(&format!("  assign t = {tern}a;\nendmodule\n"));
+    std::fs::write(dir.path().join("rtl/deep.sv"), sv).unwrap();
+
+    let m = circus_elab::load_manifest(dir.path().join("circus.toml")).unwrap();
+    let g = circus_elab::elaborate(&m).unwrap_or_else(|e| panic!("{e}"));
+    let deep = &g.modules["deep"];
+    check_ids(&g);
+
+    let y = assigns(deep, "y");
+    assert_eq!(y.len(), N + 1);
+    assert_eq!(y[N].conditions.len(), N);
+    assert!(y[N].conditions.iter().all(|c| !c.taken));
+    assert_eq!(y[N - 1].rhs, op(Op::Add, vec![sig("a"), c(&format!("8'd{}", (N - 1) % 256))]));
+
+    // A top-level `?:` chain splits into one assignment per arm.
+    assert_eq!(assigns(deep, "t").len(), N + 1);
+
+    // A long operator chain keeps its outer operators; the rest is opaque.
+    let z = assigns(deep, "z");
+    assert_eq!(z.len(), 1);
+    assert!(matches!(&z[0].rhs, Expr::Op { op: Op::Add, .. }), "{:?}", z[0].rhs);
+    assert_eq!(z[0].sources, vec!["a"]);
+
+    let json = serde_json::to_string(&g).unwrap();
+    let back: ImplGraph = serde_json::from_str(&json).expect("default serde_json reads the graph");
+    assert_eq!(back.modules["deep"].assignments.len(), deep.assignments.len());
+}
+
+/// The spectrum-soc example (procedural loops over automatic variables,
+/// interfaces, packages) elaborates, and every `seq` target is a register.
+#[test]
+fn spectrum_soc_example_elaborates() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/spectrum-soc/circus.toml");
+    let m = circus_elab::load_manifest(&path).unwrap();
+    let g = circus_elab::elaborate(&m).unwrap_or_else(|e| panic!("elaborating spectrum-soc: {e}"));
+    assert_eq!(g.top, "soc");
+    assert_eq!(g.modules.len(), 16, "{:?}", g.modules.keys());
+    check_ids(&g);
 }

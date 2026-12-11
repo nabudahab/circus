@@ -65,5 +65,5 @@ pub fn elaborate(manifest: &Manifest) -> Result<ImplGraph, Error> {
         let text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
         files.insert(f.clone(), text);
     }
-    convert::convert(&ast, &manifest.design.top, files, &manifest.root)
+    convert::convert(ast.json(), &manifest.design.top, files, &manifest.root)
 }
