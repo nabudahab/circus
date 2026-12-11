@@ -265,6 +265,8 @@ class App {
   valuesAt(paths, time) {
     const out = new Map();
     if (time === null || !paths.length || !this.wave || !this.wave.scope) return out;
+    // Bound the cache before filling it, so this call's values stay in it.
+    if (this.valueCache.size > 200000) this.valueCache.clear();
     const need = paths.filter((p) => !this.valueCache.has(time + '|' + p));
     if (need.length) {
       let got = [];
@@ -272,7 +274,6 @@ class App {
       for (const r of got) this.valueCache.set(time + '|' + r.path, r);
       for (const p of need) if (!this.valueCache.has(time + '|' + p)) this.valueCache.set(time + '|' + p, { path: p, value: 'no-data', waveform: null, width: null });
     }
-    if (this.valueCache.size > 200000) this.valueCache.clear();
     for (const p of paths) out.set(p, this.valueCache.get(time + '|' + p));
     return out;
   }
