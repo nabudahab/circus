@@ -7,23 +7,61 @@ import { svg, reducedMotion } from './util.js';
 const NEAR = 0.75;
 const HEAD = { rest: [7, 3.6, 4], lit: [9, 4.8, 5.5], trace: [10, 5.4, 6] };
 
-// draw.io labels may hold HTML; the viewer shows their text, one line per <br>.
-export function labelLines(label) {
+// Lines of a label. The loader gives plain text with one line per draw.io
+// line; markup left in older bundles is reduced to text here too. `keepBlank`
+// keeps inner empty lines and leading spaces (a monospace note's columns).
+export function labelLines(label, keepBlank) {
   if (!label) return [];
   const text = String(label)
     .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p)>/gi, '\n').replace(/<[^>]*>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  if (keepBlank) return text.split('\n').map((s) => s.replace(/\s+$/, ''));
   return text.split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
+// Word-wrap one line to at most `max` characters; a longer word stays whole.
 function wrap(text, max) {
   const out = [];
   let line = '';
   for (const word of String(text).split(/\s+/)) {
+    if (!word) continue;
     if (line && (line + ' ' + word).length > max) { out.push(line); line = word; } else line = line ? line + ' ' + word : word;
   }
   if (line) out.push(line);
   return out;
+}
+
+// Average glyph advance as a fraction of the font size; good enough to wrap
+// before drawing. fit() corrects with measured lengths once drawn.
+const ADVANCE = { sans: 0.58, mono: 0.61 };
+const MIN_FONT = 6.5;
+
+// Lines of text inside a box (x, y, w, h). o: { cls, size, lead, anchor:
+// 'start'|'middle'|'end', valign: 'top'|'middle'|'bottom', mono, wrap, pre }.
+// Wraps long lines at spaces and shrinks the font when the lines are taller
+// than the box. Each line records its box width for fit().
+let fitGroup = 0;
+function textBox(parent, lines, box, o) {
+  const group = String(++fitGroup);
+  const adv = ADVANCE[o.mono ? 'mono' : 'sans'];
+  let size = o.size;
+  let out = lines;
+  if (o.wrap !== false) {
+    const max = Math.max(4, Math.floor(box.w / (size * adv)));
+    out = lines.flatMap((l) => (l.length > max ? wrap(l, max) : [l]));
+  }
+  const lead = o.lead || 1.25;
+  if (out.length * size * lead > box.h && out.length) size = Math.max(MIN_FONT, box.h / (out.length * lead));
+  const step = size * lead;
+  const total = out.length * step;
+  const anchor = o.anchor || 'middle';
+  const tx = anchor === 'start' ? box.x : anchor === 'end' ? box.x + box.w : box.x + box.w / 2;
+  const valign = o.valign || 'middle';
+  const top = valign === 'top' ? box.y : valign === 'bottom' ? box.y + box.h - total : box.y + (box.h - total) / 2;
+  return out.map((l, i) => svg('text', {
+    class: o.cls, x: round(tx), y: round(top + step * (i + 0.5)), 'data-fit': round(box.w), 'data-fit-group': group,
+    style: `font-size:${round(size)}px;text-anchor:${anchor};dominant-baseline:central` + (o.pre ? ';white-space:pre' : ''), text: l,
+  }, parent));
 }
 
 const round = (v) => Math.round(v * 10) / 10;
@@ -115,6 +153,9 @@ export class DiagramView {
       this.edges.set(e.id, { model: e, pts, cum: cumulative(pts), paths: ep, bus: (width || 1) > 1 || ep.from.length > 1 });
     }
     for (const b of page.blocks || []) this.drawBlock(b);
+    for (const o of page.omissions || []) {
+      if (o.w > 0 && o.h > 0 && !blockById.has(o.id)) this.drawBlock({ id: o.id, kind: 'omit', label: o.label, reason: o.reason, x: o.x, y: o.y, w: o.w, h: o.h });
+    }
     for (const [id, w] of this.edges) this.drawEdge(id, w);
     this.drawJunctions();
   }
@@ -124,6 +165,7 @@ export class DiagramView {
     let x0 = 0, y0 = 0, x1 = page.width || 0, y1 = page.height || 0;
     const grow = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
     for (const b of page.blocks || []) { grow(b.x, b.y - 40); grow(b.x + b.w, b.y + b.h + 8); }
+    for (const o of page.omissions || []) if (o.w > 0 && o.h > 0) { grow(o.x, o.y); grow(o.x + o.w, o.y + o.h); }
     for (const d of page.decorations || []) grow(d.x + (d.w || 0), d.y + (d.h || 0));
     for (const e of page.edges || []) for (const p of e.points || []) grow(p[0], p[1]);
     const pad = 24;
@@ -132,12 +174,45 @@ export class DiagramView {
 
   drawDecoration(d) {
     const g = svg('g', { class: 'deco', 'data-id': d.id }, this.gDeco);
-    const lines = labelLines(d.label);
-    if (d.w > 0 && d.h > 0 && !(d.style && d.style.text !== undefined)) {
+    const st = d.style || {};
+    if (d.w > 0 && d.h > 0 && st.text === undefined) {
+      // A container: a dashed region with its title in the top left corner.
       svg('rect', { x: d.x, y: d.y, width: d.w, height: d.h, rx: 10, class: 'region' }, g);
-      lines.forEach((l, i) => svg('text', { x: d.x + 12, y: d.y + 20 + i * 15, class: 'region-label', text: l }, g));
-    } else {
-      lines.forEach((l, i) => svg('text', { x: d.x + (d.w || 0) / 2, y: d.y + (d.h || 0) / 2 + i * 16, class: 'deco-text', 'text-anchor': d.w ? 'middle' : 'start', text: l }, g));
+      textBox(g, labelLines(d.label), { x: d.x + 12, y: d.y + 8, w: d.w - 24, h: Math.min(d.h - 8, 40) }, { cls: 'region-label', size: 12, anchor: 'start', valign: 'top' });
+      return;
+    }
+    const lines = labelLines(d.label, true);
+    if (!lines.length) return;
+    const mono = /courier|mono|consol/i.test(st.fontFamily || '');
+    const size = Math.min(14, Math.max(9, Number(st.fontSize) || 12));
+    const boxed = d.w > 0 && d.h > 0 && st.strokeColor && st.strokeColor !== 'none';
+    if (boxed) svg('rect', { x: d.x, y: d.y, width: d.w, height: d.h, rx: 6, class: 'note' }, g);
+    const pad = boxed ? 8 : 2;
+    const anchor = { left: 'start', right: 'end' }[st.align] || 'middle';
+    const valign = { top: 'top', bottom: 'bottom' }[st.verticalAlign] || 'middle';
+    const w = d.w > 0 ? d.w - 2 * pad : Math.max(...lines.map((l) => l.length)) * size * ADVANCE[mono ? 'mono' : 'sans'];
+    const h = d.h > 0 ? d.h - 2 * pad : lines.length * size * 1.3;
+    textBox(g, lines, { x: d.x + pad, y: d.y + pad, w, h }, { cls: 'deco-text' + (mono ? ' mono' : ''), size, lead: 1.3, anchor, valign, mono, wrap: !mono, pre: mono });
+  }
+
+  // Shrink every label wider than its box, measured now that the page is
+  // drawn; the lines of one label shrink together so columns stay aligned.
+  // Call once the drawing is in the document.
+  fit() {
+    const scale = new Map();
+    const texts = [...this.svg.querySelectorAll('text[data-fit]')];
+    for (const t of texts) {
+      let len = 0;
+      try { len = t.getComputedTextLength(); } catch (e) { continue; }
+      const max = Number(t.getAttribute('data-fit'));
+      const key = t.getAttribute('data-fit-group') || t;
+      if (len > max) scale.set(key, Math.min(scale.get(key) || 1, (max / len) * 0.98));
+    }
+    for (const t of texts) {
+      const f = scale.get(t.getAttribute('data-fit-group') || t);
+      if (!f) continue;
+      const size = parseFloat(getComputedStyle(t).fontSize) || 12;
+      t.style.fontSize = Math.max(MIN_FONT, size * f).toFixed(2) + 'px';
     }
   }
 
@@ -164,10 +239,12 @@ export class DiagramView {
     if (b.kind === 'reg' || b.kind === 'bar') {
       svg('polyline', { class: 'clk', points: [cx - 6, y + h, cx, y + h - 7, cx + 6, y + h].join(' ') }, g);
     }
+    // The double bar of a synchronizer sits at its left end, the label beside it.
+    const syncGlyph = b.kind === 'sync' && w >= 64 ? 30 : 0;
     if (b.kind === 'sync') {
-      const bx = cx - 5;
-      svg('line', { class: 'syncbar', x1: bx, y1: y + 6, x2: bx, y2: y + h - 6 }, g);
-      svg('line', { class: 'syncbar', x1: bx + 10, y1: y + 6, x2: bx + 10, y2: y + h - 6 }, g);
+      const bx = syncGlyph ? x + 11 : cx - 5;
+      svg('line', { class: 'syncbar', x1: bx, y1: y + 7, x2: bx, y2: y + h - 7 }, g);
+      svg('line', { class: 'syncbar', x1: bx + 9, y1: y + 7, x2: bx + 9, y2: y + h - 7 }, g);
     }
     if (b.kind === 'mem') {
       for (let i = 1; i <= 3; i++) svg('line', { class: 'memrow', x1: x + 6, y1: y + h - i * 7, x2: x + w - 6, y2: y + h - i * 7 }, g);
@@ -175,29 +252,40 @@ export class DiagramView {
 
     if (b.kind === 'module') {
       const child = design.blockInstance(this.page, this.inst, b.id);
-      svg('text', { class: 't title', x: x + 14, y: y + 24, text: lines[0] || b.id }, g);
-      lines.slice(1).forEach((l, i) => svg('text', { class: 's', x: x + 14, y: y + 42 + i * 14, 'text-anchor': 'start', text: l }, g));
-      if (child) {
-        const name = child.path.split('.').pop();
-        svg('text', { class: 's inst', x: x + 14, y: y + h - 14, 'text-anchor': 'start', text: `${name} : ${child.module}` }, g);
-        if (design.pagesOf(child.module).length) {
-          const chip = svg('g', { class: 'open-chip' }, g);
-          svg('rect', { x: x + w - 54, y: y + h - 26, width: 44, height: 18, rx: 9 }, chip);
-          svg('text', { x: x + w - 32, y: y + h - 16.5, text: 'open ›' }, chip);
-        }
+      const name = child ? child.path.split('.').pop() : null;
+      const openable = child && design.pagesOf(child.module).length > 0;
+      // The footer names the instance and module unless the label already does.
+      const footer = child && !lines.includes(name) ? `${name} : ${child.module}` : null;
+      const head = lines.length ? lines : [b.id];
+      const bottom = footer || openable ? 30 : 8;
+      const avail = h - 12 - bottom;
+      textBox(g, head.slice(0, 1), { x: x + 14, y: y + 10, w: w - 28, h: Math.min(22, avail) }, { cls: 't title', size: 15, anchor: 'start', valign: 'top', lead: 1.2 });
+      if (head.length > 1) textBox(g, head.slice(1), { x: x + 14, y: y + 32, w: w - 28, h: Math.max(14, avail - 22) }, { cls: 's', size: 11.5, anchor: 'start', valign: 'top', mono: true, lead: 1.3 });
+      if (footer) textBox(g, [footer], { x: x + 14, y: y + h - 24, w: w - 28 - (openable ? 50 : 0), h: 16 }, { cls: 's inst', size: 11, anchor: 'start', mono: true, wrap: false });
+      if (openable) {
+        const chip = svg('g', { class: 'open-chip' }, g);
+        svg('rect', { x: x + w - 54, y: y + h - 26, width: 44, height: 18, rx: 9 }, chip);
+        svg('text', { x: x + w - 32, y: y + h - 16.5, text: 'open ›' }, chip);
       }
     } else if (b.kind === 'omit') {
       const om = (this.page.omissions || []).find((o) => o.id === b.id);
       const reason = (om && om.reason) || b.reason || '';
-      let ty = y + 20;
-      for (const l of lines) { svg('text', { class: 't omit-title', x: x + 10, y: ty, text: l }, g); ty += 15; }
-      for (const l of wrap(reason, Math.max(10, Math.floor((w - 20) / 6.4)))) { svg('text', { class: 's omit-reason', x: x + 10, y: ty, text: l }, g); ty += 13; }
+      // The note shows its label; the reason is in the tooltip. A note
+      // without a label shows the reason.
+      const text = lines.length ? lines : [reason];
+      textBox(g, text, { x: x + 10, y: y + 8, w: w - 20 - Math.min(14, w / 4), h: h - 16 }, { cls: 's omit-reason', size: 11.5, anchor: 'start', valign: 'top', lead: 1.3 });
     } else if ((b.kind === 'reg' || b.kind === 'bar') && h > w * 1.6 && w < 44) {
-      svg('text', { class: 't', x: cx, y: cy, transform: `rotate(-90 ${cx} ${cy})`, text: lines.join(' ') }, g);
+      const t = svg('text', { class: 't', x: cx, y: cy, transform: `rotate(-90 ${cx} ${cy})`, 'data-fit': h - 12, text: lines.join(' ') }, g);
+      t.style.fontSize = '12px';
     } else {
-      const lx = b.kind === 'alu' || b.kind === 'add' ? cx + w * 0.08 : cx;
-      const top = cy - ((lines.length - 1) * 16) / 2;
-      lines.forEach((l, i) => svg('text', { class: 't', x: lx, y: top + i * 16, text: l }, g));
+      // Centered lines inside the shape; slanted shapes leave room at the ends.
+      const inset = b.kind === 'alu' || b.kind === 'add' ? { l: w * 0.22, r: w * 0.08, t: h * 0.2, b: h * 0.2 }
+        : b.kind === 'mux' ? { l: 4, r: 4, t: h * 0.2, b: h * 0.2 }
+        : b.kind === 'mem' ? { l: 6, r: 6, t: 4, b: 24 }
+        : b.kind === 'port' ? { l: Math.min(h, w) / 4, r: Math.min(h, w) / 4, t: 2, b: 2 }
+        : { l: 6 + syncGlyph, r: 6, t: 4, b: b.kind === 'reg' || b.kind === 'bar' ? 9 : 4 };
+      const size = b.kind === 'mux' || b.kind === 'reg' || b.kind === 'bar' || b.kind === 'add' ? 12 : 14;
+      textBox(g, lines, { x: x + inset.l, y: y + inset.t, w: w - inset.l - inset.r, h: h - inset.t - inset.b }, { cls: 't', size, lead: 1.2 });
     }
     g.appendChild(svg('title', { text: this.tooltip(b) }));
     if (!isOmit) {
@@ -418,20 +506,53 @@ export class DiagramView {
     const b = blk.model;
     const shown = list.slice(0, 3);
     const more = list.length - shown.length;
-    let by = b.y - 20 - (shown.length - 1) * 19;
-    if (b.kind === 'port' && b.y + b.h + 4 + shown.length * 19 < this.height) by = b.y + b.h + 4;
-    shown.forEach((v, i) => {
-      const text = list.length > 1 ? `${v.short} ${v.text}` : v.text;
+    const texts = shown.map((v, i) => (list.length > 1 ? `${v.short} ${v.text}` : v.text) + (i === shown.length - 1 && more > 0 ? ` +${more}` : ''));
+    const spot = this.badgeSpot(blk, shown, more);
+    texts.forEach((text, i) => {
+      const v = shown[i];
       const tw = text.length * 7 + 14;
-      const x = b.x + b.w / 2 - tw / 2, y = by + i * 19;
+      const x = spot.x - tw / 2, y = spot.y + i * 19;
       const g = svg('g', { class: `badge v-${v.cls}` + (v.changed ? ' changed' : ''), tabindex: '0', role: 'button', 'data-path': v.path }, this.gTag);
       svg('rect', { x, y, width: tw, height: 17, rx: 8.5 }, g);
-      svg('text', { x: x + tw / 2, y: y + 9, text: text + (i === shown.length - 1 && more > 0 ? ` +${more}` : '') }, g);
+      svg('text', { x: x + tw / 2, y: y + 9, text }, g);
       g.appendChild(svg('title', { text: v.title }));
       const pick = (e) => { e.stopPropagation(); this.opts.onPick('value', v.path); };
       g.addEventListener('click', pick);
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(e); });
     });
+  }
+
+  // Where a block's badge stack goes: the first of above, below, right or
+  // left that overlaps no other block or badge stack (else the least
+  // overlapped). Chosen once per block from the signal names and a typical
+  // value width, so badges stay put while the run is stepped.
+  badgeSpot(blk, shown, more) {
+    if (!this.badgeSpots) { this.badgeSpots = new Map(); this.badgeRects = []; }
+    if (this.badgeSpots.has(blk.model.id)) return this.badgeSpots.get(blk.model.id);
+    const b = blk.model;
+    const many = shown.length > 1 || more > 0;
+    const tw = Math.max(...shown.map((v) => (many ? v.short.length + 1 : 0) + 6)) * 7 + 14 + (more ? 21 : 0);
+    const th = shown.length * 19 - 2;
+    const cx = b.x + b.w / 2;
+    const cands = [
+      { x: cx, y: b.y - 4 - th },
+      { x: cx, y: b.y + b.h + 4 },
+      { x: b.x + b.w + 4 + tw / 2, y: b.y },
+      { x: b.x - 4 - tw / 2, y: b.y },
+    ];
+    if (b.kind === 'port') cands.unshift(cands.splice(1, 1)[0]);
+    const overlap = (r, o) => Math.max(0, Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x)) * Math.max(0, Math.min(r.y + r.h, o.y + o.h) - Math.max(r.y, o.y));
+    const obstacles = [...this.blocks.values()].filter((o) => o !== blk && o.model.kind !== 'omit').map((o) => o.model).concat(this.badgeRects);
+    let best = null;
+    for (const c of cands) {
+      const r = { x: c.x - tw / 2, y: c.y, w: tw, h: th };
+      const cost = obstacles.reduce((sum, o) => sum + overlap(r, o), 0);
+      if (!best || cost < best.cost) best = { c, r, cost };
+      if (!cost) break;
+    }
+    this.badgeRects.push(best.r);
+    this.badgeSpots.set(b.id, best.c);
+    return best.c;
   }
 
   // trace: { blocks: Map(id -> 'now'|'past'), edges: Map(id -> 'now'|'past') }

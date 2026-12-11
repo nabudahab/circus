@@ -340,6 +340,7 @@ class App {
         onOpen: (id) => this.openBlock(id),
       });
       this.stage.show(this.diagram.svg, this.diagram.width, this.diagram.height);
+      this.diagram.fit();
       this.diagram.markFindings(this.design.findingsFor(page));
       this.selected = null;
     }

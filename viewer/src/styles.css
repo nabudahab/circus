@@ -217,6 +217,8 @@ body.no-wave .wave-hint { display: flex; }
 .diagram .region { fill: color-mix(in srgb, var(--sunken) 35%, transparent); stroke: var(--rule-strong); stroke-dasharray: 5 4; }
 .diagram .region-label { fill: var(--muted); font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; font-weight: 600; }
 .diagram .deco-text { fill: var(--muted); font-size: 13px; }
+.diagram .deco-text.mono { font-family: var(--font-mono); }
+.diagram .note { fill: var(--surface); stroke: var(--rule-strong); }
 .node { cursor: pointer; }
 .node:focus { outline: none; }
 .node .shape { fill: var(--block); stroke: var(--block-line); stroke-width: 1.2; }
