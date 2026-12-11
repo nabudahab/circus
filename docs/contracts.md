@@ -63,7 +63,8 @@ Written by `circus-elab` (native only). Read by everything else.
   A `case` item becomes an `eq` condition between the case expression and the
   item (several items → `or`). `reset: true` marks the reset branch of a
   register.
-- `sources` lists every signal read by `rhs` and by `conditions`.
+- `sources` lists every signal read by `rhs` and by `conditions`, including
+  the module signals a called function reads in its body.
 - Later assignments to the same target in one block override earlier ones
   (SystemVerilog semantics); order in the array is source order.
 - `files` holds every source file's text so the view can show lines.
@@ -188,12 +189,17 @@ At system level a bundle name (`dmem` in `u_core.dmem`) resolves, in order, to
 a bundle declared in an interface type file, a port of that name, or the ports
 named `dmem_*`. Two bundles pair their signals by the part after the prefix
 (`dmem_valid` with `m_valid`) and connect when each pair shares a net in the
-page module (`assign a = b;` joins two nets).
+page module (`assign a = b;` joins two nets). A port of a plain-port bundle
+that is a clock or reset input of its module (derived from the RTL) needs no
+partner on the other side.
 
 At register level an edge holds when its source signal reaches its
 destination within one clock cycle: through combinational assignments and
 combinational paths through child instances, optionally ending at a
-register's D input (the register's clock and reset excluded).
+register's D input (the register's clock and reset excluded). A child
+instance's output driven combinationally by a register inside the child
+counts as that register: an input that reaches the register's D input
+reaches the output in one cycle.
 
 ## Bound model and findings (`circus-check/1`)
 
@@ -250,7 +256,9 @@ as drawn when any edge joins its two blocks in that direction.
 left to right (top to bottom for a horizontal bar) or ends at: a drawn
 register boundary the RTL does not register, a register the drawing does not
 show (an edge into a block that is not `reg`, `mem` or `bar`), or more than
-one boundary on one edge. Edges crossing a bar backwards (bypass and
+one boundary on one edge. An edge ends at a bar when its destination block
+overlaps that bar on the page: a block drawn on a bar stands for a component
+that registers its output. Edges crossing a bar backwards (bypass and
 feedback) are not compared. A page without bars is `not_checked`.
 
 `crossing` compares clock domains: at register level the clocks of the

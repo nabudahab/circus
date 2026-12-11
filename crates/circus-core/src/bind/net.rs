@@ -30,6 +30,9 @@ pub struct ModNet {
     alias: BTreeMap<String, String>,
     /// Input port to the output ports it reaches combinationally.
     pub port_paths: BTreeMap<String, BTreeSet<String>>,
+    /// Input port to the output ports it reaches through exactly one register
+    /// (here or in a child), its clock and reset excluded.
+    pub port_seq_paths: BTreeMap<String, BTreeSet<String>>,
     pub clock_ports: BTreeSet<String>,
     pub reset_ports: BTreeSet<String>,
     /// First assignment to each target, for evidence.
@@ -225,15 +228,21 @@ fn module_net(graph: &ImplGraph, m: &Module, done: &BTreeMap<String, ModNet>) ->
             if !matches!(dir(&cin.port), Some(Direction::In | Direction::Inout)) {
                 continue;
             }
-            let Some(outs) = child.port_paths.get(&cin.port) else { continue };
+            let empty = BTreeSet::new();
+            let comb_outs = child.port_paths.get(&cin.port).unwrap_or(&empty);
+            // A register inside the child: the outputs it drives are loaded from this input.
+            let seq_outs = child.port_seq_paths.get(&cin.port).unwrap_or(&empty);
             for cout in &inst.connections {
-                if !outs.contains(&cout.port) || !matches!(dir(&cout.port), Some(Direction::Out | Direction::Inout)) {
+                if !matches!(dir(&cout.port), Some(Direction::Out | Direction::Inout)) {
                     continue;
                 }
                 for s in &cin.sources {
                     for t in &cout.sources {
-                        if s != t {
+                        if comb_outs.contains(&cout.port) && s != t {
                             net.add_comb(s, t);
+                        }
+                        if seq_outs.contains(&cout.port) {
+                            net.seq.entry(s.clone()).or_default().insert(t.clone());
                         }
                     }
                 }
@@ -248,6 +257,17 @@ fn module_net(graph: &ImplGraph, m: &Module, done: &BTreeMap<String, ModNet>) ->
             net.comb_closure(&p.name).into_iter().filter(|s| s != &p.name && outputs.contains(s.as_str())).collect();
         if !reach.is_empty() {
             net.port_paths.insert(p.name.clone(), reach);
+        }
+        let loaded: BTreeSet<String> = net
+            .comb_closure(&p.name)
+            .iter()
+            .filter_map(|s| net.seq.get(s))
+            .flatten()
+            .flat_map(|r| net.comb_closure(r))
+            .filter(|s| outputs.contains(s.as_str()))
+            .collect();
+        if !loaded.is_empty() {
+            net.port_seq_paths.insert(p.name.clone(), loaded);
         }
     }
     // Clock and reset ports: used as such here or by a child.
