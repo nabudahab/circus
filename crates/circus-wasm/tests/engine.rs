@@ -64,7 +64,7 @@ fn session_flow() {
     assert_eq!(step["load"], json!({ "edge_time": 25, "enable": "0x1", "reset": false }));
     assert_eq!(step["reset"]["active"], json!("low"));
     assert_eq!(step["reset"]["kind"], json!("async"));
-    assert_eq!(step["source"], json!({ "file": "trace_top.sv", "line": 19 }));
+    assert_eq!(step["source"], json!({ "file": "trace_top.sv", "line": 19, "column": 18, "end_line": 19, "end_column": 27 }));
 
     // Switching scope: an unknown scope is refused with the candidates.
     let msg = e.set_scope("tb_trace.nope").unwrap_err();

@@ -118,7 +118,7 @@ pub fn select_diagram(bundle: &mut serde_json::Value, name: &str) -> Result<(), 
     if let Some(b) = check["bindings"].as_object_mut() {
         b.retain(|k, _| keys.contains(k));
     }
-    for list in ["findings", "not_checked"] {
+    for list in ["findings", "not_checked", "not_applicable"] {
         if let Some(items) = check[list].as_array_mut() {
             items.retain(|f| f.get("page").is_none() || keys.contains(&key(f)));
         }

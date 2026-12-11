@@ -97,8 +97,11 @@ fn register_page_clean() {
     assert_eq!(b.blocks["pc"].signals, ["pc_q"]);
     assert_eq!(b.blocks["imem"].ports, ["imem_addr", "imem_rdata"]);
     assert_eq!(b.edges["e_pc_imem"], EdgeBinding { from: "pc_q".into(), to: "imem_addr".into(), pairs: vec![], derived: false });
-    // Edges from ports have no clock domain: reported as not checked, never as passed.
-    assert!(r.not_checked.iter().any(|n| n.element == "e_jmp_next" && n.rule == Rule::Crossing));
+    // An edge from a port has no register launching it in this module:
+    // crossing does not apply (the parent's page compares it), and it is
+    // listed as such, never as passed and never as not checked.
+    assert!(r.not_applicable.iter().any(|n| n.elements.contains(&"e_jmp_next".to_string()) && n.rule == Rule::Crossing), "{}", show(&r));
+    assert!(r.not_checked.is_empty(), "{}", show(&r));
     assert!(!r.not_checked.iter().any(|n| n.rule == Rule::Stage));
 }
 
@@ -412,8 +415,9 @@ fn system_page_clean() {
     let e = &b.edges["e_dmem"];
     assert_eq!((e.from.as_str(), e.to.as_str()), ("u_core.dmem", "u_mem.s"));
     assert!(e.pairs.contains(&["u_core.dmem_valid".to_string(), "u_mem.s_valid".to_string()]));
-    // led is a page port: its clock domain is unknown.
-    assert!(r.not_checked.iter().any(|n| n.element == "e_led" && n.rule == Rule::Crossing));
+    // led is a page port: its clocks are compared on the parent's page.
+    assert!(r.not_applicable.iter().any(|n| n.elements.contains(&"e_led".to_string()) && n.rule == Rule::Crossing), "{}", show(&r));
+    assert!(r.not_checked.is_empty(), "{}", show(&r));
 }
 
 #[test]
@@ -510,6 +514,142 @@ fn system_crossing() {
     assert!(has(&r, "e_dmem", Rule::Crossing, "u_core.dmem is clocked by clk and u_mem.s by clk2"), "{}", show(&r));
     // Edges into and out of the sync block are never crossings.
     assert!(!r.findings.iter().any(|f| f.element == "e_sync" || f.element == "e_btn"));
+}
+
+/// `cnt` holds a register on its clock input; `top` loads its output into
+/// `r` on `r_clock`.
+fn child_reg_graph(r_clock: &str) -> ImplGraph {
+    let cnt = M::new("cnt").input("clk", 1).input("rst_n", 1).output("q", 8).reg("q", &["q"], "clk");
+    let top = M::new("top")
+        .input("c1", 1)
+        .input("c2", 1)
+        .input("rst_n", 1)
+        .signal("cq", 8)
+        .inst("u_cnt", "cnt", &[("clk", &["c1"]), ("rst_n", &["rst_n"]), ("q", &["cq"])])
+        .reg("r", &["cq"], r_clock);
+    graph("top", vec![cnt, top])
+}
+
+#[test]
+fn register_crossing_from_a_child_register() {
+    let blocks = vec![block("cq", Kind::Logic, "cq", 0.0, 100.0), block("r", Kind::Reg, "r", 200.0, 100.0)];
+    let p = page("top", Level::Register, blocks, &[("e_cq_r", "cq", "r", "")], vec![]);
+    // cq is launched by the register inside u_cnt, on c1.
+    let r = run(&[p.clone()], &child_reg_graph("c2"));
+    assert!(has(&r, "e_cq_r", Rule::Crossing, "cq (clock c1) reaches r (clock c2)"), "{}", show(&r));
+    let r = run(&[p], &child_reg_graph("c1"));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Crossing), "{}", show(&r));
+    // Compared, so neither not checked nor not applicable.
+    assert!(!r.not_checked.iter().any(|n| n.rule == Rule::Crossing), "{}", show(&r));
+    assert!(!r.not_applicable.iter().any(|n| n.rule == Rule::Crossing), "{}", show(&r));
+}
+
+#[test]
+fn register_crossing_flags_only_the_foreign_input_of_a_merge() {
+    // y = a ^ b feeds r on c1; a is on c1, b on `b_clock`.
+    let g = |b_clock: &str| {
+        let top = M::new("top")
+            .input("c1", 1)
+            .input("c2", 1)
+            .input("rst_n", 1)
+            .input("da", 8)
+            .input("db", 8)
+            .signal("y", 8)
+            .reg("a", &["da"], "c1")
+            .reg("b", &["db"], b_clock)
+            .comb("y", &["a", "b"])
+            .reg("r", &["y"], "c1");
+        graph("top", vec![top])
+    };
+    let blocks = vec![
+        block("a", Kind::Reg, "a", 0.0, 0.0),
+        block("b", Kind::Reg, "b", 0.0, 200.0),
+        block("y", Kind::Logic, "y", 100.0, 100.0),
+        block("r", Kind::Reg, "r", 200.0, 100.0),
+    ];
+    let edges = [("e_a_y", "a", "y", ""), ("e_b_y", "b", "y", ""), ("e_y_r", "y", "r", "")];
+    let p = page("top", Level::Register, blocks, &edges, vec![]);
+    let r = run(&[p.clone()], &g("c2"));
+    assert!(has(&r, "e_b_y", Rule::Crossing, "b (clock c2) reaches y (clock c1)"), "{}", show(&r));
+    assert!(!r.findings.iter().any(|f| f.element == "e_a_y" && f.rule == Rule::Crossing), "{}", show(&r));
+    let r = run(&[p], &g("c1"));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Crossing), "{}", show(&r));
+}
+
+#[test]
+fn system_crossing_through_a_dual_clock_instance() {
+    // `dual` captures d on cb and launches q on ca; u_src launches on c1.
+    let g = |cb: &str| {
+        let src = M::new("src").input("clk", 1).input("rst_n", 1).output("q", 8).reg("q", &["q"], "clk");
+        let dual = M::new("dual")
+            .input("ca", 1)
+            .input("cb", 1)
+            .input("rst_n", 1)
+            .input("d", 8)
+            .output("q", 8)
+            .signal("x", 8)
+            .reg("x", &["d"], "cb")
+            .reg("q", &["x"], "ca");
+        let top = M::new("top")
+            .input("c1", 1)
+            .input("c2", 1)
+            .input("rst_n", 1)
+            .output("o", 8)
+            .signal("n", 8)
+            .inst("u_src", "src", &[("clk", &["c1"]), ("rst_n", &["rst_n"]), ("q", &["n"])])
+            .inst("u_dual", "dual", &[("ca", &["c1"]), ("cb", &[cb]), ("rst_n", &["rst_n"]), ("d", &["n"]), ("q", &["o"])]);
+        graph("top", vec![src, dual, top])
+    };
+    let blocks = vec![
+        module_block("src", "u_src", "src", 0.0, 100.0),
+        module_block("dual", "u_dual", "dual", 200.0, 100.0),
+        block("o", Kind::Port, "o", 400.0, 100.0),
+    ];
+    let edges = [("e_n", "src", "dual", "u_src.q u_dual.d"), ("e_o", "dual", "o", "u_dual.q o")];
+    let p = page("top", Level::System, blocks, &edges, vec![omission("n_clk", "c1 c2 rst_n")]);
+    let r = run(&[p.clone()], &g("c2"));
+    assert!(has(&r, "e_n", Rule::Crossing, "u_src.q is launched on c1 and captured by u_dual.d on c2"), "{}", show(&r));
+    // u_dual also runs on c1, but d is not captured on it.
+    let r = run(&[p], &g("c1"));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Crossing), "{}", show(&r));
+    assert!(r.not_checked.is_empty(), "{}", show(&r));
+}
+
+#[test]
+fn system_crossing_through_a_comb_instance() {
+    // u_src (c1) -> u_mux (no register) -> u_dst (`dst_clock`).
+    let g = |dst_clock: &str| {
+        let src = M::new("src").input("clk", 1).input("rst_n", 1).output("q", 8).reg("q", &["q"], "clk");
+        let mux = M::new("mux").input("i", 8).output("o", 8).comb("o", &["i"]);
+        let dst = M::new("dst").input("clk", 1).input("rst_n", 1).input("d", 8).output("q", 8).reg("q", &["d"], "clk");
+        let top = M::new("top")
+            .input("c1", 1)
+            .input("c2", 1)
+            .input("rst_n", 1)
+            .output("o", 8)
+            .signal("a", 8)
+            .signal("b", 8)
+            .inst("u_src", "src", &[("clk", &["c1"]), ("rst_n", &["rst_n"]), ("q", &["a"])])
+            .inst("u_mux", "mux", &[("i", &["a"]), ("o", &["b"])])
+            .inst("u_dst", "dst", &[("clk", &[dst_clock]), ("rst_n", &["rst_n"]), ("d", &["b"]), ("q", &["o"])]);
+        graph("top", vec![src, mux, dst, top])
+    };
+    let blocks = vec![
+        module_block("src", "u_src", "src", 0.0, 100.0),
+        module_block("mux", "u_mux", "mux", 200.0, 100.0),
+        module_block("dst", "u_dst", "dst", 400.0, 100.0),
+        block("o", Kind::Port, "o", 600.0, 100.0),
+    ];
+    let edges = [("e_a", "src", "mux", "u_src.q u_mux.i"), ("e_b", "mux", "dst", "u_mux.o u_dst.d"), ("e_o", "dst", "o", "u_dst.q o")];
+    let p = page("top", Level::System, blocks, &edges, vec![omission("n_clk", "c1 c2 rst_n")]);
+    let r = run(&[p.clone()], &g("c2"));
+    assert!(has(&r, "e_a", Rule::Crossing, "u_src.q is launched on c1 and captured by u_mux.i on c2"), "{}", show(&r));
+    assert!(has(&r, "e_b", Rule::Crossing, "u_mux.o is launched on c1 and captured by u_dst.d on c2"), "{}", show(&r));
+    let r = run(&[p], &g("c1"));
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Crossing), "{}", show(&r));
+    // Compared through the mux, so only the page port's edge does not apply.
+    let na: Vec<&String> = r.not_applicable.iter().filter(|n| n.rule == Rule::Crossing).flat_map(|n| &n.elements).collect();
+    assert_eq!(na, vec!["e_o"], "{}", show(&r));
 }
 
 const IFACE: &str = r#"

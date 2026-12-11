@@ -163,15 +163,16 @@ signal name (`gpio_out`).
 circus check circus.toml
 ```
 
-The clean design has no findings (exit 0). The `not run` list names the
-checks Circus could not make, such as `crossing` on edges between
-combinational signals, which have no clock domain. With a bug applied
+The clean design has no findings (exit 0). The `not applicable` list names
+the edges a rule has nothing to compare on, such as `crossing` on edges that
+start or end at a port of the page module; the parent's page compares their
+clocks. With a bug applied
 (`git apply` as above, or `tests/spectrum.rs` in `crates/circus-cli`):
 
 | Bug | Findings |
 | --- | --- |
 | `forward-ex-disconnected` | `unconnected` on `e_ex_fwd_a`: `ex_result` does not reach `fwd_a` |
-| `cdc-bridge-bypassed` | `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` on the clock omission note's `u_bridge` pins |
+| `cdc-bridge-bypassed` | `crossing` on `e_dmem`, `e_dec_addr` and `e_dec_hit` (values launched on `clk` reach `u_gpio` registers on `io_clk` through the bus), `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` on the clock omission note's `u_bridge` pins |
 | `ex-reset-polarity`, `decoder-targets-swapped`, `and-or-swapped` | none: the structure matches the diagrams; these are value bugs, found by tracing |
 
 ### Trace a bug

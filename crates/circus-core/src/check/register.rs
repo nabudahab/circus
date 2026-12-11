@@ -3,7 +3,7 @@
 //! cycle (combinational logic, optionally ending at a register's D input).
 
 use super::{BlockBinding, Ctx, EdgeBinding, Rule, Sink};
-use crate::bind::net::{glob_match, suggest, Hop, ModNet};
+use crate::bind::net::{glob_match, suggest, Clocks, Hop, ModNet};
 use crate::diagram::{Block, Kind, Page};
 use crate::graph::{Direction, Module};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -445,23 +445,45 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
     }
 }
 
+/// Why `crossing` does not apply to an edge at register level.
+pub(crate) const NO_LAUNCH_OR_CAPTURE: &str =
+    "no register in this module or its children launches the source or captures the destination; a module port's clocks are compared on the parent's page";
+
+/// Compares the clocks that launch the edge's source (the registers in its
+/// fan-in) with the clocks that capture its destination (the register it
+/// ends at, or the registers that load from it within one cycle, except
+/// registers drawn as sync blocks).
 fn crossing(net: &ModNet, edges: &[BoundEdge], sink: &mut Sink) {
+    // A path that ends at a register drawn as a sync block crosses there:
+    // edges before that block do not capture on its clock.
+    let synced: BTreeSet<String> = edges
+        .iter()
+        .flat_map(|e| [(e.src.kind, &e.from), (e.dst.kind, &e.to)])
+        .filter(|(k, _)| *k == Kind::Sync)
+        .map(|(_, s)| s.clone())
+        .collect();
     for e in edges {
         if e.src.kind == Kind::Sync || e.dst.kind == Kind::Sync {
             continue;
         }
         let Some(hop) = e.hop else { continue };
-        let from = net.domain(&e.from);
-        let to = match (hop, net.reg_clock.get(&e.to)) {
-            (Hop::Seq, Some(c)) => [c.clone()].into_iter().collect(),
-            _ => net.domain(&e.to),
+        let launch = net.launch(&e.from);
+        let capture = match hop {
+            Hop::Seq => Clocks { clocks: net.held_by(&e.to), unknown: false },
+            Hop::Comb => net.capture(&e.to, &synced),
         };
-        if from.is_empty() || to.is_empty() {
-            let which = if from.is_empty() { &e.from } else { &e.to };
-            sink.not_checked(e.id, Rule::Crossing, format!("{which} has no clock domain: no register drives it in this module"));
+        if launch.unknown || capture.unknown {
+            let which = if launch.unknown { &e.from } else { &e.to };
+            sink.not_checked(e.id, Rule::Crossing, format!("the clocks driving {which} are unknown: a child module instantiates itself"));
             continue;
         }
-        if from != to {
+        if launch.clocks.is_empty() || capture.clocks.is_empty() {
+            sink.not_applicable(e.id, Rule::Crossing, NO_LAUNCH_OR_CAPTURE);
+            continue;
+        }
+        // A crossing is a launch clock that differs from a capture clock:
+        // only one clock at both ends is safe.
+        if !(launch.clocks.len() == 1 && launch.clocks == capture.clocks) {
             let list = |d: &BTreeSet<String>| d.iter().cloned().collect::<Vec<_>>().join(", ");
             sink.finding(
                 e.id,
@@ -469,9 +491,9 @@ fn crossing(net: &ModNet, edges: &[BoundEdge], sink: &mut Sink) {
                 format!(
                     "{} (clock {}) reaches {} (clock {}) with no block of kind sync on the edge",
                     e.from,
-                    list(&from),
+                    list(&launch.clocks),
                     e.to,
-                    list(&to)
+                    list(&capture.clocks)
                 ),
                 vec![e.from.clone(), e.to.clone()],
                 None,

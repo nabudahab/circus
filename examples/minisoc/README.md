@@ -117,14 +117,14 @@ connects the top-level input `btn_async` to port `d` of `u_sync`.
 circus check circus.toml
 ```
 
-For the clean design, `check` reports no findings and exits 0. It lists six
-`crossing` checks it could not run: their edges end at a port or at a module
-without registers, which has no clock domain.
+For the clean design, `check` reports no findings and exits 0. It lists the
+edges `crossing` does not apply to: they start or end at a port of the page
+module, so the parent's page compares their clocks.
 
 ```text
-not checked (6):
-  diagrams/core.drawio#datapath e_btn_br: crossing: btn has no clock domain: no register drives it in this module
-  ...
+not applicable (4):
+  diagrams/core.drawio#datapath e_btn_br e_dmem_wb e_idex_dmem: crossing: no register in this module or its children launches the source or captures the destination; a module port's clocks are compared on the parent's page
+  diagrams/soc.drawio#soc e_gpio_out: crossing: no register launches a value onto the edge and captures it within one cycle in this module; a page port's clocks are compared on the parent's page
 0 findings on 2 pages
 ```
 

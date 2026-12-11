@@ -57,6 +57,19 @@ fn clean_example_has_no_findings() {
     let (code, v) = check_json(&copy("clean", None));
     assert_eq!(findings(&v), vec![], "{v:#}");
     assert_eq!(code, 0);
+    // Every edge between registers is compared, so no crossing check is
+    // left not run (it was 6 entries on minisoc and 58 on spectrum when
+    // ports and child registers had no clock). The edges that end at a page
+    // port or a module's interface are compared on the parent's page.
+    assert!(v["not_checked"].as_array().unwrap().is_empty(), "{v:#}");
+    let not_applicable: Vec<&str> = v["not_applicable"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["rule"] == "crossing")
+        .flat_map(|n| n["elements"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()))
+        .collect();
+    assert_eq!(not_applicable, ["e_dmem_wait", "e_ex_addr", "e_rdata", "e_gpio_in", "e_gpio_out"], "{v:#}");
 }
 
 #[test]
@@ -66,9 +79,19 @@ fn structural_bugs_are_findings() {
         ("ex-reset-polarity", vec![]),
         ("decoder-targets-swapped", vec![]),
         ("and-or-swapped", vec![]),
+        // With the bridge gone, the bus carries the core's clk values
+        // combinationally to the GPIO registers on io_clk: crossing.
         (
             "cdc-bridge-bypassed",
-            pairs(&[("unbound", "bridge"), ("unbound", "n_clocks"), ("undrawn", "bus"), ("undrawn", "gpio")]),
+            pairs(&[
+                ("crossing", "e_dec_addr"),
+                ("crossing", "e_dec_hit"),
+                ("crossing", "e_dmem"),
+                ("unbound", "bridge"),
+                ("unbound", "n_clocks"),
+                ("undrawn", "bus"),
+                ("undrawn", "gpio"),
+            ]),
         ),
     ];
     for (bug, want) in expect {

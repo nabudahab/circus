@@ -34,8 +34,19 @@ fn clean_example_has_no_findings() {
     let (code, v) = check_json(&copy("check", None));
     assert_eq!(findings(&v), vec![], "{v:#}");
     assert_eq!(code, 0);
-    // Checks that could not run are listed, never counted as passed.
-    assert!(v["not_checked"].as_array().unwrap().iter().all(|n| n["rule"] == "crossing"), "{v:#}");
+    // Every edge between registers is compared, so no crossing check is
+    // left not run (it was 6 entries on minisoc and 58 on spectrum when
+    // ports and child registers had no clock). The edges that end at a page
+    // port or a module's interface are compared on the parent's page.
+    assert!(v["not_checked"].as_array().unwrap().is_empty(), "{v:#}");
+    let not_applicable: Vec<&str> = v["not_applicable"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["rule"] == "crossing")
+        .flat_map(|n| n["elements"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()))
+        .collect();
+    assert_eq!(not_applicable, ["e_btn_br", "e_dmem_wb", "e_idex_dmem", "e_gpio_out"], "{v:#}");
 }
 
 #[test]

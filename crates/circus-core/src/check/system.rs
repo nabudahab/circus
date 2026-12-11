@@ -9,7 +9,7 @@
 use super::register::similar;
 use super::{BlockBinding, Ctx, EdgeBinding, Rule, Sink};
 use crate::bind::iface::{BundleDecl, Side, SignalDir};
-use crate::bind::net::{suggest, ModNet};
+use crate::bind::net::{suggest, Clocks, ModNet, Nets};
 use crate::diagram::Kind;
 use crate::graph::{Direction, Expr, Module, Op};
 use std::collections::{BTreeMap, BTreeSet};
@@ -681,36 +681,82 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
         if se.kind == Kind::Sync || de.kind == Kind::Sync {
             continue;
         }
-        let dom = |u: &Unit| -> BTreeSet<String> {
-            let Owner::Inst(i, mname) = &u.owner else { return BTreeSet::new() };
-            let (Some(child), Some(inst)) = (sc.ctx.nets.get(mname), sc.m.instance(i)) else { return BTreeSet::new() };
-            inst.connections
-                .iter()
-                .filter(|c| child.clock_ports.contains(&c.port))
-                .flat_map(|c| c.sources.iter().map(|s| sc.net.root(s).to_string()))
-                .collect()
+        // Each connected pair: the clocks launching the driving port against
+        // the clocks capturing the receiving port. A port's clocks are its
+        // instance's registers behind it, and, along comb paths through the
+        // instance, the registers beyond its other ports in this module. A
+        // page port is outside the page module: its clocks are compared on
+        // the parent's page.
+        let port_clocks = |u: &Unit, p: &UPort, launch: bool| -> Clocks {
+            let Owner::Inst(i, mname) = &u.owner else { return Clocks::default() };
+            let (Some(child), Some(inst)) = (sc.ctx.nets.get(mname), sc.m.instance(i)) else {
+                return Clocks { clocks: BTreeSet::new(), unknown: true };
+            };
+            let mut out = Clocks::default();
+            let own = if launch { child.port_launch.get(&p.port) } else { child.port_capture.get(&p.port) };
+            if let Some(k) = own {
+                out.clocks.extend(Nets::child_clocks(sc.net, inst, k));
+            }
+            for c in &inst.connections {
+                let (from, to) = if launch { (&c.port, &p.port) } else { (&p.port, &c.port) };
+                if !child.port_paths.get(from).is_some_and(|o| o.contains(to)) {
+                    continue;
+                }
+                for s in &c.sources {
+                    let k = if launch { sc.net.launch(s) } else { sc.net.capture(s, &BTreeSet::new()) };
+                    out.clocks.extend(k.clocks);
+                    out.unknown |= k.unknown;
+                }
+            }
+            out
         };
-        let (da, db) = (dom(&src), dom(&dst));
-        if da.is_empty() || db.is_empty() {
-            let which = if da.is_empty() { &src.display } else { &dst.display };
-            sink.not_checked(&e.id, Rule::Crossing, format!("{which} has no clock domain in the RTL"));
-        } else if da.is_disjoint(&db) {
+        let (mut crossings, mut compared, mut unknown) = (Vec::new(), false, false);
+        let (mut src_k, mut dst_k) = (BTreeSet::new(), BTreeSet::new());
+        for (a, b) in &pairs {
+            let (from, fp, to, tp, forward) = match (src.drives(a), dst.drives(b)) {
+                (Some(true), _) => (&src, *a, &dst, *b, true),
+                (_, Some(true)) => (&dst, *b, &src, *a, false),
+                _ => continue,
+            };
+            let (l, c) = (port_clocks(from, fp, true), port_clocks(to, tp, false));
+            unknown |= l.unknown || c.unknown;
+            if l.clocks.is_empty() || c.clocks.is_empty() {
+                continue;
+            }
+            compared = true;
+            if !(l.clocks.len() == 1 && l.clocks == c.clocks) {
+                crossings.push(format!("{} is launched on {} and captured by {} on {}", from.full(fp), nets_text(&l.clocks), to.full(tp), nets_text(&c.clocks)));
+                let (fk, tk) = if forward { (&mut src_k, &mut dst_k) } else { (&mut dst_k, &mut src_k) };
+                fk.extend(l.clocks);
+                tk.extend(c.clocks);
+            }
+        }
+        if !crossings.is_empty() {
             sink.finding(
                 &e.id,
                 Rule::Crossing,
                 format!(
-                    "{} is clocked by {} and {} by {}, with no block of kind sync on the edge",
+                    "{} is clocked by {} and {} by {}, with no block of kind sync on the edge: {}",
                     src.display,
-                    nets_text(&da),
+                    nets_text(&src_k),
                     dst.display,
-                    nets_text(&db)
+                    nets_text(&dst_k),
+                    crossings.join("; ")
                 ),
                 rtl,
                 None,
             );
+        } else if unknown {
+            sink.not_checked(&e.id, Rule::Crossing, "a module on the edge instantiates itself; its clocks are unknown".into());
+        } else if !compared {
+            sink.not_applicable(&e.id, Rule::Crossing, NO_LAUNCH_OR_CAPTURE);
         }
     }
 }
+
+/// Why `crossing` does not apply to an edge at system level.
+const NO_LAUNCH_OR_CAPTURE: &str =
+    "no register launches a value onto the edge and captures it within one cycle in this module; a page port's clocks are compared on the parent's page";
 
 fn dir_word(d: Direction) -> &'static str {
     match d {

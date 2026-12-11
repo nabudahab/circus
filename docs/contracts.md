@@ -263,9 +263,11 @@ reaches the output in one cycle.
       "rtl": ["pc_q", "imem_addr"], "source": { "file": "rtl/core.sv", "line": 40 } }
   ],
   "not_checked": [
-    { "file": "diagrams/core.drawio", "page": "fetch", "rule": "stage", "reason": "no blocks of kind bar on this page" },
-    { "file": "diagrams/soc.drawio", "page": "soc", "element": "e4", "rule": "crossing",
-      "reason": "gpio_out has no clock domain in the RTL" }
+    { "file": "diagrams/core.drawio", "page": "fetch", "rule": "stage", "reason": "no blocks of kind bar on this page" }
+  ],
+  "not_applicable": [
+    { "file": "diagrams/soc.drawio", "page": "soc", "rule": "crossing", "elements": ["e4"],
+      "reason": "no register launches a value onto the edge and captures it within one cycle in this module; a page port's clocks are compared on the parent's page" }
   ]
 }
 ```
@@ -279,6 +281,10 @@ reaches the output in one cycle.
   module as a whole (an undrawn register or instance).
 - `not_checked` lists checks that could not run, with the cell id when the
   reason is one element. They are never counted as passed.
+- `not_applicable` lists, per page, rule and reason, the elements a rule has
+  nothing to compare on (`elements`, sorted cell ids). They are neither
+  passed nor not checked. Left out when empty; a reader of an older report
+  reads it as empty.
 
 Rules: `unbound`, `module`, `unconnected`, `undrawn`, `stage`, `direction`,
 `width`, `crossing` (see `docs/foundation.md` section 8). Findings are sorted
@@ -299,11 +305,22 @@ overlaps that bar on the page: a block drawn on a bar stands for a component
 that registers its output. Edges crossing a bar backwards (bypass and
 feedback) are not compared. A page without bars is `not_checked`.
 
-`crossing` compares clock domains: at register level the clocks of the
-registers in each signal's combinational fan-in; at system level the nets on
-each instance's clock ports. An edge touching a `sync` block is never a
-crossing; an end with no clock (a port, or a module without registers) makes
-the edge `not_checked`.
+`crossing` compares the clocks that launch a value onto an edge with the
+clocks that capture it. The launch clocks are those of the registers in the
+source's combinational fan-in, registers inside child instances included.
+The capture clocks are the destination register's clock, or, for a
+combinational destination, the clocks of every register that loads from it
+within one cycle, here or in a child, except registers drawn as `sync`
+blocks. At system level each connected port pair is compared: the driving
+port's launch clocks against the receiving port's capture clocks, following
+combinational paths through an instance to the registers beyond it. A child
+clock is named by the parent net on its clock port, or `@instance.name` when
+the child makes it. The edge is a crossing unless both ends have the same
+single clock. An edge touching a `sync` block is never a crossing. An edge
+with no launching or capturing register on this page (a page port, or a
+module port at register level) is `not_applicable`: the parent's page
+compares it. A child that instantiates itself has unknown clocks, which
+makes the edge `not_checked`.
 
 ## View bundle (`circus-view/1`)
 

@@ -104,6 +104,18 @@ pub struct NotChecked {
     pub reason: String,
 }
 
+/// Elements a rule does not apply to on one page, for one reason: the rule
+/// has nothing to compare there. Neither passed nor not checked.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NotApplicable {
+    pub file: String,
+    pub page: String,
+    pub rule: Rule,
+    pub reason: String,
+    /// Cell ids, sorted.
+    pub elements: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockBinding {
     /// System level: the instance the block stands for.
@@ -151,6 +163,9 @@ pub struct Report {
     pub bindings: BTreeMap<String, PageBindings>,
     pub findings: Vec<Finding>,
     pub not_checked: Vec<NotChecked>,
+    /// Per page and rule, the elements the rule does not apply to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_applicable: Vec<NotApplicable>,
 }
 
 impl Report {
@@ -159,6 +174,7 @@ impl Report {
         self.bindings.retain(|k, _| keys.contains(k));
         self.findings.retain(|f| keys.contains(&format!("{}#{}", f.file, f.page)));
         self.not_checked.retain(|n| keys.contains(&format!("{}#{}", n.file, n.page)));
+        self.not_applicable.retain(|n| keys.contains(&format!("{}#{}", n.file, n.page)));
     }
 
     /// The findings as text, one per line, then the checks that did not run.
@@ -179,6 +195,13 @@ impl Report {
                 out.push_str(&format!("  {}#{}{}: {}: {}\n", n.file, n.page, element, n.rule, n.reason));
             }
         }
+        if !self.not_applicable.is_empty() {
+            let count: usize = self.not_applicable.iter().map(|n| n.elements.len()).sum();
+            out.push_str(&format!("not applicable ({count}):\n"));
+            for n in &self.not_applicable {
+                out.push_str(&format!("  {}#{} {}: {}: {}\n", n.file, n.page, n.elements.join(" "), n.rule, n.reason));
+            }
+        }
         let pages = self.bindings.len();
         out.push_str(&format!(
             "{} finding{} on {} page{}\n",
@@ -197,11 +220,24 @@ pub(crate) struct Sink<'p> {
     pub bindings: PageBindings,
     pub findings: Vec<Finding>,
     pub not_checked: Vec<NotChecked>,
+    /// (rule, reason) to the elements.
+    pub not_applicable: BTreeMap<(Rule, String), Vec<String>>,
 }
 
 impl<'p> Sink<'p> {
     fn new(page: &'p Page) -> Self {
-        Sink { page, bindings: PageBindings::default(), findings: Vec::new(), not_checked: Vec::new() }
+        Sink {
+            page,
+            bindings: PageBindings::default(),
+            findings: Vec::new(),
+            not_checked: Vec::new(),
+            not_applicable: BTreeMap::new(),
+        }
+    }
+
+    /// `rule` has nothing to compare at `element`.
+    pub fn not_applicable(&mut self, element: &str, rule: Rule, reason: &str) {
+        self.not_applicable.entry((rule, reason.to_string())).or_default().push(element.to_string());
     }
 
     pub fn finding(&mut self, element: &str, rule: Rule, message: String, rtl: Vec<String>, source: Option<&Source>) {
@@ -250,7 +286,13 @@ pub fn check(pages: &[Page], graph: &ImplGraph, ifaces: &InterfaceSet) -> Report
     let mut sorted: Vec<&Page> = pages.iter().collect();
     sorted.sort_by(|a, b| (&a.file, &a.page).cmp(&(&b.file, &b.page)));
 
-    let mut report = Report { schema: SCHEMA.into(), bindings: BTreeMap::new(), findings: Vec::new(), not_checked: Vec::new() };
+    let mut report = Report {
+        schema: SCHEMA.into(),
+        bindings: BTreeMap::new(),
+        findings: Vec::new(),
+        not_checked: Vec::new(),
+        not_applicable: Vec::new(),
+    };
     // Group pages by (module, level) for coverage.
     let mut groups: BTreeMap<(String, Level), Vec<&Page>> = BTreeMap::new();
     for p in &sorted {
@@ -285,12 +327,18 @@ pub fn check(pages: &[Page], graph: &ImplGraph, ifaces: &InterfaceSet) -> Report
             report.bindings.insert(s.page.key(), s.bindings);
             report.findings.extend(s.findings);
             report.not_checked.extend(s.not_checked);
+            for ((rule, reason), mut elements) in s.not_applicable {
+                elements.sort();
+                elements.dedup();
+                report.not_applicable.push(NotApplicable { file: s.page.file.clone(), page: s.page.page.clone(), rule, reason, elements });
+            }
         }
     }
     report.findings.sort();
     report.findings.dedup();
     report.not_checked.sort();
     report.not_checked.dedup();
+    report.not_applicable.sort();
     report
 }
 
