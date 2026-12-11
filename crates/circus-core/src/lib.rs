@@ -7,3 +7,6 @@
 //! - `view`: the view bundle type.
 
 pub mod graph;
+pub mod eval;
+pub mod trace;
+pub mod waves;
