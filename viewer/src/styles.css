@@ -180,7 +180,7 @@ input[type="range"] { accent-color: var(--hue-lit); }
 .finding.cur { border-color: var(--error); box-shadow: inset 3px 0 0 var(--error); }
 .finding .rule, .not-run .rule { font-family: var(--font-mono); font-size: 0.72rem; font-weight: 650; color: var(--error); align-self: center; }
 .not-run .rule { color: var(--warn); }
-.finding .where, .not-run .where { font-size: 0.75rem; color: var(--muted); align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finding .where, .not-run .where { font-size: 0.75rem; color: var(--muted); align-self: center; overflow-wrap: anywhere; }
 .finding .msg, .not-run .msg { grid-column: 1 / -1; font-size: 0.84rem; line-height: 1.35; }
 .not-run { border-style: dashed; }
 .not-run-head { margin-top: 0.8rem; }
@@ -196,11 +196,11 @@ input[type="range"] { accent-color: var(--hue-lit); }
 .stage-controls { display: inline-flex; align-items: center; gap: 0.25rem; }
 .stage-readout { min-width: 3rem; text-align: center; font: 0.78rem var(--font-mono); color: var(--muted); }
 .stage-host { flex: 1; min-height: 0; display: flex; }
-.stage { flex: 1; overflow: auto; padding: 12px; scrollbar-color: var(--rule-strong) var(--sunken); }
+.stage { flex: 1; display: flex; overflow: auto; padding: 12px; scrollbar-color: var(--rule-strong) var(--sunken); }
 .stage:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .stage.is-pannable { cursor: grab; }
 .stage.is-dragging { cursor: grabbing; user-select: none; }
-.stage > svg { display: block; margin: 0 auto; font-family: var(--font-sans); overflow: visible; }
+.stage > svg { display: block; flex: none; margin: auto; font-family: var(--font-sans); overflow: visible; }
 .legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; padding: 0.4rem 0.9rem; border-top: 1px solid var(--rule); background: var(--surface); font-size: 0.75rem; color: var(--muted); }
 .lg::before { content: ""; display: inline-block; width: 1.1rem; height: 0.5rem; margin-right: 0.35rem; border-radius: 2px; vertical-align: 0.05rem; background: var(--sw); }
 .lg-lit { --sw: var(--hue-lit); }
@@ -257,6 +257,7 @@ body.no-wave .wave-hint { display: flex; }
 .wires .dot { color: var(--wire); }
 .wire.focus { color: var(--focus); pointer-events: none; }
 .wire.focus .ln { stroke-width: 3; }
+.wire.focus .halo { fill: none; stroke: color-mix(in srgb, var(--focus) 22%, transparent); stroke-width: 11; stroke-linejoin: round; stroke-linecap: round; }
 .lit-wires, .trace-layer, .focus { pointer-events: none; }
 .lit { color: var(--hue-lit); }
 .lit .ln { stroke-width: 2.6; }
@@ -285,7 +286,7 @@ body.no-wave .wave-hint { display: flex; }
 .badge:hover rect, .wire-value:hover rect, .badge:focus-visible rect, .wire-value:focus-visible rect { stroke: var(--focus); stroke-width: 2; }
 .badge:focus, .wire-value:focus { outline: none; }
 .finding-mark circle { fill: var(--error); }
-.finding-mark text { fill: #fff !important; font-size: 11px; font-weight: 800; text-anchor: middle; dominant-baseline: middle; }
+.finding-mark text { fill: var(--chip-ink) !important; font-size: 11px; font-weight: 800; text-anchor: middle; dominant-baseline: middle; }
 
 /* ---------- value chips in panels ---------- */
 .val { display: inline-block; font-family: var(--font-mono); font-size: 0.8rem; padding: 0 0.45rem; border-radius: 999px; background: var(--ink); color: var(--surface); vertical-align: 0.05rem; }

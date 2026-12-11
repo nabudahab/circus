@@ -390,6 +390,7 @@ export class DiagramView {
     if (type === 'block' && this.blocks.has(id)) this.blocks.get(id).g.classList.add('sel');
     if (type === 'edge' && this.edges.has(id)) {
       const g = svg('g', { class: 'wire focus picked' }, this.gSel);
+      svg('path', { class: 'halo', d: pathData(this.edges.get(id).pts) }, g);
       this.strand(this.edges.get(id).pts, 'lit', g);
     }
   }
@@ -414,13 +415,27 @@ export class DiagramView {
     for (const f of findings) {
       let p = null;
       if (this.blocks.has(f.element)) { const b = this.blocks.get(f.element).model; p = { x: b.x + b.w - 2, y: b.y + 2 }; }
-      else if (this.edges.has(f.element)) { const a = this.edges.get(f.element).at; p = { x: a.x, y: a.y }; }
+      else if (this.edges.has(f.element)) p = this.markSpot(this.edges.get(f.element));
       if (!p) continue;
       const g = svg('g', { class: 'finding-mark' }, this.gTag);
       svg('circle', { cx: p.x, cy: p.y, r: 8 }, g);
       svg('text', { x: p.x, y: p.y + 0.5, text: '!' }, g);
       g.appendChild(svg('title', { text: `${f.rule}: ${f.message}` }));
     }
+  }
+
+  // Where a finding mark goes on an edge: the middle of its longest segment
+  // after the one that holds the label and value tag, else beside the tag.
+  markSpot(w) {
+    let best = null;
+    for (let i = 1; i < w.pts.length; i++) {
+      const a = w.pts[i - 1], b = w.pts[i], L = w.cum[i] - w.cum[i - 1];
+      const mid = { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 };
+      if (Math.hypot(mid.x - w.at.x, mid.y - w.at.y) < 1 || L < 24) continue;
+      if (!best || L > best.L) best = { L, x: mid.x, y: mid.y };
+    }
+    if (best) return best;
+    return w.at.horizontal ? { x: w.at.x, y: w.at.y - 22 } : { x: w.at.x - 16, y: w.at.y };
   }
 
   // frame: { blocks: { id: [{ path, text, cls, short }] }, edges: { id: { path, text, cls, lit } } }
