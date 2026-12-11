@@ -1,5 +1,5 @@
 //! The checker: binds every page to the implementation graph and reports
-//! static diagram-versus-RTL findings. Output contract: `circus-check/1` in
+//! static diagram-versus-RTL findings. Output contract: `circus-check/2` in
 //! `docs/contracts.md`; rules: `docs/foundation.md` section 8.
 //!
 //! Coverage (`undrawn`) is computed over every page of a module at one
@@ -17,9 +17,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
-pub const SCHEMA: &str = "circus-check/1";
+pub const SCHEMA: &str = "circus-check/2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Rule {
     Unbound,
@@ -68,6 +69,7 @@ impl fmt::Display for Rule {
 
 /// A source line given as evidence.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SourceRef {
     pub file: String,
     pub line: u32,
@@ -80,6 +82,7 @@ impl From<&Source> for SourceRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Finding {
     pub file: String,
     pub page: String,
@@ -94,6 +97,7 @@ pub struct Finding {
 
 /// A check that could not run, with the reason. Never counted as passed.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NotChecked {
     pub file: String,
     pub page: String,
@@ -107,6 +111,7 @@ pub struct NotChecked {
 /// Elements a rule does not apply to on one page, for one reason: the rule
 /// has nothing to compare there. Neither passed nor not checked.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct NotApplicable {
     pub file: String,
     pub page: String,
@@ -117,6 +122,7 @@ pub struct NotApplicable {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BlockBinding {
     /// System level: the instance the block stands for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +142,7 @@ pub struct BlockBinding {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EdgeBinding {
     pub from: String,
     pub to: String,
@@ -148,6 +155,7 @@ pub struct EdgeBinding {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PageBindings {
     pub blocks: BTreeMap<String, BlockBinding>,
     pub edges: BTreeMap<String, EdgeBinding>,
@@ -157,6 +165,7 @@ pub struct PageBindings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Report {
     pub schema: String,
     /// Keyed by `file#page`.

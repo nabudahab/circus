@@ -1,0 +1,65 @@
+{
+  "$defs": {
+    "ValueOut": {
+      "description": "One sample of a design path. `waveform` is the variable looked up (the\nattempted name when it is missing), `range` its declared bit range and\n`recorded_width` its width in the waveform; `width` is the design's. The\nvalue is the recorded bits as they are: a width that differs from the\ndesign's is reported through the two widths, never padded or cut.\n`missing` says why there is no value.",
+      "properties": {
+        "missing": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "range": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recorded_width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "value": {
+          "type": "string"
+        },
+        "waveform": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "waveform",
+        "value",
+        "width",
+        "range",
+        "recorded_width",
+        "missing"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "items": {
+    "$ref": "#/$defs/ValueOut"
+  },
+  "title": "Session.values result",
+  "type": "array"
+}

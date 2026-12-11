@@ -63,7 +63,7 @@ fn check_exit_status_and_formats() {
     let o = circus(&dir, &["check", "circus.toml", "--format", "json"]);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["schema"], "circus-check/1");
+    assert_eq!(v["schema"], "circus-check/2");
     let findings = v["findings"].as_array().unwrap();
     assert!(findings.iter().any(|f| f["rule"] == "unbound" && f["element"] == "e"), "{findings:?}");
 

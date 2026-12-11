@@ -32,6 +32,7 @@ pub const EDGE_SCAN_LIMIT: usize = 100_000;
 pub const NO_DATA: &str = "no-data";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Element {
     Comb,
@@ -43,6 +44,7 @@ pub enum Element {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TraceStep {
     pub path: String,
     pub time: u64,
@@ -77,6 +79,7 @@ pub struct TraceStep {
 
 /// Why a step names no single assignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Unresolved {
     /// A condition is `x` or could not be evaluated, so which assignment
@@ -92,6 +95,7 @@ pub enum Unresolved {
 
 /// One candidate cause of an unresolved step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Candidate {
     /// The assignment, for a candidate inside the module.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,6 +112,7 @@ pub struct Candidate {
 
 /// Why a register did not load at its latest active edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Held {
     pub edge_time: u64,
     /// Every condition guarding an assignment to the register, valued just before the edge.
@@ -117,6 +122,7 @@ pub struct Held {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BranchStep {
     pub expr: String,
     pub value: String,
@@ -125,6 +131,7 @@ pub struct BranchStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SourceRef {
     pub file: String,
     pub line: u32,
@@ -140,6 +147,7 @@ pub struct SourceRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InputValue {
     pub path: String,
     pub time: u64,
@@ -147,6 +155,7 @@ pub struct InputValue {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Load {
     pub edge_time: u64,
     pub enable: Option<String>,
@@ -154,6 +163,7 @@ pub struct Load {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ResetInfo {
     pub signal: String,
     pub value: String,

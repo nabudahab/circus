@@ -1,5 +1,5 @@
 //! The draw.io loader: reads `.drawio` and `.drawio.svg` files into the
-//! diagram intent model (`circus-diagram/1`, see `docs/contracts.md`) and
+//! diagram intent model (`circus-diagram/2`, see `docs/contracts.md`) and
 //! applies the load-time rules of `docs/foundation.md` section 5.
 //!
 //! Meaning comes only from shape data (`kind`, `rtl`, `module`, `reason`)
@@ -19,9 +19,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use xml::Element;
 
-pub const SCHEMA: &str = "circus-diagram/1";
+pub const SCHEMA: &str = "circus-diagram/2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     System,
@@ -61,6 +62,7 @@ impl fmt::Display for Level {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Module,
@@ -109,6 +111,7 @@ impl fmt::Display for Kind {
 
 /// The intent model: every loaded page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Diagrams {
     pub schema: String,
     pub pages: Vec<Page>,
@@ -121,6 +124,7 @@ impl Default for Diagrams {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Page {
     pub file: String,
     pub page: String,
@@ -147,6 +151,7 @@ impl Page {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Block {
     pub id: String,
     pub kind: Kind,
@@ -173,6 +178,7 @@ impl Block {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DiagramEdge {
     pub id: String,
     pub source: String,
@@ -190,6 +196,7 @@ pub struct DiagramEdge {
 
 /// A label drawn on an edge: its text and its centre in page units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EdgeLabel {
     pub text: String,
     pub x: f64,
@@ -197,6 +204,7 @@ pub struct EdgeLabel {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Omission {
     pub id: String,
     pub rtl: Vec<String>,
@@ -217,6 +225,7 @@ pub struct Omission {
 
 /// A shape or connector without Circus meaning. Shown, never checked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Decoration {
     pub id: String,
     pub label: String,
@@ -232,6 +241,7 @@ pub struct Decoration {
 
 /// A load-time rule violation, naming where it is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LoadError {
     pub file: String,
     pub page: Option<String>,

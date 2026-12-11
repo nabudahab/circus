@@ -1,0 +1,400 @@
+{
+  "$defs": {
+    "BranchStep": {
+      "properties": {
+        "expr": {
+          "type": "string"
+        },
+        "taken": {
+          "description": "The side of the condition the assignment sits on (`false`: the else side).",
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expr",
+        "value",
+        "taken"
+      ],
+      "type": "object"
+    },
+    "Candidate": {
+      "description": "One candidate cause of an unresolved step.",
+      "properties": {
+        "assignment": {
+          "description": "The assignment, for a candidate inside the module.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bits": {
+          "description": "The bits of the signal it writes; left out for all bits.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "driver": {
+          "description": "The child output port driving the signal, for an instance driver.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The statement, the selected side of a `?:`, or the port connection."
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "Element": {
+      "enum": [
+        "comb",
+        "register",
+        "input",
+        "port",
+        "constant",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "Held": {
+      "description": "Why a register did not load at its latest active edge.",
+      "properties": {
+        "branch": {
+          "description": "Every condition guarding an assignment to the register, valued just before the edge.",
+          "items": {
+            "$ref": "#/$defs/BranchStep"
+          },
+          "type": "array"
+        },
+        "edge_time": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inputs": {
+          "description": "The sources of those conditions, valued just before the edge.",
+          "items": {
+            "$ref": "#/$defs/InputValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "edge_time",
+        "branch",
+        "inputs"
+      ],
+      "type": "object"
+    },
+    "InputValue": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "time": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "time",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Level": {
+      "enum": [
+        "low",
+        "high"
+      ],
+      "type": "string"
+    },
+    "Load": {
+      "properties": {
+        "edge_time": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "enable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reset": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "edge_time",
+        "enable",
+        "reset"
+      ],
+      "type": "object"
+    },
+    "ResetInfo": {
+      "properties": {
+        "active": {
+          "$ref": "#/$defs/Level"
+        },
+        "kind": {
+          "$ref": "#/$defs/ResetKind"
+        },
+        "reset_value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "signal",
+        "value",
+        "active",
+        "kind",
+        "reset_value"
+      ],
+      "type": "object"
+    },
+    "ResetKind": {
+      "enum": [
+        "sync",
+        "async"
+      ],
+      "type": "string"
+    },
+    "SourceRef": {
+      "properties": {
+        "column": {
+          "description": "First column (1-based), when the range is an expression or statement.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "end_column": {
+          "description": "The column just past the range's end on `end_line`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "end_line": {
+          "description": "The range's last line, when known.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "type": "object"
+    },
+    "Unresolved": {
+      "description": "Why a step names no single assignment.",
+      "oneOf": [
+        {
+          "const": "ambiguous",
+          "description": "A condition is `x` or could not be evaluated, so which assignment\napplied is unknown.",
+          "type": "string"
+        },
+        {
+          "const": "parts",
+          "description": "The value comes from several assignments, each to its own bits, each\ncertain.",
+          "type": "string"
+        },
+        {
+          "const": "not-run",
+          "description": "Several drivers or processes write the signal; Circus does not\nresolve them and did not trace this step.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "assignment": {
+      "description": "Left out when no single assignment is certain.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "branch": {
+      "items": {
+        "$ref": "#/$defs/BranchStep"
+      },
+      "type": "array"
+    },
+    "candidates": {
+      "description": "Every candidate cause when `unresolved` is set.",
+      "items": {
+        "$ref": "#/$defs/Candidate"
+      },
+      "type": "array"
+    },
+    "element": {
+      "$ref": "#/$defs/Element"
+    },
+    "held": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Held"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A register only: the latest active edge after `load` at which no\nassignment applied, so the register held its value."
+    },
+    "inputs": {
+      "items": {
+        "$ref": "#/$defs/InputValue"
+      },
+      "type": "array"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "load": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Load"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "module": {
+      "type": "string"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "path": {
+      "type": "string"
+    },
+    "reset": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ResetInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "span": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The exact source range the step stands for, when narrower than\n`source`: the selected side of a `?:`, or the port connection."
+    },
+    "time": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "unresolved": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Unresolved"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Why the step names no single assignment; left out when it names one."
+    },
+    "value": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "time",
+    "value",
+    "element",
+    "module",
+    "instance",
+    "branch",
+    "source",
+    "inputs",
+    "load",
+    "reset",
+    "notes"
+  ],
+  "title": "Session.trace result: one TraceStep",
+  "type": "object"
+}

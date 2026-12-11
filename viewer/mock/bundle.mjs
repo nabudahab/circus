@@ -1,4 +1,4 @@
-// A hand-made view bundle (`circus-view/1`) for developing the viewer without
+// A hand-made view bundle (`circus-view/2`) for developing the viewer without
 // the engine: a small SoC (core, ROM, UART) with one system page and one
 // register page of the core. Source lines are looked up in the RTL text so the
 // two cannot drift apart.
@@ -116,7 +116,7 @@ const op = (name, ...args) => ({ op: name, args });
 const notRst = op('not', sig('rst_n'));
 
 const graph = {
-  schema: 'circus-impl-graph/1',
+  schema: 'circus-impl-graph/2',
   top: 'soc',
   files,
   modules: {
@@ -244,7 +244,7 @@ const graph = {
 const SOC = 'diagrams/soc.drawio', CORE = 'diagrams/core.drawio';
 
 const diagrams = {
-  schema: 'circus-diagram/1',
+  schema: 'circus-diagram/2',
   pages: [
     {
       file: SOC, page: 'soc', page_id: 's1', module: 'soc', level: 'system', width: 1040, height: 500,
@@ -307,7 +307,7 @@ const diagrams = {
 };
 
 const check = {
-  schema: 'circus-check/1',
+  schema: 'circus-check/2',
   bindings: {
     [SOC + '#soc']: {
       blocks: {
@@ -363,4 +363,4 @@ const check = {
   ],
 };
 
-export const bundle = { schema: 'circus-view/1', graph, diagrams, check, manifest: { top: 'soc' } };
+export const bundle = { schema: 'circus-view/2', graph, diagrams, check, manifest: { top: 'soc' } };

@@ -14,4 +14,5 @@ pub mod eval;
 pub mod graph;
 pub mod scaffold;
 pub mod trace;
+pub mod view;
 pub mod waves;

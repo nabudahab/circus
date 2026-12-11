@@ -5,6 +5,8 @@
 //! drive directly. Times are `u64` (JavaScript `BigInt`).
 
 mod engine;
+#[cfg(test)]
+mod schemas;
 
 pub use engine::{bundle, Engine};
 use wasm_bindgen::prelude::*;
@@ -20,7 +22,7 @@ fn js(e: String) -> JsError {
 
 #[wasm_bindgen]
 impl Session {
-    /// A session over a `circus-view/1` bundle (the JSON embedded in the page).
+    /// A session over a `circus-view/2` bundle (the JSON embedded in the page).
     #[wasm_bindgen(constructor)]
     pub fn new(view_json: &str) -> Result<Session, JsError> {
         Ok(Session { engine: Engine::new(view_json).map_err(js)? })

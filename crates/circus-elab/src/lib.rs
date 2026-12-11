@@ -52,7 +52,7 @@ impl std::error::Error for Error {
 }
 
 /// Elaborates the manifest's design with slang and returns the
-/// implementation graph (`circus-impl-graph/1`).
+/// implementation graph (`circus-impl-graph/2`).
 pub fn elaborate(manifest: &Manifest) -> Result<ImplGraph, Error> {
     let sources = manifest.source_files()?;
     let ast = slang::run(manifest, &sources)?;

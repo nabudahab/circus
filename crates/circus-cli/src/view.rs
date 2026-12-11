@@ -1,6 +1,6 @@
 //! `circus view circus.toml [--wave FILE [--scope PATH]] [--diagram NAME] [--out FILE]`
 //!
-//! Writes one static HTML page: the view bundle (`circus-view/1`: the
+//! Writes one static HTML page: the view bundle (`circus-view/2`: the
 //! implementation graph, the diagrams and the check result), the WebAssembly
 //! engine and, with `--wave`, one waveform. The page opens from disk with no
 //! network (docs/contracts.md, "View bundle").
@@ -178,7 +178,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The view bundle (`circus-view/1`): graph, diagrams, check result and
+/// The view bundle (`circus-view/2`): graph, diagrams, check result and
 /// manifest; and the graph, whose files the output must not overwrite.
 fn bundle(project: &Project) -> Result<(serde_json::Value, circus_core::graph::ImplGraph), String> {
     let pages = project.intent_diagrams()?;
@@ -186,15 +186,9 @@ fn bundle(project: &Project) -> Result<(serde_json::Value, circus_core::graph::I
     let graph = project.graph()?;
     let check = circus_core::check::check(&pages, &graph, &ifaces);
     let diagrams = circus_core::diagram::Diagrams { pages, ..Default::default() };
-    let json = |v: Result<serde_json::Value, serde_json::Error>| v.map_err(|e| e.to_string());
-    let bundle = serde_json::json!({
-        "schema": "circus-view/1",
-        "graph": json(serde_json::to_value(&graph))?,
-        "diagrams": json(serde_json::to_value(&diagrams))?,
-        "check": json(serde_json::to_value(&check))?,
-        "manifest": { "top": project.top() },
-    });
-    Ok((bundle, graph))
+    let bundle = circus_core::view::ViewBundle::new(graph, diagrams, check, project.top());
+    let json = serde_json::to_value(&bundle).map_err(|e| e.to_string())?;
+    Ok((json, bundle.graph))
 }
 
 #[cfg(test)]

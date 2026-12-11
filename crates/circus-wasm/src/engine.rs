@@ -6,7 +6,7 @@ use circus_core::waves::Waves;
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
-pub const VIEW_SCHEMA: &str = "circus-view/1";
+pub use circus_core::view::SCHEMA as VIEW_SCHEMA;
 
 pub struct Engine {
     graph: ImplGraph,
@@ -17,7 +17,8 @@ pub struct Engine {
 }
 
 #[derive(Serialize)]
-struct Opened<'a> {
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct Opened<'a> {
     scopes: &'a [String],
     scope: Option<&'a str>,
     start: u64,
@@ -26,7 +27,8 @@ struct Opened<'a> {
 }
 
 #[derive(Serialize)]
-struct ClockOut {
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct ClockOut {
     path: String,
     waveform: Option<String>,
 }
@@ -38,7 +40,8 @@ struct ClockOut {
 /// design's is reported through the two widths, never padded or cut.
 /// `missing` says why there is no value.
 #[derive(Serialize)]
-struct ValueOut {
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct ValueOut {
     path: String,
     waveform: Option<String>,
     value: String,
@@ -50,7 +53,8 @@ struct ValueOut {
 
 /// The changes of a path around a time: the last at or before it, the first after it.
 #[derive(Serialize)]
-struct ChangesOut {
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub(crate) struct ChangesOut {
     path: String,
     waveform: Option<String>,
     last: Option<u64>,
@@ -63,7 +67,7 @@ fn to_json<T: Serialize>(v: &T) -> Result<String, String> {
 }
 
 impl Engine {
-    /// Parses a `circus-view/1` bundle and keeps its implementation graph.
+    /// Parses a `circus-view/2` bundle and keeps its implementation graph.
     pub fn new(view_json: &str) -> Result<Engine, String> {
         let bundle: Json = serde_json::from_str(view_json).map_err(|e| format!("the view bundle is not valid JSON: {e}"))?;
         match bundle.get("schema").and_then(Json::as_str) {
@@ -240,13 +244,13 @@ impl Engine {
     }
 }
 
-/// A minimal `circus-view/1` bundle around a graph (for tests and tools).
+/// A minimal `circus-view/2` bundle around a graph (for tests and tools).
 pub fn bundle(graph: &ImplGraph) -> String {
     json!({
         "schema": VIEW_SCHEMA,
         "graph": graph,
-        "diagrams": { "schema": "circus-diagram/1", "pages": [] },
-        "check": { "schema": "circus-check/1", "bindings": {}, "findings": [], "not_checked": [] },
+        "diagrams": { "schema": circus_core::diagram::SCHEMA, "pages": [] },
+        "check": { "schema": circus_core::check::SCHEMA, "bindings": {}, "findings": [], "not_checked": [] },
         "manifest": { "top": graph.top },
     })
     .to_string()

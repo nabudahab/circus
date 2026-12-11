@@ -13,7 +13,7 @@ pub struct Args {
     /// Report only this page (page name or file#page). Coverage still counts every page.
     #[arg(long)]
     pub diagram: Option<String>,
-    /// text, one finding per line; or json, the circus-check/1 document.
+    /// text, one finding per line; or json, the circus-check/2 document.
     #[arg(long, default_value = "text", value_parser = ["text", "json"])]
     pub format: String,
     /// Write the report here instead of standard output.

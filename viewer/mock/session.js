@@ -58,7 +58,7 @@ export class MockSession {
 
   constructor(viewJson) {
     const bundle = JSON.parse(viewJson);
-    if (bundle.schema !== 'circus-view/1') throw new Error(`unsupported bundle schema ${bundle.schema}`);
+    if (bundle.schema !== 'circus-view/2') throw new Error(`unsupported bundle schema ${bundle.schema}`);
     this.graph = bundle.graph;
     this.top = bundle.manifest.top;
     this.instances = [];

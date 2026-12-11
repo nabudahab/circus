@@ -812,6 +812,6 @@
    }
   }
  },
- "schema": "circus-impl-graph/1",
+ "schema": "circus-impl-graph/2",
  "top": "trace_top"
 }

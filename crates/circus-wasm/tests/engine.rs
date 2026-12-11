@@ -23,9 +23,9 @@ fn parse(s: String) -> Value {
 fn rejects_bad_bundles() {
     let err = |s: &str| Engine::new(s).err().expect("rejected");
     assert!(err("{").contains("not valid JSON"));
-    assert!(err(r#"{"schema":"circus-view/2"}"#).contains("this engine reads `circus-view/1`"));
-    assert!(err(r#"{"schema":"circus-view/1"}"#).contains("no `graph`"));
-    assert!(err(r#"{"schema":"circus-view/1","graph":{"schema":"x"}}"#).contains("`circus-impl-graph/1`"));
+    assert!(err(r#"{"schema":"circus-view/1"}"#).contains("this engine reads `circus-view/2`"));
+    assert!(err(r#"{"schema":"circus-view/2"}"#).contains("no `graph`"));
+    assert!(err(r#"{"schema":"circus-view/2","graph":{"schema":"x"}}"#).contains("`circus-impl-graph/2`"));
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn session_flow() {
 #[test]
 fn ambiguous_scope_waits_for_the_user() {
     let graph = json!({
-        "schema": "circus-impl-graph/1", "top": "inv",
+        "schema": "circus-impl-graph/2", "top": "inv",
         "modules": { "inv": {
             "source": null,
             "ports": [
@@ -107,7 +107,7 @@ fn ambiguous_scope_waits_for_the_user() {
 
 fn inv_engine() -> Engine {
     let graph = json!({
-        "schema": "circus-impl-graph/1", "top": "inv",
+        "schema": "circus-impl-graph/2", "top": "inv",
         "modules": { "inv": {
             "source": null,
             "ports": [

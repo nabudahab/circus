@@ -84,7 +84,7 @@ fn check_ids(g: &ImplGraph) {
 #[test]
 fn basic_graph_header_and_ports() {
     let g = graph("basic");
-    assert_eq!(g.schema, "circus-impl-graph/1");
+    assert_eq!(g.schema, "circus-impl-graph/2");
     assert_eq!(g.top, "basic");
     assert_eq!(g.modules.keys().collect::<Vec<_>>(), vec!["basic"]);
     assert!(g.files["rtl/basic.sv"].starts_with("// Registers and combinational forms"));

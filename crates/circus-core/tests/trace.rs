@@ -314,7 +314,7 @@ fn one_element_array_reads_as_its_element() {
 fn signed_comparison_picks_the_branch_the_simulator_took() {
     // y = (d < 0) ? via if/else, with d signed: d = -1 takes the if side.
     let graph: ImplGraph = serde_json::from_value(serde_json::json!({
-        "schema": "circus-impl-graph/1", "top": "t", "files": {},
+        "schema": "circus-impl-graph/2", "top": "t", "files": {},
         "modules": { "t": {
             "source": null,
             "ports": [
@@ -344,7 +344,7 @@ fn signed_comparison_picks_the_branch_the_simulator_took() {
 fn width_mismatch_is_reported_never_padded() {
     // y = d with d declared 8 bits; the waveform records d with 4 bits.
     let graph: ImplGraph = serde_json::from_value(serde_json::json!({
-        "schema": "circus-impl-graph/1", "top": "t", "files": {},
+        "schema": "circus-impl-graph/2", "top": "t", "files": {},
         "modules": { "t": {
             "source": null,
             "ports": [

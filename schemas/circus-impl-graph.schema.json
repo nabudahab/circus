@@ -1,0 +1,641 @@
+{
+  "$defs": {
+    "AssignKind": {
+      "enum": [
+        "comb",
+        "seq"
+      ],
+      "type": "string"
+    },
+    "Assignment": {
+      "properties": {
+        "arm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The selected side of a `?:` this assignment was split from: the range\nof its right-hand side within the statement."
+        },
+        "bits": {
+          "description": "`[msb, lsb]` of the target written, or `None` for the whole signal.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "conditions": {
+          "default": [],
+          "description": "Outermost first.",
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Unique within the graph: `<module>#<n>`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AssignKind"
+        },
+        "process": {
+          "description": "The process that makes this assignment, numbered within the module:\none `always` block, one continuous `assign`, one net initialiser or\none interface port connection. Assignments of one process run in\nsource order; different processes are independent drivers. Left out\nby older graphs, which then count as one process.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reset": {
+          "default": false,
+          "description": "True for the reset branch of a register.",
+          "type": "boolean"
+        },
+        "rhs": {
+          "$ref": "#/$defs/Expr"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sources": {
+          "description": "Every signal read by `rhs` and `conditions`, sorted, deduplicated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "description": "The statement's source text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "target",
+        "bits",
+        "kind",
+        "reset",
+        "sources",
+        "conditions",
+        "rhs",
+        "source",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Condition": {
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Expr"
+        },
+        "taken": {
+          "description": "True when the assignment sits on the side where `expr` holds.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "expr",
+        "taken"
+      ],
+      "type": "object"
+    },
+    "Connection": {
+      "properties": {
+        "expr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "port": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The range of the connected expression (`.port(expr)`), when known."
+        },
+        "sources": {
+          "description": "Parent-module signals read or driven by `expr`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "port",
+        "expr",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "Direction": {
+      "enum": [
+        "in",
+        "out",
+        "inout"
+      ],
+      "type": "string"
+    },
+    "Edge": {
+      "enum": [
+        "pos",
+        "neg"
+      ],
+      "type": "string"
+    },
+    "Expr": {
+      "anyOf": [
+        {
+          "properties": {
+            "bits": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "sig": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sig"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "const": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "const"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "$ref": "#/$defs/OpaqueTag"
+            },
+            "sources": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "text",
+            "sources"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "items": {
+                "$ref": "#/$defs/Expr"
+              },
+              "type": "array"
+            },
+            "op": {
+              "$ref": "#/$defs/Op"
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "An expression the tracer can evaluate. Serialized untagged, as in the\ncontract: `{\"sig\":..}`, `{\"const\":..}`, `{\"op\":..,\"args\":[..]}`."
+    },
+    "Instance": {
+      "properties": {
+        "connections": {
+          "items": {
+            "$ref": "#/$defs/Connection"
+          },
+          "type": "array"
+        },
+        "module": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "module",
+        "connections",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Level": {
+      "enum": [
+        "low",
+        "high"
+      ],
+      "type": "string"
+    },
+    "Module": {
+      "properties": {
+        "assignments": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Assignment"
+          },
+          "type": "array"
+        },
+        "definition": {
+          "description": "The module's declared name, when its key in `modules` differs: a\nparameterization other than the first one elaborated gets its own key\n(`pipeline_register(DATA_WIDTH=39)`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instances": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Instance"
+          },
+          "type": "array"
+        },
+        "ports": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "type": "array"
+        },
+        "registers": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Register"
+          },
+          "type": "array"
+        },
+        "signals": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Signal"
+          },
+          "type": "array"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "ports",
+        "signals",
+        "registers",
+        "assignments",
+        "instances"
+      ],
+      "type": "object"
+    },
+    "Op": {
+      "oneOf": [
+        {
+          "enum": [
+            "not",
+            "bnot",
+            "neg",
+            "and",
+            "or",
+            "band",
+            "bor",
+            "bxor",
+            "eq",
+            "ne",
+            "lt",
+            "le",
+            "gt",
+            "ge",
+            "add",
+            "sub",
+            "mul",
+            "shl",
+            "shr",
+            "ashr",
+            "concat",
+            "repl",
+            "cond",
+            "redand",
+            "redor",
+            "redxor",
+            "index"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "ceq",
+          "description": "Case equality `===` (also how a `case` item matches): x and z bits\ncompare as values, so the result is always 0 or 1.",
+          "type": "string"
+        },
+        {
+          "const": "cne",
+          "description": "Case inequality `!==`.",
+          "type": "string"
+        }
+      ]
+    },
+    "OpaqueTag": {
+      "description": "Marker so `{\"op\":\"opaque\",...}` deserializes to `Expr::Opaque`.",
+      "enum": [
+        "opaque"
+      ],
+      "type": "string"
+    },
+    "Port": {
+      "properties": {
+        "dir": {
+          "$ref": "#/$defs/Direction"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signed": {
+          "description": "Declared signed (`logic signed`, `int`); left out when unsigned.",
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "dir",
+        "width",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Register": {
+      "properties": {
+        "clock": {
+          "type": "string"
+        },
+        "edge": {
+          "$ref": "#/$defs/Edge"
+        },
+        "reset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signal": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "signal",
+        "clock",
+        "edge",
+        "reset",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Reset": {
+      "properties": {
+        "active": {
+          "$ref": "#/$defs/Level"
+        },
+        "kind": {
+          "$ref": "#/$defs/ResetKind"
+        },
+        "signal": {
+          "description": "Module-local signal name.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Reset value as SystemVerilog literal text, when it is a constant.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "signal",
+        "active",
+        "kind",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ResetKind": {
+      "enum": [
+        "sync",
+        "async"
+      ],
+      "type": "string"
+    },
+    "Signal": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "signed": {
+          "description": "Declared signed; left out when unsigned.",
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "width",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "description": "A location in a source file. `file` is a key of `ImplGraph::files`.",
+      "properties": {
+        "column": {
+          "description": "First column (1-based) of an expression or statement range; left out\nfor a declaration's line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "end_column": {
+          "description": "The column just past the range's end on `end_line`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "end_line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "files": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Source text of every file, keyed by path relative to the manifest.",
+      "type": "object"
+    },
+    "modules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Module"
+      },
+      "type": "object"
+    },
+    "schema": {
+      "const": "circus-impl-graph/2"
+    },
+    "top": {
+      "description": "Name of the top module.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "top",
+    "files",
+    "modules"
+  ],
+  "title": "circus-impl-graph/2",
+  "type": "object"
+}

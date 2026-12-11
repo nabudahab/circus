@@ -3,19 +3,39 @@
 The data exchanged between Circus components. Every JSON document carries a
 `schema` string; a change that removes or renames a field bumps its version.
 Rust types for these live in `crates/circus-core/src/` and are the source of
-truth once implemented; this file describes them for readers and reviewers.
+truth; this file describes them for readers and reviewers.
+
+JSON Schemas (draft 2020-12) generated from those types are committed under
+`schemas/`: `circus-impl-graph`, `circus-diagram`, `circus-check` and
+`circus-view`, and one per WebAssembly API result in `schemas/wasm/`. Each
+describes the document as Circus writes it. `cargo test -p circus-wasm
+schemas` fails when a committed schema differs from the types; after a
+contract change, rewrite them with
+
+```sh
+CIRCUS_WRITE_SCHEMAS=1 cargo test -p circus-wasm schemas
+```
+
+and commit them with the version bump, the fixtures and this file.
+
+Version 2 of every contract (this file) adds, to version 1: source columns,
+processes, `?:` arms, connection ranges and `ceq`/`cne` in the graph; block
+outlines, edge styles and label positions in the diagram model;
+`not_applicable` in the check report; and in the WebAssembly API the value
+provenance fields, `changes`, and the trace step's `span`, `unresolved` and
+`candidates`. Each reader accepts only its own version.
 
 All names inside a module are module-local. A full name is
 `<instance path>.<signal>`, where the instance path starts at the design top
 (`soc.u_core.pc_q`). A waveform name is `<scope>.<instance path below top>.<signal>`.
 
-## Implementation graph (`circus-impl-graph/1`)
+## Implementation graph (`circus-impl-graph/2`)
 
 Written by `circus-elab` (native only). Read by everything else.
 
 ```json
 {
-  "schema": "circus-impl-graph/1",
+  "schema": "circus-impl-graph/2",
   "top": "soc",
   "files": { "rtl/core.sv": "<full text>" },
   "modules": {
@@ -117,13 +137,13 @@ Ops: `not` (logical), `bnot`, `neg`, `and`, `or` (logical), `band`, `bor`,
 is `opaque`; the tracer reports it as "not evaluated" and still lists its
 sources.
 
-## Diagram intent model (`circus-diagram/1`)
+## Diagram intent model (`circus-diagram/2`)
 
 Written by the draw.io loader in `circus-core`.
 
 ```json
 {
-  "schema": "circus-diagram/1",
+  "schema": "circus-diagram/2",
   "pages": [
     {
       "file": "diagrams/core.drawio", "page": "fetch", "page_id": "x1",
@@ -166,7 +186,11 @@ each end then moves onto the outline, along its last segment for an
 orthogonal edge and along the line from the shape's centre for a straight one,
 as draw.io's perimeters place it. An exit or entry point with
 `exitPerimeter=0` or `entryPerimeter=0` is the author's exact point and stays,
-on the outline or not. The viewer draws the route as given.
+on the outline or not. draw.io turns an exit or entry point with its
+shape's `direction` unless the shape's style sets `anchorPointDirection=0`;
+the loader turns it the same way. The library's mux and ALU styles, and so
+drafts, set `anchorPointDirection=0`, so points read as written. The viewer
+draws the route as given.
 
 `edges[].label` is all label text of the edge, joined with spaces.
 `edges[].labels` lists each drawn label (the edge's own value and every label
@@ -261,11 +285,11 @@ instance's output driven combinationally by a register inside the child
 counts as that register: an input that reaches the register's D input
 reaches the output in one cycle.
 
-## Bound model and findings (`circus-check/1`)
+## Bound model and findings (`circus-check/2`)
 
 ```json
 {
-  "schema": "circus-check/1",
+  "schema": "circus-check/2",
   "bindings": {
     "diagrams/core.drawio#fetch": {
       "blocks": { "pc": { "signals": ["pc_q"] }, "imem": { "ports": ["imem_addr", "imem_rdata"] } },
@@ -371,13 +395,13 @@ module port at register level) is `not_applicable`: the parent's page
 compares it. A child that instantiates itself has unknown clocks, which
 makes the edge `not_checked`.
 
-## View bundle (`circus-view/1`)
+## View bundle (`circus-view/2`)
 
 `circus view` writes one HTML file. It embeds, as JSON in a
 `<script type="application/json" id="circus-view">` element:
 
 ```json
-{ "schema": "circus-view/1", "graph": <impl graph>, "diagrams": <intent model>,
+{ "schema": "circus-view/2", "graph": <impl graph>, "diagrams": <intent model>,
   "check": <bound model and findings>, "manifest": { "top": "soc" } }
 ```
 

@@ -1,0 +1,28 @@
+{
+  "$defs": {
+    "ClockOut": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "waveform": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "waveform"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "items": {
+    "$ref": "#/$defs/ClockOut"
+  },
+  "title": "Session.clocks result",
+  "type": "array"
+}
