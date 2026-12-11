@@ -955,8 +955,12 @@ impl<'a> Cx<'a> {
         if kind(top) == "Conditional" {
             if let Some(cond) = cond_expr(top) {
                 if let Some((sig, level)) = self.reset_test(cond, scope) {
-                    if edges.len() > 1 && edges.iter().any(|(n, _)| *n == sig) {
-                        reset = Some((sig, level, ResetKind::Async));
+                    if let Some((_, e)) = edges.iter().find(|(n, _)| *n == sig).filter(|_| edges.len() > 1) {
+                        // An async reset is active at the level its event
+                        // reaches (`negedge rst_n`: low), whatever the branch
+                        // tests: a mis-polarized `if (rst_n)` stays visible.
+                        let active = if *e == Edge::Neg { Level::Low } else { Level::High };
+                        reset = Some((sig, active, ResetKind::Async));
                     } else if edges.len() == 1 && self.sync_reset_like(&sig, top, scope) {
                         reset = Some((sig, level, ResetKind::Sync));
                     }

@@ -512,3 +512,21 @@ fn each_parameterization_is_its_own_module() {
     let ids: Vec<&str> = g.modules["stage(W=39)"].assignments.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["stage(W=39)#1"]);
 }
+
+/// The tracer's fixture graph (`circus-core/tests/fixtures/trace_top.json`)
+/// says what the elaborator gives for its RTL: registers and assignments.
+#[test]
+fn trace_fixture_graph_matches_elaboration() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../circus-core/tests/fixtures");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("trace_top");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(fixtures.join("trace_top.sv"), dir.join("trace_top.sv")).unwrap();
+    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"trace_top.sv\"]\ntop = \"trace_top\"\n").unwrap();
+    let g = circus_elab::elaborate(&circus_elab::load_manifest(&dir.join("circus.toml")).unwrap()).unwrap();
+    let fixture: ImplGraph = serde_json::from_str(&std::fs::read_to_string(fixtures.join("trace_top.json")).unwrap()).unwrap();
+    let (got, want) = (&g.modules["trace_top"], &fixture.modules["trace_top"]);
+    let reg = |r: &circus_core::graph::Register| (r.signal.clone(), r.clock.clone(), r.edge, r.reset.clone());
+    assert_eq!(got.registers.iter().map(reg).collect::<Vec<_>>(), want.registers.iter().map(reg).collect::<Vec<_>>());
+    let key = |a: &Assignment| (a.target.clone(), a.reset, a.conditions.clone(), a.rhs.clone());
+    assert_eq!(got.assignments.iter().map(key).collect::<Vec<_>>(), want.assignments.iter().map(key).collect::<Vec<_>>());
+}

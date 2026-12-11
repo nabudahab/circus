@@ -62,8 +62,11 @@ Written by `circus-elab` (native only). Read by everything else.
 - `conditions` lists, outermost first, every `if`/`case`/`?:` guard that must
   hold for this assignment to apply; `taken: false` means the else side.
   A `case` item becomes an `eq` condition between the case expression and the
-  item (several items → `or`). `reset: true` marks the reset branch of a
-  register.
+  item (several items → `or`, nested two at a time). `reset: true` marks the
+  reset branch of a register: the side of the block's top `if` that tests the
+  reset signal. An async reset's `active` level comes from its sensitivity
+  edge (`negedge rst_n`: `low`), so a branch that tests the other level
+  (`if (rst_n)`) stays visible as a mis-polarized reset.
 - `sources` lists every signal read by `rhs` and by `conditions`, including
   the module signals a called function reads in its body.
 - Later assignments to the same target in one block override earlier ones

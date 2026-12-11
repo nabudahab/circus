@@ -197,8 +197,7 @@ fn case_and_if_branch_selection() {
     assert_eq!(
         branch(&s),
         vec![
-            ("sel == 2'd0".into(), "0x0".into(), false),
-            ("sel == 2'd1".into(), "0x0".into(), false),
+            ("(sel == 2'd0) || (sel == 2'd1)".into(), "0x0".into(), false),
             ("en".into(), "0x0".into(), false)
         ]
     );

@@ -387,27 +387,29 @@
        "expr": {
         "args": [
          {
-          "sig": "sel"
+          "args": [
+           {
+            "sig": "sel"
+           },
+           {
+            "const": "2'd0"
+           }
+          ],
+          "op": "eq"
          },
          {
-          "const": "2'd0"
+          "args": [
+           {
+            "sig": "sel"
+           },
+           {
+            "const": "2'd1"
+           }
+          ],
+          "op": "eq"
          }
         ],
-        "op": "eq"
-       },
-       "taken": false
-      },
-      {
-       "expr": {
-        "args": [
-         {
-          "sig": "sel"
-         },
-         {
-          "const": "2'd1"
-         }
-        ],
-        "op": "eq"
+        "op": "or"
        },
        "taken": false
       },
@@ -443,27 +445,29 @@
        "expr": {
         "args": [
          {
-          "sig": "sel"
+          "args": [
+           {
+            "sig": "sel"
+           },
+           {
+            "const": "2'd0"
+           }
+          ],
+          "op": "eq"
          },
          {
-          "const": "2'd0"
+          "args": [
+           {
+            "sig": "sel"
+           },
+           {
+            "const": "2'd1"
+           }
+          ],
+          "op": "eq"
          }
         ],
-        "op": "eq"
-       },
-       "taken": false
-      },
-      {
-       "expr": {
-        "args": [
-         {
-          "sig": "sel"
-         },
-         {
-          "const": "2'd1"
-         }
-        ],
-        "op": "eq"
+        "op": "or"
        },
        "taken": false
       },
