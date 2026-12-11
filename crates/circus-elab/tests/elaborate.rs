@@ -205,7 +205,9 @@ fn case_items_and_default() {
     assert_eq!(a[1].rhs, sig("a"));
     assert_eq!(a[2].conditions, vec![taken(op(Op::Or, vec![eq("2'd1"), eq("2'd2")]))]);
     assert_eq!(a[2].rhs, sig("b"));
-    assert_eq!(a[3].conditions, vec![not_taken(op(Op::Or, vec![eq("2'd0"), eq("2'd1"), eq("2'd2")]))]);
+    // Operators take two arguments: three items nest.
+    let first_two = op(Op::Or, vec![eq("2'd0"), eq("2'd1")]);
+    assert_eq!(a[3].conditions, vec![not_taken(op(Op::Or, vec![first_two, eq("2'd2")]))]);
     assert_eq!(a[3].rhs, op(Op::Bnot, vec![sig("a")]));
     // Later assignments override earlier ones: source order is kept.
     let lines: Vec<u32> = a.iter().map(|x| x.source.as_ref().unwrap().line).collect();
@@ -481,3 +483,12 @@ fn a_call_lists_the_signals_its_function_reads() {
     assert_eq!(call.sources, vec!["a".to_string(), "b".to_string(), "sel".to_string()]);
     assert!(matches!(&call.rhs, Expr::Opaque { sources, .. } if sources == &vec!["a".to_string(), "b".to_string()]), "{:?}", call.rhs);
 }
+
+#[test]
+fn a_call_does_not_read_what_its_function_writes() {
+    let g = graph("func");
+    let z = assigns(&g.modules["func"], "z");
+    assert_eq!(z.len(), 1);
+    assert_eq!(z[0].sources, vec!["b".to_string()], "`shadow` is written by `keep`, not read");
+}
+

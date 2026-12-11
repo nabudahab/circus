@@ -1339,6 +1339,15 @@ impl<'a> Cx<'a> {
                             stack.push(body);
                         }
                     }
+                    if kind(n) == "Assignment" && n.get("op").is_none() {
+                        // A plain assignment (in a called function) writes
+                        // its left side: only what selects the target is read.
+                        if let Some(l) = n.get("left") {
+                            stack.extend(selectors(l));
+                        }
+                        stack.extend(n.get("right"));
+                        continue;
+                    }
                     if matches!(kind(n), "NamedValue" | "HierarchicalValue") {
                         // Resolve the name directly: going through `expr`
                         // would come back here for a name that is not a
@@ -1577,11 +1586,26 @@ fn with(conds: &[Condition], c: Condition) -> Vec<Condition> {
     v
 }
 
-fn any_of(mut v: Vec<Expr>) -> Expr {
-    if v.len() == 1 {
-        v.pop().unwrap()
-    } else {
-        Expr::Op { op: Op::Or, args: v }
+/// `a || b || c` as nested binary `or`s, as the contract's operators take two arguments.
+fn any_of(v: Vec<Expr>) -> Expr {
+    v.into_iter().reduce(|a, b| Expr::Op { op: Op::Or, args: vec![a, b] }).expect("any_of needs an operand")
+}
+
+/// The index and range expressions inside an assignment target
+/// (`m[i].f[j +: 2]` gives `i` and `j`).
+fn selectors(mut n: &J) -> Vec<&J> {
+    let mut out = Vec::new();
+    loop {
+        match kind(n) {
+            "ElementSelect" => out.extend(n.get("selector")),
+            "RangeSelect" => out.extend([n.get("left"), n.get("right")].into_iter().flatten()),
+            "MemberAccess" | "Conversion" => {}
+            _ => return out,
+        }
+        match n.get("value").or_else(|| n.get("operand")) {
+            Some(v) => n = v,
+            None => return out,
+        }
     }
 }
 
