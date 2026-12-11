@@ -535,7 +535,7 @@ fn register_crossing_from_a_child_register() {
     let blocks = vec![block("cq", Kind::Logic, "cq", 0.0, 100.0), block("r", Kind::Reg, "r", 200.0, 100.0)];
     let p = page("top", Level::Register, blocks, &[("e_cq_r", "cq", "r", "")], vec![]);
     // cq is launched by the register inside u_cnt, on c1.
-    let r = run(&[p.clone()], &child_reg_graph("c2"));
+    let r = run(std::slice::from_ref(&p), &child_reg_graph("c2"));
     assert!(has(&r, "e_cq_r", Rule::Crossing, "cq (clock c1) reaches r (clock c2)"), "{}", show(&r));
     let r = run(&[p], &child_reg_graph("c1"));
     assert!(!r.findings.iter().any(|f| f.rule == Rule::Crossing), "{}", show(&r));
@@ -569,7 +569,7 @@ fn register_crossing_flags_only_the_foreign_input_of_a_merge() {
     ];
     let edges = [("e_a_y", "a", "y", ""), ("e_b_y", "b", "y", ""), ("e_y_r", "y", "r", "")];
     let p = page("top", Level::Register, blocks, &edges, vec![]);
-    let r = run(&[p.clone()], &g("c2"));
+    let r = run(std::slice::from_ref(&p), &g("c2"));
     assert!(has(&r, "e_b_y", Rule::Crossing, "b (clock c2) reaches y (clock c1)"), "{}", show(&r));
     assert!(!r.findings.iter().any(|f| f.element == "e_a_y" && f.rule == Rule::Crossing), "{}", show(&r));
     let r = run(&[p], &g("c1"));
@@ -607,7 +607,7 @@ fn system_crossing_through_a_dual_clock_instance() {
     ];
     let edges = [("e_n", "src", "dual", "u_src.q u_dual.d"), ("e_o", "dual", "o", "u_dual.q o")];
     let p = page("top", Level::System, blocks, &edges, vec![omission("n_clk", "c1 c2 rst_n")]);
-    let r = run(&[p.clone()], &g("c2"));
+    let r = run(std::slice::from_ref(&p), &g("c2"));
     assert!(has(&r, "e_n", Rule::Crossing, "u_src.q is launched on c1 and captured by u_dual.d on c2"), "{}", show(&r));
     // u_dual also runs on c1, but d is not captured on it.
     let r = run(&[p], &g("c1"));
@@ -642,7 +642,7 @@ fn system_crossing_through_a_comb_instance() {
     ];
     let edges = [("e_a", "src", "mux", "u_src.q u_mux.i"), ("e_b", "mux", "dst", "u_mux.o u_dst.d"), ("e_o", "dst", "o", "u_dst.q o")];
     let p = page("top", Level::System, blocks, &edges, vec![omission("n_clk", "c1 c2 rst_n")]);
-    let r = run(&[p.clone()], &g("c2"));
+    let r = run(std::slice::from_ref(&p), &g("c2"));
     assert!(has(&r, "e_a", Rule::Crossing, "u_src.q is launched on c1 and captured by u_mux.i on c2"), "{}", show(&r));
     assert!(has(&r, "e_b", Rule::Crossing, "u_mux.o is launched on c1 and captured by u_dst.d on c2"), "{}", show(&r));
     let r = run(&[p], &g("c1"));
@@ -861,7 +861,7 @@ fn variant_graph(n1_reads: &[&str]) -> ImplGraph {
 fn every_parameterization_is_checked() {
     let blocks = vec![block("a", Kind::Port, "a", 0.0, 100.0), block("y", Kind::Port, "y", 200.0, 100.0)];
     let p = page("child", Level::Register, blocks, &[("e_ay", "a", "y", "")], vec![]);
-    let r = run(&[p.clone()], &variant_graph(&["a"]));
+    let r = run(std::slice::from_ref(&p), &variant_graph(&["a"]));
     assert!(r.findings.is_empty(), "{}", show(&r));
     // With N=1, y is a constant: the page's edge holds only for N=0.
     let r = run(&[p], &variant_graph(&[]));
