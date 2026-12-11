@@ -432,7 +432,7 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
             };
             match res {
                 Ok(()) => names.push(name.clone()),
-                Err(e) => sink.finding(&o.id, Rule::Unbound, format!("omission: {e}"), vec![name.clone()], None),
+                Err(e) => sink.finding(&o.id, Rule::Unbound, format!("omission {name}: {e}"), vec![name.clone()], None),
             }
         }
         sink.bindings.omissions.insert(o.id.clone(), names);

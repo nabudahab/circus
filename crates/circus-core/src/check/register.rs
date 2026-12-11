@@ -168,7 +168,7 @@ fn bind_blocks(ctx: &Ctx, m: &Module, net: &ModNet, module: &str, sink: &mut Sin
                         names.push(i);
                     }
                 }
-                Err(e) => sink.finding(&o.id, Rule::Unbound, format!("omission: {e}"), vec![name.clone()], None),
+                Err(e) => sink.finding(&o.id, Rule::Unbound, format!("omission {name}: {e}"), vec![name.clone()], None),
             }
         }
         names.sort();
