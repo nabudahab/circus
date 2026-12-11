@@ -265,8 +265,7 @@ pub fn layout(sizes: &[(f64, f64)], sides: &[Option<Direction>], edges: &[(usize
             }
         }
     }
-    for v in 0..n {
-        let h = sizes[v].1;
+    for (v, &(_, h)) in sizes.iter().enumerate() {
         let mut ins: Vec<(f64, f64, usize)> =
             edges.iter().enumerate().filter(|(_, &(_, d))| d == v).map(|(i, &(s, _))| (ys[s] + exits[i], center(s), i)).collect();
         ins.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
