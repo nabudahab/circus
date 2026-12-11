@@ -37,13 +37,34 @@ scripts/test-view.sh
 ```
 
 Builds the view and the CLI, simulates minisoc clean and with the bugs
-`alu-op`, `reset-polarity` and `swapped-bundle`, writes one page per run and
-drives them in headless Chrome (`test/e2e.py`): every page renders with its
-labels inside their blocks, the cycle steps by button and arrow key with
-values matching the engine, the findings panel lists and highlights the
-swapped-bundle edges, and a trace from `gpio_out` that follows the inputs
-differing from the clean run ends at each bug's seeded line. It prints the
-step count per bug and exits non-zero on any failure or page error.
+`alu-op`, `reset-polarity` and `swapped-bundle`, and spectrum-soc clean and
+with `forward-ex-disconnected`, `ex-reset-polarity` and `cdc-bridge-bypassed`,
+writes one page per run and drives them in headless Chrome (`test/e2e.py`)
+through their visible controls:
+
+- every page renders with its labels inside their blocks; the cycle steps by
+  button and arrow key with values matching the engine;
+- the findings panel lists and highlights the swapped-bundle edges, a canvas
+  mark selects its finding, and the not-checked list is collapsed;
+- opening a refused file keeps the run; a waveform whose scope matches
+  nothing (`test/fixtures/wrong-scope.vcd`), or whose scope choice is
+  cancelled (`ambiguous.vcd`), leaves no value, time or trace of the
+  previous run;
+- values name the waveform's own bit range (`range.vcd`), a width mismatch
+  is marked, x and z in a vector are styled (`sparse.vcd`);
+- a bundle tag lists its members; an edge the RTL does not connect is never
+  lit;
+- a trace from `gpio_out` that follows the inputs differing from the clean
+  run ends at each minisoc bug's seeded line, with the diagram at the
+  selected step's time; history back, forward and jump; inspecting a signal
+  at another time;
+- the spectrum-soc walks reach their documented lines with the step-back
+  buttons and the time field only; changing the clock keeps the time;
+- Space, Enter and arrow keys, focus kept across cycles, one-click open, and
+  collapsible, resizable panels at 1280x800.
+
+It prints the step count per bug and exits non-zero on any failure or page
+error.
 
 It then runs the layout test (`test/layout.py`) over the minisoc pages and the
 spectrum-soc pages (clean and `cdc-bridge-bypassed`, which needs Verilator).
@@ -75,6 +96,7 @@ python3 viewer/test/screenshots.py /tmp/pages screenshots
 ```
 
 `test/pages.sh OUT_DIR` writes the minisoc pages; `test/screenshots.py
-PAGES_DIR OUT_DIR` writes the shots listed in `screenshots/README.md`. With
+PAGES_DIR OUT_DIR` writes the shots listed in `screenshots/README.md`
+(`--viewport 1280x800` for a laptop-sized window). With
 `--example spectrum-soc` on both, they write the spectrum-soc pages (clean and
 three bugs) and the spectrum-soc shots.

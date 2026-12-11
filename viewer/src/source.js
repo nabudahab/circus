@@ -1,8 +1,8 @@
 // The source panel: the RTL file of a trace step, its line highlighted, every
-// signal on that line annotated with its value at the step's time, and the
-// guards of the taken branch marked.
+// signal on that line annotated with its value and the time it was sampled,
+// and the guards of the taken branch marked.
 
-import { html, clear, valueClass, formatValue, formatTime } from './util.js';
+import { html, clear, valueClass, formatValue, formatTime, provenanceLines, recall, remember } from './util.js';
 
 const KEYWORDS = new Set(('module endmodule input output inout logic wire reg always always_ff always_comb always_latch assign ' +
   'if else case casez casex endcase default begin end posedge negedge or and not parameter localparam typedef struct ' +
@@ -10,16 +10,17 @@ const KEYWORDS = new Set(('module endmodule input output inout logic wire reg al
 
 function norm(s) { return String(s).replace(/\s+/g, ''); }
 
-// Split a line into identifier, number, comment and other tokens.
+// Split a line into identifier, number, comment and other tokens, with their columns.
 function tokens(line) {
   const out = [];
   const re = /(\/\/.*$)|([A-Za-z_][A-Za-z0-9_$]*)|(\d*'[sS]?[bodhBODH][0-9a-fA-FxXzZ_?]+|\d+)|(\s+)|(.)/g;
   let m;
   while ((m = re.exec(line))) {
-    if (m[1]) out.push({ t: 'comment', s: m[1] });
-    else if (m[2]) out.push({ t: KEYWORDS.has(m[2]) ? 'kw' : 'id', s: m[2] });
-    else if (m[3]) out.push({ t: 'num', s: m[3] });
-    else out.push({ t: 'other', s: m[0] });
+    const at = m.index;
+    if (m[1]) out.push({ t: 'comment', s: m[1], at });
+    else if (m[2]) out.push({ t: KEYWORDS.has(m[2]) ? 'kw' : 'id', s: m[2], at });
+    else if (m[3]) out.push({ t: 'num', s: m[3], at });
+    else out.push({ t: 'other', s: m[0], at });
   }
   return out;
 }
@@ -31,26 +32,45 @@ function centerLine(box, row) {
   box.scrollTop = Math.max(0, box.scrollTop + r.top - b.top - (box.clientHeight - r.height) / 2);
 }
 
+// The exact span of a source reference, when the engine sends one:
+// { line, col, end_line, end_col } with 1-based columns, end exclusive.
+function spanOf(src) {
+  const col = src.col ?? src.column;
+  const endCol = src.end_col ?? src.end_column;
+  if (!col) return null;
+  return { line: src.line, col, endLine: src.end_line || src.line, endCol: endCol || null };
+}
+
 export class SourcePanel {
   constructor(host, design) {
     this.host = host;
     this.design = design;
+    this.wrap = recall('circus-src-wrap') === '1';
     this.render(null);
   }
 
   // step: a TraceStep, or null. values(paths, time) returns value records.
   render(step, values, timescale) {
     clear(this.host);
+    this.timescale = timescale;
     const src = step && step.source;
     const text = src && this.design.graph.files ? this.design.graph.files[src.file] : null;
     if (!step || !src) {
       this.host.appendChild(html('p', { class: 'empty', text: step ? 'This trace step has no source line.' : 'Trace a value to see the RTL line that produced it.' }));
       return;
     }
+    const sample = this.annotationTime(step);
+    const wrapBtn = html('button', {
+      type: 'button', class: 'link small src-wrap', 'aria-pressed': String(this.wrap), text: 'Wrap lines',
+      onclick: () => { this.wrap = !this.wrap; remember('circus-src-wrap', this.wrap ? '1' : ''); wrapBtn.setAttribute('aria-pressed', String(this.wrap)); pre.classList.toggle('wrap', this.wrap); },
+    });
     const head = html('div', { class: 'src-head' }, [
       html('span', { class: 'src-file', text: `${src.file}:${src.line}` }),
       step.instance ? html('span', { class: 'muted', text: ` ${step.instance} (${step.module})` }) : null,
-      html('span', { class: 'muted', text: ` at ${formatTime(this.annotationTime(step), timescale)}` }),
+      html('span', { class: 'muted', text: sample === step.time
+        ? ` at ${formatTime(step.time, timescale)}`
+        : ` · sources at ${formatTime(sample, timescale)}, ${step.path.split('.').pop()} at ${formatTime(step.time, timescale)}` }),
+      wrapBtn,
     ]);
     this.host.appendChild(head);
     if (text === undefined || text === null) {
@@ -59,10 +79,11 @@ export class SourcePanel {
     }
     const lines = text.split('\n');
     const first = src.line, last = src.end_line || src.line;
+    const span = spanOf(src);
     const marks = this.branchMarks(step, lines, first);
     const ann = this.annotations(step, lines.slice(first - 1, last).join('\n'), values);
 
-    const pre = html('div', { class: 'src-code', role: 'region', 'aria-label': `Source of ${src.file}` });
+    const pre = html('div', { class: 'src-code' + (this.wrap ? ' wrap' : ''), role: 'region', tabindex: '0', 'aria-label': `Source of ${src.file}` });
     let target = null;
     lines.forEach((line, i) => {
       const n = i + 1;
@@ -72,9 +93,10 @@ export class SourcePanel {
       if (hit) cls.push('hit');
       if (hit && step.load && step.load.reset) cls.push('reset');
       if (mark) cls.push(mark.taken ? 'taken' : 'not-taken');
+      const cols = span && hit ? { from: n === span.line ? span.col - 1 : 0, to: n === span.endLine && span.endCol ? span.endCol - 1 : Infinity } : null;
       const row = html('div', { class: cls.join(' ') }, [
         html('span', { class: 'ln', text: String(n) }),
-        html('span', { class: 'code' }, this.codeSpans(line, hit ? ann : null)),
+        html('span', { class: 'code' }, this.codeSpans(line, hit ? ann : null, cols)),
       ]);
       if (hit && step.load && step.load.reset) row.appendChild(html('span', { class: 'chip reset', text: 'reset branch' }));
       if (mark) {
@@ -88,6 +110,7 @@ export class SourcePanel {
     this.host.appendChild(pre);
     const unplaced = (step.branch || []).filter((b) => ![...marks.values()].some((m) => m.items.includes(b)));
     if (unplaced.length) {
+      this.host.appendChild(html('p', { class: 'small muted src-guards-head', text: 'Guards not located in the text:' }));
       this.host.appendChild(html('ul', { class: 'src-guards' }, unplaced.map((b) => html('li', {}, [
         html('span', { class: 'chip ' + (b.taken ? 'taken' : 'not-taken'), text: b.taken ? 'taken' : 'not taken' }), ' ', html('code', { text: `${b.expr} = ${formatValue(b.value)}` }),
       ]))));
@@ -98,10 +121,11 @@ export class SourcePanel {
   // A register's sources are valued just before its load edge.
   annotationTime(step) {
     if (step.inputs && step.inputs.length) return step.inputs[0].time;
+    if (step.load) return step.load.edge_time - 1;
     return step.time;
   }
 
-  // name -> { value, width, path, time } for every signal named on the line.
+  // name -> { value, width, path, time, rec } for every signal named on the line.
   annotations(step, code, values) {
     const out = new Map();
     const module = step.module;
@@ -119,38 +143,52 @@ export class SourcePanel {
     if (rest.length && values) {
       const t = this.annotationTime(step);
       const got = values(rest.map((n) => step.instance + '.' + n), t) || [];
-      for (const r of got) out.set(this.design.splitPath(r.path).name, { value: r.value, path: r.path, time: t, width: r.width });
+      for (const r of got) out.set(this.design.splitPath(r.path).name, { value: r.value, path: r.path, time: t, rec: r });
     }
-    for (const [name, a] of out) a.width = a.width || this.design.widthOf(module, name);
+    // Every annotation names its own waveform record and sample time.
+    if (values) {
+      for (const a of out.values()) {
+        if (!a.rec) a.rec = (values([a.path], a.time) || [])[0] || null;
+      }
+    }
+    for (const [name, a] of out) a.width = (a.rec && (a.rec.recorded_width || a.rec.width)) || this.design.widthOf(module, name);
     return out;
   }
 
-  codeSpans(line, ann) {
+  // cols: { from, to } marks the exact span the engine reported.
+  codeSpans(line, ann, cols) {
     return tokens(line).flatMap((tk) => {
-      const span = html('span', { class: 'tk-' + tk.t, text: tk.s });
+      const inSpan = cols && tk.at + tk.s.length > cols.from && tk.at < cols.to && tk.t !== 'comment';
+      const span = html('span', { class: 'tk-' + tk.t + (inSpan ? ' in-span' : '') }, tk.s);
       if (!ann || tk.t !== 'id' || !ann.has(tk.s)) return [span];
       const a = ann.get(tk.s);
       const cls = valueClass(a.value);
-      return [span, html('span', { class: 'ann v-' + cls, title: `${a.path} at ${a.time}`, text: formatValue(a.value, a.width) })];
+      const prov = provenanceLines({ path: a.path, time: a.time, timescale: this.timescale, rec: a.rec, value: a.value }).join('\n');
+      return [span, html('span', { class: 'ann v-' + cls, tabindex: '0', 'data-prov': prov, 'aria-label': `${tk.s} = ${formatValue(a.value, a.width)}. ${prov}`, text: formatValue(a.value, a.width) })];
     });
   }
 
-  // Lines above the step's line that hold each branch guard: line -> marks.
+  // Lines that hold each branch guard: line -> marks. A guard with a source
+  // line from the engine goes there; else search upward from the step's line.
   branchMarks(step, lines, line) {
     const marks = new Map();
+    const put = (n, b) => {
+      if (!marks.has(n)) marks.set(n, { taken: b.taken, items: [] });
+      const m = marks.get(n);
+      m.items.push(b);
+      m.taken = m.taken && b.taken;
+    };
     const modSrc = step.module && this.design.module(step.module) && this.design.module(step.module).source;
     const floor = modSrc && modSrc.file === step.source.file ? modSrc.line : 1;
     let from = line;
     // Outermost guard first in `branch`; search upward from the innermost.
     for (const b of [...(step.branch || [])].reverse()) {
+      if (b.source && b.source.file === step.source.file && b.source.line) { put(b.source.line, b); continue; }
       const want = norm(b.expr);
       for (let n = from; n >= floor; n--) {
         const code = norm(lines[n - 1].replace(/\/\/.*$/, ''));
         if (want && code.includes(want) && /\b(if|case|casez|casex)\b|\?/.test(lines[n - 1])) {
-          if (!marks.has(n)) marks.set(n, { taken: b.taken, items: [] });
-          const m = marks.get(n);
-          m.items.push(b);
-          m.taken = m.taken && b.taken;
+          put(n, b);
           from = n - 1;
           break;
         }

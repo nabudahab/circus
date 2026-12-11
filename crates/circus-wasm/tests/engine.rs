@@ -51,10 +51,15 @@ fn session_flow() {
     assert_eq!(
         vals,
         json!([
-            { "path": "trace_top.q", "waveform": "tb_trace.dut.q", "value": "0x2a", "width": 8 },
-            { "path": "trace_top.u_inv.i", "waveform": "tb_trace.dut.u_inv.i", "value": "0x5", "width": 8 },
-            { "path": "trace_top.ghost", "waveform": "tb_trace.dut.ghost", "value": "no-data", "width": 8 },
-            { "path": "trace_top.nope", "waveform": null, "value": "no-data", "width": null }
+            { "path": "trace_top.q", "waveform": "tb_trace.dut.q", "value": "0x2a", "width": 8,
+              "range": "[7:0]", "recorded_width": 8, "missing": null },
+            { "path": "trace_top.u_inv.i", "waveform": "tb_trace.dut.u_inv.i", "value": "0x5", "width": 8,
+              "range": "[7:0]", "recorded_width": 8, "missing": null },
+            { "path": "trace_top.ghost", "waveform": "tb_trace.dut.ghost", "value": "no-data", "width": 8,
+              "range": null, "recorded_width": null,
+              "missing": "no data: the waveform has no signal `tb_trace.dut.ghost`" },
+            { "path": "trace_top.nope", "waveform": "tb_trace.dut.nope", "value": "no-data", "width": null,
+              "range": null, "recorded_width": null, "missing": "the design has no signal `trace_top.nope`" }
         ])
     );
     assert!(e.values("not json", 0).unwrap_err().contains("JSON array"));
@@ -99,4 +104,74 @@ fn ambiguous_scope_waits_for_the_user() {
     let step = parse(e.trace("inv.o", 0).unwrap());
     assert_eq!(step["value"], json!("0xfe"));
     assert_eq!(step["inputs"], json!([{ "path": "inv.i", "time": 0, "value": "0x1" }]));
+}
+
+fn inv_engine() -> Engine {
+    let graph = json!({
+        "schema": "circus-impl-graph/1", "top": "inv",
+        "modules": { "inv": {
+            "source": null,
+            "ports": [
+                { "name": "i", "dir": "in", "width": 8, "source": null },
+                { "name": "o", "dir": "out", "width": 8, "source": null }
+            ],
+            "assignments": [{
+                "id": "inv#1", "target": "o", "bits": null, "kind": "comb", "sources": ["i"],
+                "rhs": { "op": "bnot", "args": [{ "sig": "i" }] }, "source": null
+            }]
+        }}
+    });
+    let graph: ImplGraph = serde_json::from_value(graph).unwrap();
+    Engine::new(&bundle(&graph)).unwrap()
+}
+
+#[test]
+fn width_mismatch_is_reported_not_padded() {
+    // tb.dut0 records `o` with 4 bits; tb.dut1 records both ports with the
+    // design's 8 bits, `i` under the range [15:8]. The widths pick dut1.
+    let mut e = inv_engine();
+    let opened = parse(e.open_waveform(fixture("widths.vcd"), "widths.vcd").unwrap());
+    assert_eq!(opened["scope"], json!("tb.dut1"));
+    assert_eq!(opened["scopes"], json!(["tb.dut1", "tb.dut0"]));
+    let vals = parse(e.values(r#"["inv.i","inv.o"]"#, 10).unwrap());
+    assert_eq!(vals[0]["range"], json!("[15:8]"));
+    assert_eq!(vals[0]["recorded_width"], json!(8));
+    assert_eq!(vals[0]["value"], json!("0x3"));
+
+    // The narrow recording: the four recorded bits as they are, both widths stated.
+    e.set_scope("tb.dut0").unwrap();
+    let vals = parse(e.values(r#"["inv.o"]"#, 10).unwrap());
+    assert_eq!(
+        vals[0],
+        json!({ "path": "inv.o", "waveform": "tb.dut0.o", "value": "0xc", "width": 8,
+                "range": "[3:0]", "recorded_width": 4, "missing": null })
+    );
+}
+
+#[test]
+fn changes_around_a_time() {
+    let mut e = inv_engine();
+    e.open_waveform(fixture("widths.vcd"), "widths.vcd").unwrap();
+    // tb.dut1.i changes at 0, 10 and 30.
+    let c = |e: &mut Engine, t| parse(e.changes("inv.i", t).unwrap());
+    assert_eq!(
+        c(&mut e, 0),
+        json!({ "path": "inv.i", "waveform": "tb.dut1.i", "last": 0, "next": 10, "missing": null })
+    );
+    assert_eq!(c(&mut e, 29)["last"], json!(10));
+    assert_eq!(c(&mut e, 29)["next"], json!(30));
+    assert_eq!(c(&mut e, 30)["next"], Value::Null);
+    let ghost = parse(e.changes("inv.nope", 5).unwrap());
+    assert_eq!(ghost["missing"], json!("the design has no signal `inv.nope`"));
+}
+
+#[test]
+fn no_matching_scope_leaves_values_unset() {
+    let mut e = inv_engine();
+    let opened = parse(e.open_waveform(fixture("two_duts.vcd"), "two_duts.vcd").unwrap());
+    assert_eq!(opened["scope"], Value::Null);
+    let mut other = engine();
+    let opened = parse(other.open_waveform(fixture("two_duts.vcd"), "two_duts.vcd").unwrap());
+    assert_eq!(opened["scopes"], json!([]));
+    assert!(other.values(r#"["trace_top.q"]"#, 0).unwrap_err().contains("no scope is set"));
 }

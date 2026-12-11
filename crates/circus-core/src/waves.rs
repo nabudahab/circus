@@ -109,6 +109,19 @@ impl Waves {
         self.var(path).and_then(|v| self.hierarchy[v].length(&self.hierarchy))
     }
 
+    /// The bit range the waveform declares for `path` (`[31:16]`), when it
+    /// states one. A one-bit signal with no index has none.
+    pub fn range(&self, path: &str) -> Option<String> {
+        let var = &self.hierarchy[self.var(path)?];
+        var.index().map(|i| {
+            if i.msb() == i.lsb() {
+                format!("[{}]", i.msb())
+            } else {
+                format!("[{}:{}]", i.msb(), i.lsb())
+            }
+        })
+    }
+
     /// True when the waveform records `path`.
     pub fn has_signal(&self, path: &str) -> bool {
         self.var(path).is_some()
@@ -180,6 +193,17 @@ impl Waves {
         Ok(self.change_at_or_before(sig, time).map(|i| self.change_time(sig, i)))
     }
 
+    /// Time of the first change of `path` strictly after `time`.
+    pub fn next_change(&mut self, path: &str, time: u64) -> Result<Option<u64>, String> {
+        self.signal(path)?;
+        let sig = self.loaded_signal(path);
+        let next = match self.change_at_or_before(sig, time) {
+            Some(i) => i + 1,
+            None => 0,
+        };
+        Ok((next < sig.time_indices().len()).then(|| self.change_time(sig, next)))
+    }
+
     /// Bit 0 of change `i`, or `x` when it is not a bit vector.
     fn bit0(sig: &Signal, i: usize) -> Bit {
         match sig.data().get_value_at(i) {
@@ -243,24 +267,27 @@ impl Waves {
     }
 
     /// Finds the scope that corresponds to the design top: a scope whose
-    /// variables include every name in `ports`. Several candidates are ranked
-    /// by how many of `names` (the top's ports, signals and instances) appear
-    /// among their variables and child scopes, with a scope whose recorded
-    /// module type is `top` first; the best is chosen only when it is the only
-    /// one with that rank. Ties leave the scope unset for the user to choose.
-    pub fn derive_scope(&self, top: &str, ports: &[&str], names: &[&str]) -> ScopeChoice {
+    /// variables include every name in `ports` (name, design width). Several
+    /// candidates are ranked by a recorded module type of `top`, then by how
+    /// many ports the scope records with the design's width, then by how many
+    /// of `names` (the top's ports, signals and instances) appear among its
+    /// variables and child scopes. The best is chosen only when it is the
+    /// only one with that rank. Ties leave the scope unset for the user to
+    /// choose.
+    pub fn derive_scope(&self, top: &str, ports: &[(&str, u32)], names: &[&str]) -> ScopeChoice {
         let h = &self.hierarchy;
-        let mut ranked: Vec<((bool, usize), String)> = Vec::new();
+        let mut ranked: Vec<((bool, usize, usize), String)> = Vec::new();
         for s in h.all_scopes() {
             let scope = &h[s];
-            let vars: Vec<&str> = scope.vars(h).map(|v| h[v].name(h)).collect();
-            if ports.is_empty() || !ports.iter().all(|p| vars.contains(p)) {
+            let vars: Vec<(&str, Option<u32>)> = scope.vars(h).map(|v| (h[v].name(h), h[v].length(h))).collect();
+            if ports.is_empty() || !ports.iter().all(|(p, _)| vars.iter().any(|(n, _)| n == p)) {
                 continue;
             }
+            let sized = ports.iter().filter(|(p, w)| vars.iter().any(|(n, l)| n == p && *l == Some(*w))).count();
             let children: Vec<&str> = scope.scopes(h).map(|c| h[c].name(h)).collect();
-            let score = names.iter().filter(|n| vars.contains(n) || children.contains(n)).count();
+            let score = names.iter().filter(|n| vars.iter().any(|(v, _)| v == *n) || children.contains(n)).count();
             let typed = scope.component(h) == Some(top);
-            ranked.push(((typed, score), scope.full_name(h)));
+            ranked.push(((typed, sized, score), scope.full_name(h)));
         }
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         ranked.dedup_by(|a, b| a.1 == b.1);

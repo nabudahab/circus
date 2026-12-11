@@ -105,8 +105,9 @@ export class MockSession {
     const t = Number(time);
     return JSON.stringify(JSON.parse(pathsJson).map((path) => {
       const width = this.widthOfPath(path);
-      if (width === null || UNRECORDED.has(path)) return { path, waveform: null, value: 'no-data', width };
-      return { path, waveform: this.waveName(path), value: fmt(this.at(t).get(path)), width };
+      if (width === null) return { path, waveform: this.waveName(path), value: 'no-data', width, range: null, recorded_width: null, missing: `the design has no signal \`${path}\`` };
+      if (UNRECORDED.has(path)) return { path, waveform: this.waveName(path), value: 'no-data', width, range: null, recorded_width: null, missing: `no data: the waveform has no signal \`${this.waveName(path)}\`` };
+      return { path, waveform: this.waveName(path), value: fmt(this.at(t).get(path)), width, range: width > 1 ? `[${width - 1}:0]` : null, recorded_width: width, missing: null };
     }));
   }
 

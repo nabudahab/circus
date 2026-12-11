@@ -184,8 +184,11 @@ circus view circus.toml --wave out/clean/tb_soc.vcd --out view.html
 `view.html` is self-contained. To view a bug, apply it, run `./run.sh`
 (the bench prints `FAIL`) and run the same command. Click a wrong value to
 trace it and step back through the inputs that differ from the clean run.
-Taking, at each step, the input that went wrong first (`tests/spectrum.rs`
-does this against the clean run):
+Take, at each step, the input that went wrong first: step back to it, and
+when it went wrong earlier than the step shows, inspect it at that time with
+the trace panel's **Inspect at** controls (`◀ edge` steps one clock edge back;
+the time field and **Go** jump to an exact time). `tests/spectrum.rs` makes
+the same choices against the clean run, and `viewer/test/e2e.py` clicks them:
 
 | Bug | Start | Ends at | Steps |
 | --- | --- | --- | --- |

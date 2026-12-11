@@ -400,8 +400,23 @@ returns structured data returns a JSON string.
 | `set_scope(scope)` | Error text or empty |
 | `clocks()` | `[ { path: "soc.clk", waveform: "TOP.tb.dut.clk" } ]` |
 | `edges(clock_path, start, end)` | Active edge times `[u64]` for stepping |
-| `values(paths_json, time)` | `[ { path, waveform, value, width } ]`; value is `"0x1f"`, `"x"`, `"z"` or `"no-data"`, binary with `x` digits when mixed |
+| `values(paths_json, time)` | `[ { path, waveform, value, width, range, recorded_width, missing } ]` (below) |
+| `changes(path, time)` | `{ path, waveform, last, next, missing }`: the time of the path's last change at or before `time` and of its first change after it (`null` when none) |
 | `trace(path, time)` | One `TraceStep` (below) |
+
+A value record names the waveform variable it read (`waveform`, the
+attempted name when the variable is missing), the bit range the waveform
+declares for it (`range`, `"[31:16]"`, or `null` when the file states none)
+and its width there (`recorded_width`); `width` is the design's width.
+`value` is `"0x1f"`, `"x"`, `"z"`, or binary with `x` or `z` digits when
+mixed (`"0b01xz"`), written from the recorded bits as they are: a recorded
+width that differs from the design's is shown by the two widths, never padded
+or cut. When there is no value, `value` is `"no-data"` and `missing` says why
+(`no data: the waveform has no signal ...`, `the design has no signal ...`).
+
+`open_waveform` ranks scope candidates by a recorded module type equal to
+the top, then by how many top ports the scope records with the design's
+width, then by how many of the top's ports, signals and instances it holds.
 
 ### `TraceStep`
 

@@ -1181,10 +1181,10 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
 /// instances it also holds. Ties leave the choice to the user.
 pub fn derive_scope(graph: &ImplGraph, waves: &Waves) -> Result<ScopeChoice, String> {
     let top = module(graph, &graph.top)?;
-    let ports: Vec<&str> = top.ports.iter().map(|p| p.name.as_str()).collect();
+    let ports: Vec<(&str, u32)> = top.ports.iter().map(|p| (p.name.as_str(), p.width)).collect();
     let names: Vec<&str> = ports
         .iter()
-        .copied()
+        .map(|p| p.0)
         .chain(top.signals.iter().map(|s| s.name.as_str()))
         .chain(top.instances.iter().map(|i| i.name.as_str()))
         .collect();

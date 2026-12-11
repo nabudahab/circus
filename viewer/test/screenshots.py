@@ -1,6 +1,6 @@
 """Screenshots of the view page over the real engine, light and dark.
 
-    python viewer/test/screenshots.py PAGES_DIR OUT_DIR [--example minisoc|spectrum-soc]
+    python viewer/test/screenshots.py PAGES_DIR OUT_DIR [--example minisoc|spectrum-soc] [--viewport WxH]
 
 PAGES_DIR holds the pages viewer/test/pages.sh writes for the same example.
 Writes one PNG per scene and theme into OUT_DIR and exits non-zero when a
@@ -17,7 +17,9 @@ spectrum-soc, the same kinds of scene:
   spectrum-soc-datapath-trace    forward-ex-disconnected: the trace from gpio_out at the forwarding mux
   spectrum-soc-source-reset      ex-reset-polarity: the trace's last step at u_ex's reset port
   spectrum-soc-findings-cdc-bridge-bypassed  cdc-bridge-bypassed: the unbound bridge finding clicked
-Needs Playwright for Python and Google Chrome (channel "chrome").
+The trace walks use only the page's visible controls (e2e.py); the clean run
+decides what to click. --viewport sets the window (default 1600x940, the size
+of the tracked shots). Needs what e2e.py needs.
 """
 
 import sys
@@ -25,7 +27,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from e2e import SYSTEM, Browser, clean_value, current_step, cycle_of, first_difference, goto_cycle, walk_back
+from e2e import VIEWPORT, Browser, first_difference, goto_cycle, walk_back, walk_first_wrong
 
 THEMES = ("light", "dark")
 
@@ -80,48 +82,12 @@ def minisoc(br, shot):
 
     page = br.open("swapped-bundle")
     goto_cycle(page, n)
-    page.click(".finding:has-text('e_xbar_gpio')")
+    page.click(".finding:has-text('e_xbar_gpio') .finding-go")
     page.wait_for_selector("svg.diagram g.focus.picked")
     settle(page)
     shot(page, "minisoc-findings-swapped-bundle")
     page.close()
     clean.close()
-
-
-def samples(page, path, times):
-    return page.evaluate("([p, ts]) => ts.map(t => window.circus.engine.values([p], t)[0].value)", [path, times])
-
-
-def first_wrong(page, clean, path, until):
-    """The first sample, just before a cycle's edge, at which path differs
-    from the clean run, up to until."""
-    ts = [t - 1 for t in page.evaluate("window.circus.times") if 0 < t <= until] + [until]
-    ts = sorted(set(ts))
-    for t, a, b in zip(ts, samples(page, path, ts), samples(clean, path, ts)):
-        if a != b:
-            return t
-    return None
-
-
-def walk_first_wrong(page, clean, until=None):
-    """Follow the trace back as the spectrum-soc tests do: of the inputs that
-    differ from the clean run, step back to the one that went wrong first, at
-    the sample where it first went wrong (a program loop makes every value
-    differ after the first divergence)."""
-    step = current_step(page)
-    while step["path"] != until:
-        cands = [i for i in (step.get("held") or {}).get("inputs", [])] + list(step.get("inputs") or [])
-        wrong = [i for i in cands if clean_value(clean, i["path"], i["time"]) != i["value"]]
-        picks = [(first_wrong(page, clean, i["path"], i["time"]), i["path"]) for i in wrong]
-        picks = sorted(p for p in picks if p[0] is not None)
-        if not picks:
-            break
-        t, path = picks[0]
-        n = page.evaluate("window.circus.trail.length")
-        page.evaluate("([p, t]) => window.circus.stepBack({ path: p, time: t })", [path, t])
-        page.wait_for_function("(n) => window.circus.trail.length === n + 1", arg=n)
-        step = current_step(page)
-    return step
 
 
 def spectrum(br, shot):
@@ -135,7 +101,7 @@ def spectrum(br, shot):
     goto_cycle(page, first_difference(page, clean, "soc.gpio_out"))
     page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
     page.wait_for_selector("#trace-body .tr-head")
-    step = walk_first_wrong(page, clean)
+    step = walk_first_wrong(page, clean)[-1]
     print(f"forward-ex-disconnected: ends at {step['path']} @{step['time']}")
     settle(page)
     shot(page, "spectrum-soc-datapath-trace")
@@ -145,7 +111,7 @@ def spectrum(br, shot):
     goto_cycle(page, first_difference(page, clean, "soc.gpio_out"))
     page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
     page.wait_for_selector("#trace-body .tr-head")
-    step = walk_first_wrong(page, clean)
+    step = walk_first_wrong(page, clean)[-1]
     print(f"ex-reset-polarity: ends at {step['path']} @{step['time']}")
     settle(page)
     shot(page, "spectrum-soc-source-reset")
@@ -153,7 +119,7 @@ def spectrum(br, shot):
 
     page = br.open("cdc-bridge-bypassed")
     goto_cycle(page, n)
-    page.click(".finding:has-text('bridge')")
+    page.click(".finding:has-text('bridge') .finding-go")
     settle(page)
     shot(page, "spectrum-soc-findings-cdc-bridge-bypassed")
     page.close()
@@ -163,18 +129,24 @@ def spectrum(br, shot):
 def main():
     args = sys.argv[1:]
     example = "minisoc"
+    viewport = VIEWPORT
     if "--example" in args:
         i = args.index("--example")
         example = args[i + 1]
         del args[i:i + 2]
+    if "--viewport" in args:
+        i = args.index("--viewport")
+        w, h = args[i + 1].split("x")
+        viewport = {"width": int(w), "height": int(h)}
+        del args[i:i + 2]
     if len(args) != 2 or example not in ("minisoc", "spectrum-soc"):
-        sys.exit("usage: screenshots.py PAGES_DIR OUT_DIR [--example minisoc|spectrum-soc]")
+        sys.exit("usage: screenshots.py PAGES_DIR OUT_DIR [--example minisoc|spectrum-soc] [--viewport WxH]")
     out = Path(args[1])
     out.mkdir(parents=True, exist_ok=True)
     errors = []
     with sync_playwright() as pw:
         for theme in THEMES:
-            br = Browser(pw, args[0], theme)
+            br = Browser(pw, args[0], theme, viewport)
 
             def shot(page, name, theme=theme):
                 path = out / f"{name}-{theme}.png"

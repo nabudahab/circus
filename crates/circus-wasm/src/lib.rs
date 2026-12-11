@@ -46,9 +46,16 @@ impl Session {
         self.engine.edges(clock_path, start, end).map_err(js)
     }
 
-    /// Values of a JSON array of design paths at `time`: `[ { path, waveform, value, width } ]`.
+    /// Values of a JSON array of design paths at `time`:
+    /// `[ { path, waveform, value, width, range, recorded_width, missing } ]`.
     pub fn values(&mut self, paths_json: &str, time: u64) -> Result<String, JsError> {
         self.engine.values(paths_json, time).map_err(js)
+    }
+
+    /// `{ path, waveform, last, next, missing }`: the last change of a design
+    /// path at or before `time` and its first change after it.
+    pub fn changes(&mut self, path: &str, time: u64) -> Result<String, JsError> {
+        self.engine.changes(path, time).map_err(js)
     }
 
     /// One trace step for `path` at `time`, as a `TraceStep` JSON object.
