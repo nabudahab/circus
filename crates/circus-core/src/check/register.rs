@@ -370,6 +370,36 @@ fn overlaps(a: &Block, b: &Block) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
+/// A block of kind `reg` away from every bar stands for a register: a
+/// `stage` finding when no register (here or in a child) holds any signal it
+/// binds. A `mem` may be read combinationally (a ROM table), so it is not
+/// compared.
+fn storage(net: &ModNet, page: &Page, st: &PageState, sink: &mut Sink) {
+    let bars: Vec<&Block> = page.blocks.iter().filter(|b| b.kind == Kind::Bar).collect();
+    for b in page.blocks.iter().filter(|b| b.kind == Kind::Reg) {
+        let Some(bound) = st.blocks.get(&b.id) else { continue };
+        if bars.iter().any(|bar| overlaps(bar, b)) || !bound.instances.is_empty() || bound.signals.is_empty() {
+            continue;
+        }
+        if bound.signals.iter().any(|s| !net.held_by(s).is_empty()) {
+            continue;
+        }
+        let names: Vec<String> = bound.signals.iter().cloned().collect();
+        sink.finding(
+            &b.id,
+            Rule::Stage,
+            format!(
+                "{} is drawn as a block of kind reg, but no register holds {}: the RTL assigns {} combinationally",
+                sink.name(&b.id),
+                names.join(", "),
+                if names.len() == 1 { "it" } else { "them" }
+            ),
+            names.clone(),
+            names.first().and_then(|n| net.driver.get(n)),
+        );
+    }
+}
+
 fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
     let bars: Vec<&Block> = page.blocks.iter().filter(|b| b.kind == Kind::Bar).collect();
     if bars.is_empty() {
@@ -517,6 +547,7 @@ pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
         let edges = bind_edges(net, page, &st, sink);
         undrawn_paths(net, page, &st, sink);
         stage(page, &edges, sink);
+        storage(net, page, &st, sink);
         crossing(net, &edges, sink);
         states.push(st);
     }

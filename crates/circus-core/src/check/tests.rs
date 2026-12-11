@@ -948,3 +948,18 @@ fn system_undrawn_port_to_port_path() {
     let r = run(&[p], &g);
     assert!(!r.findings.iter().any(|f| f.rule == Rule::Undrawn), "{}", show(&r));
 }
+
+#[test]
+fn register_stage_storage_block_holds_a_register() {
+    // y = a, then r loads y. Blocks: y drawn as `kind`, r as reg; no bars.
+    let g = graph("top", vec![M::new("top").input("clk", 1).input("rst_n", 1).input("a", 8).signal("y", 8).comb("y", &["a"]).reg("r", &["y"], "clk")]);
+    let p = |kind: Kind| {
+        let blocks = vec![block("a", Kind::Port, "a", 0.0, 100.0), block("y", kind, "y", 100.0, 100.0), block("r", Kind::Reg, "r", 200.0, 100.0)];
+        page("top", Level::Register, blocks, &[("e_ay", "a", "y", ""), ("e_yr", "y", "r", "")], vec![omission("n_clk", "clk rst_n")])
+    };
+    let r = run(&[p(Kind::Logic)], &g);
+    assert!(!r.findings.iter().any(|f| f.rule == Rule::Stage), "{}", show(&r));
+    let r = run(&[p(Kind::Reg)], &g);
+    assert!(has(&r, "y", Rule::Stage, "is drawn as a block of kind reg, but no register holds y"), "{}", show(&r));
+    assert!(!r.findings.iter().any(|f| f.element == "r" && f.rule == Rule::Stage), "{}", show(&r));
+}

@@ -327,7 +327,10 @@ show (an edge into a block that is not `reg`, `mem` or `bar`), or more than
 one boundary on one edge. An edge ends at a bar when its destination block
 overlaps that bar on the page: a block drawn on a bar stands for a component
 that registers its output. Edges crossing a bar backwards (bypass and
-feedback) are not compared. A page without bars is `not_checked`.
+feedback) are not compared. A page without bars is `not_checked`. A block
+of kind `reg` that overlaps no bar is also a `stage` finding when no
+register, here or in a child, holds any signal it binds (a `mem` may be a
+combinational table, so it is not compared).
 
 `crossing` compares the clocks that launch a value onto an edge with the
 clocks that capture it. The launch clocks are those of the registers in the
