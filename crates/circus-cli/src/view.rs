@@ -113,7 +113,7 @@ pub fn select_diagram(bundle: &mut serde_json::Value, name: &str) -> Result<(), 
     }
     for list in ["findings", "not_checked"] {
         if let Some(items) = check[list].as_array_mut() {
-            items.retain(|f| f.get("page").map_or(true, |p| p == name));
+            items.retain(|f| f.get("page").is_none_or(|p| p == name));
         }
     }
     Ok(())

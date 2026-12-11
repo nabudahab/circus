@@ -695,7 +695,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
     }
 
     /// `signal` is an input port of a non-top instance: step to the parent's connection.
-    fn into_parent(&mut self, frames: &[Frame<'g>], signal: &str, step: &mut TraceStep) {
+    fn step_to_parent(&mut self, frames: &[Frame<'g>], signal: &str, step: &mut TraceStep) {
         step.element = Element::Port;
         let child = frames.last().unwrap();
         let parent = &frames[frames.len() - 2];
@@ -800,7 +800,7 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
             step.element = Element::Input;
             step.source = source_ref(&port.unwrap().source);
         } else {
-            t.into_parent(&loc.frames, signal, &mut step);
+            t.step_to_parent(&loc.frames, signal, &mut step);
         }
     } else {
         t.notes.push(format!("no driver of `{signal}` in module `{}`", frame.module_name));

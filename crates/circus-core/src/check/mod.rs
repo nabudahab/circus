@@ -244,7 +244,7 @@ pub fn check(pages: &[Page], graph: &ImplGraph, ifaces: &InterfaceSet) -> Report
         groups.entry((p.module.clone(), p.level)).or_default().push(p);
     }
     for ((module, level), group) in groups {
-        let mut sinks: Vec<Sink> = group.iter().map(|p| Sink::new(*p)).collect();
+        let mut sinks: Vec<Sink> = group.iter().map(|p| Sink::new(p)).collect();
         match ctx.graph.modules.get(&module) {
             None => {
                 let mut known: Vec<&String> = ctx.graph.modules.keys().collect();
