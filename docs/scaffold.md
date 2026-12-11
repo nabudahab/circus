@@ -180,7 +180,12 @@ endmodule
 `rtl/pipe.sv` instantiates `u_prod` and `u_cons` and wires the bundle;
 `rtl/stream.sv` declares `interface stream` with a modport per side;
 `rtl/tb_pipe.sv` drives `clk` and `rst_n` (asserted for four cycles) and
-dumps the waveform for `circus view circus.toml --wave tb_pipe.vcd`.
+dumps the waveform. To see it on the page, write a view and open `view.html`
+in a browser:
+
+```sh
+circus view circus.toml --wave tb_pipe.vcd --out view.html
+```
 
 ## 6. What to do next
 
