@@ -365,6 +365,11 @@ fn crossings(points: &[[f64; 2]], bar: &Block) -> (usize, usize) {
     (fwd, back)
 }
 
+/// Whether two blocks' rectangles overlap.
+fn overlaps(a: &Block, b: &Block) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
 fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
     let bars: Vec<&Block> = page.blocks.iter().filter(|b| b.kind == Kind::Bar).collect();
     if bars.is_empty() {
@@ -378,6 +383,7 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
         };
         let Some(de) = page.edges.iter().find(|x| x.id == e.id) else { continue };
         let mut crossed = Vec::new();
+        let mut crossed_ids = BTreeSet::new();
         for bar in &bars {
             if bar.id == e.src.id || bar.id == e.dst.id {
                 continue;
@@ -385,9 +391,12 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
             let (f, _) = crossings(&de.points, bar);
             for _ in 0..f {
                 crossed.push(sink.name(&bar.id));
+                crossed_ids.insert(bar.id.as_str());
             }
         }
-        let into_bar = e.dst.kind == Kind::Bar;
+        // A block drawn on a bar (a component that registers its output) ends at that bar.
+        let on_bar = bars.iter().find(|b| b.id != e.dst.id && !crossed_ids.contains(b.id.as_str()) && overlaps(b, e.dst)).map(|b| sink.name(&b.id));
+        let into_bar = e.dst.kind == Kind::Bar || on_bar.is_some();
         let boundaries = crossed.len() + usize::from(into_bar);
         let rtl = vec![e.from.clone(), e.to.clone()];
         if boundaries >= 2 {
@@ -396,13 +405,18 @@ fn stage(page: &Page, edges: &[BoundEdge], sink: &mut Sink) {
                 Rule::Stage,
                 format!(
                     "edge is drawn across {boundaries} register boundaries ({}), but one cycle holds at most one register",
-                    crossed.iter().cloned().chain(into_bar.then(|| sink.name(&e.dst.id))).collect::<Vec<_>>().join(", ")
+                    crossed
+                        .iter()
+                        .cloned()
+                        .chain(into_bar.then(|| on_bar.clone().unwrap_or_else(|| sink.name(&e.dst.id))))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
                 rtl,
                 None,
             );
         } else if boundaries == 1 && hop == Hop::Comb {
-            let at = crossed.first().cloned().unwrap_or_else(|| sink.name(&e.dst.id));
+            let at = crossed.first().cloned().or_else(|| on_bar.clone()).unwrap_or_else(|| sink.name(&e.dst.id));
             sink.finding(
                 e.id,
                 Rule::Stage,
