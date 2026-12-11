@@ -72,7 +72,15 @@ fn loads_plain_file() {
     let e2 = &p.edges[1];
     assert!(e2.rtl.is_empty());
     assert_eq!(e2.label, "next");
-    assert_eq!(e2.points, vec![[100.0, 125.0], [200.0, 125.0]]);
+    // The +4 block is drawn as a trapezoid (narrow at the top): the wire runs
+    // on past its box to the slanted left side.
+    assert_eq!(e2.points, vec![[100.0, 125.0], [204.0, 125.0]]);
+    // Its label sits where draw.io draws it: the middle of the route.
+    assert_eq!(e2.labels, vec![EdgeLabel { text: "next".into(), x: 152.0, y: 125.0 }]);
+    // Each block carries the outline drawn for its style.
+    let inc = p.block("inc").unwrap();
+    assert_eq!(inc.outline, vec![[208.0, 80.0], [232.0, 80.0], [240.0, 170.0], [200.0, 170.0]]);
+    assert_eq!(pc.outline, vec![[40.0, 80.0], [100.0, 80.0], [100.0, 170.0], [40.0, 170.0]]);
 
     assert_eq!(p.omissions.len(), 1);
     assert_eq!(p.omissions[0].rtl, ["u_debug"]);
@@ -242,4 +250,30 @@ fn helpers() {
     let s = parse_style("ellipse;fillColor=#fff;");
     assert_eq!(s.get("ellipse").map(String::as_str), Some(""));
     assert_eq!(s.get("fillColor").map(String::as_str), Some("#fff"));
+}
+
+/// Edge labels keep the position the author gave them: along the edge, across
+/// it and offset, for the edge's own label and for a separate label cell.
+#[test]
+fn edge_labels_keep_authored_geometry() {
+    let cells = format!(
+        "{}{}{}{}",
+        block_cell("a", "reg", "a_q", 0.0),
+        block_cell("b", "reg", "b_q", 300.0),
+        r#"<mxCell id="e" value="own" style="" edge="1" parent="1" source="a" target="b"><mxGeometry x="-0.5" y="10" relative="1" as="geometry"><mxPoint x="0" y="4" as="offset"/></mxGeometry></mxCell>"#,
+        r#"<mxCell id="l" value="child" style="edgeLabel;" vertex="1" connectable="0" parent="e"><mxGeometry x="0.5" relative="1" as="geometry"><mxPoint as="offset"/></mxGeometry></mxCell>"#,
+    );
+    let p = load_one(&file_with(&model_with(&cells, r#"module="m" level="register""#)));
+    let e = &p.edges[0];
+    assert_eq!(e.label, "own child");
+    let [a, b] = [e.points[0], e.points[1]];
+    assert_eq!(a[1], b[1], "a straight horizontal edge: {:?}", e.points);
+    let len = b[0] - a[0];
+    assert_eq!(
+        e.labels,
+        vec![
+            EdgeLabel { text: "own".into(), x: a[0] + (len / 4.0).round(), y: a[1] - 10.0 + 4.0 },
+            EdgeLabel { text: "child".into(), x: a[0] + (len * 3.0 / 4.0).round(), y: a[1] },
+        ]
+    );
 }

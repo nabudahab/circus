@@ -125,6 +125,7 @@ pub fn block(id: &str, kind: Kind, rtl: &str, x: f64, y: f64) -> Block {
         h,
         parent: None,
         style: BTreeMap::new(),
+        outline: Vec::new(),
     }
 }
 
@@ -162,6 +163,7 @@ pub fn page(module: &str, level: Level, blocks: Vec<Block>, edges: &[(&str, &str
                 points: route(&BTreeMap::new(), Term::Shape(r(s)), Term::Shape(r(t)), &[]),
                 label: String::new(),
                 style: BTreeMap::new(),
+                labels: Vec::new(),
             }
         })
         .collect();

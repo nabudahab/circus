@@ -111,11 +111,13 @@ Written by the draw.io loader in `circus-core`.
       "width": 900, "height": 600,
       "blocks": [
         { "id": "pc", "kind": "reg", "label": "PC", "rtl": ["pc_q"], "module": null,
-          "x": 40, "y": 80, "w": 60, "h": 90, "parent": null, "style": { "shape": "..." } }
+          "x": 40, "y": 80, "w": 60, "h": 90, "parent": null, "style": { "shape": "..." },
+          "outline": [[40, 80], [100, 80], [100, 170], [40, 170]] }
       ],
       "edges": [
         { "id": "e1", "source": "pc", "target": "imem", "rtl": ["pc_q", "imem_addr"],
-          "points": [[100, 125], [180, 125]], "label": "" }
+          "points": [[100, 125], [180, 125]], "label": "pc", "style": { "edgeStyle": "..." },
+          "labels": [{ "text": "pc", "x": 140, "y": 125 }] }
       ],
       "omissions": [ { "id": "n1", "rtl": ["u_debug"], "reason": "..." } ],
       "decorations": [ { "id": "t1", "label": "Fetch", "x": 0, "y": 0, "w": 0, "h": 0, "style": {} } ]
@@ -130,9 +132,27 @@ text) breaks lines at line feeds, `<br>`, `<div>`, `<p>` and `<li>`, resolves
 entities and collapses spaces. A plain label keeps its spaces and inner empty
 lines, so a monospace note keeps its columns.
 
-`edges[].points` is the full routed polyline from the source shape's border to
-the target shape's border, computed by the loader from draw.io geometry
-(waypoints, exit/entry points, orthogonal style). The viewer draws it as given.
+`blocks[].outline` is the closed outline draw.io draws for the block's style,
+corner points in page units: the bounding box for rectangles (rounded or not),
+notes and unknown shapes; a polygon for `ellipse` (64 corners), `trapezoid`,
+`hexagon`, `parallelogram`, `rhombus`, `triangle` and `cylinder3`, honouring
+`size`, `fixedSize`, `direction`, `flipH`, `flipV` and `rotation`. The viewer
+draws this outline.
+
+`edges[].points` is the full routed polyline from the source's outline to the
+target's outline, computed by the loader from draw.io geometry (waypoints,
+exit/entry points, orthogonal style). Routes are found between bounding boxes;
+each end then moves onto the outline, along its last segment for an
+orthogonal edge and along the line from the shape's centre for a straight one,
+as draw.io's perimeters place it. An exit or entry point with
+`exitPerimeter=0` or `entryPerimeter=0` is the author's exact point and stays,
+on the outline or not. The viewer draws the route as given.
+
+`edges[].label` is all label text of the edge, joined with spaces.
+`edges[].labels` lists each drawn label (the edge's own value and every label
+cell on it) with the centre draw.io places it at: `x` of the label geometry
+along the route (-1 source, 0 middle, 1 target), `y` across it and the
+geometry's `offset`.
 
 ### Kinds
 
@@ -144,7 +164,9 @@ the target shape's border, computed by the loader from draw.io geometry
 The shape library `library/circus-shapes.xml` has one shape per kind, each
 with its `kind` data preset and an empty `rtl`. Its styles use stock draw.io
 shapes (rectangle, trapezoid, hexagon, note) so files open in any draw.io. The
-style never carries meaning: the viewer draws each block from its `kind`.
+style never carries meaning: it decides only the outline drawn (see
+`blocks[].outline`); the kind decides what Circus checks and traces, and the
+viewer's colour and glyphs.
 
 ## Interface type files
 
