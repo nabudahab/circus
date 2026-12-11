@@ -66,7 +66,17 @@ cd examples/minisoc
 ```
 
 `check` reports no findings on the clean example. [examples/minisoc](examples/minisoc/README.md)
-lists each seeded bug, its findings and where its trace ends.
+lists each seeded bug, its findings and where its trace ends;
+[examples/spectrum-soc](examples/spectrum-soc/README.md) does the same for a
+pipelined core with a second clock domain (needs Verilator 5.020 or newer).
+[screenshots/](screenshots/README.md) shows the view on both.
+
+## Test
+
+```sh
+cargo test --workspace     # runs both examples end to end: needs slang, Icarus Verilog and Verilator
+scripts/test-view.sh       # the view page in headless Chrome: needs Playwright for Python (set PYTHON)
+```
 
 ## Documentation
 
