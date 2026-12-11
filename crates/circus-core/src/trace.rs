@@ -19,7 +19,7 @@ use crate::eval::{self, Bit, Env, Value};
 use crate::graph::{
     AssignKind, Assignment, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Register, ResetKind,
 };
-use crate::waves::Waves;
+use crate::waves::{ScopeChoice, Waves};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -456,7 +456,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
         let reg_wf = self.wf(&step.path);
         let last_change = self.waves.last_change(&reg_wf, time).ok().flatten();
 
-        // Asynchronous reset assertions are load events of their own.
+        // Asserting an asynchronous reset runs the block, like a clock edge.
         let reset_path = reg.reset.as_ref().map(|r| format!("{}.{}", frame.path, r.signal));
         let mut resets: Vec<u64> = Vec::new();
         if let (Some(r), Some(rp)) = (&reg.reset, &reset_path) {
@@ -476,26 +476,22 @@ impl<'a, 'g> Tracer<'a, 'g> {
         let mut cursor = Some(time);
         let mut clock_ok = true;
         let mut first_fetch = true;
+        let mut no_edges = false;
 
         enum Found<'x> {
-            Load(u64, &'x Assignment),
-            AsyncReset(u64),
-            Ambiguous(u64, Vec<&'x Assignment>),
+            /// Event time, the assignment taken, the sample time, and whether the event was a reset assertion.
+            Load(u64, &'x Assignment, Option<u64>, bool),
+            Ambiguous(u64, Vec<&'x Assignment>, Option<u64>),
         }
         let mut found = None;
-        let mut any_event_before_change = false;
+        let mut unexplained = false;
         let mut scanned = 0usize;
         loop {
             if clock_buf.is_empty() && clock_ok {
                 if let Some(c) = cursor {
                     match self.waves.edges_back(&clock_wf, c, reg.edge, CHUNK) {
                         Ok(v) => {
-                            if first_fetch && v.is_empty() {
-                                self.notes.push(format!(
-                                    "no active {}edge of `{clock}` at or before {time}",
-                                    edge_name(reg.edge)
-                                ));
-                            }
+                            no_edges = first_fetch && v.is_empty();
                             cursor = if v.len() < CHUNK { None } else { v.last().and_then(|t| t.checked_sub(1)) };
                             clock_buf.extend(v);
                         }
@@ -507,52 +503,56 @@ impl<'a, 'g> Tracer<'a, 'g> {
                     first_fetch = false;
                 }
             }
-            // Latest event first; at equal times the asynchronous reset wins.
+            // Latest event first; at equal times the reset assertion wins.
             let (t, is_reset) = match (clock_buf.front().copied(), resets.peek().copied()) {
                 (None, None) => break,
                 (Some(c), Some(r)) if r >= c => (resets.next().unwrap(), true),
                 (None, Some(_)) => (resets.next().unwrap(), true),
                 (Some(_), _) => (clock_buf.pop_front().unwrap(), false),
             };
-            if last_change.is_some_and(|tc| t <= tc) {
-                any_event_before_change = true;
-            }
             scanned += 1;
-            if is_reset {
-                found = Some(Found::AsyncReset(t));
-                break;
-            }
+            // A clock edge samples the values just before it; a reset
+            // assertion runs the block with the reset already at its new level.
+            let sample = if is_reset { Some(t) } else { t.checked_sub(1) };
             let mut notes = Notes::default();
-            let mut env = self.env(frame, t.checked_sub(1));
+            let mut env = self.env(frame, sample);
             match choose(&seq, &mut env, &mut notes) {
                 Choice::Taken(a) => {
-                    found = Some(Found::Load(t, a));
+                    found = Some(Found::Load(t, a, sample, is_reset));
                     break;
                 }
                 Choice::Ambiguous(c) => {
                     notes.0.into_iter().for_each(|n| self.notes.push(n));
-                    found = Some(Found::Ambiguous(t, c));
+                    found = Some(Found::Ambiguous(t, c, sample));
                     break;
                 }
                 Choice::NoneApplies => {}
             }
-            if let Some(tc) = last_change.filter(|tc| t <= *tc) {
-                self.notes.push(format!(
-                    "`{}` changed at {tc} but no assignment applies at the edge at {t}",
-                    step.path
-                ));
+            // Nothing loaded at this event: the register held. Holding past
+            // the register's last change leaves that change unexplained.
+            if last_change.is_some_and(|tc| t <= tc) {
+                unexplained = true;
                 break;
             }
             if scanned >= EDGE_SCAN_LIMIT {
-                self.notes.push(format!("no load found in the last {EDGE_SCAN_LIMIT} edges before {time}"));
+                self.notes.push(format!("no load found in the last {EDGE_SCAN_LIMIT} events before {time}"));
                 break;
             }
         }
         if found.is_none() {
+            if no_edges {
+                self.notes.push(format!("no active {}edge of `{clock}` at or before {time}", edge_name(reg.edge)));
+            }
             if let Some(tc) = last_change {
-                if !any_event_before_change {
+                let initial = tc.checked_sub(1).is_none_or(|b| matches!(self.waves.last_change(&reg_wf, b), Ok(None)));
+                if initial && !unexplained {
                     self.notes.push(format!(
-                        "no load event at or before {tc}, when `{}` last changed: the value is not from a clock edge or reset",
+                        "`{}` holds the value recorded when the waveform starts at {tc}: no clock edge or reset has loaded it",
+                        step.path
+                    ));
+                } else {
+                    self.notes.push(format!(
+                        "`{}` changed at {tc}, but no active clock edge or reset assertion loaded it then",
                         step.path
                     ));
                 }
@@ -561,8 +561,8 @@ impl<'a, 'g> Tracer<'a, 'g> {
 
         let mut sample: Option<u64> = Some(time);
         match found {
-            Some(Found::Load(t, a)) => {
-                sample = t.checked_sub(1);
+            Some(Found::Load(t, a, at, is_reset)) => {
+                sample = at;
                 step.assignment = Some(a.id.clone());
                 step.source = source_ref(&a.source);
                 let mut env = self.env(frame, sample);
@@ -577,41 +577,51 @@ impl<'a, 'g> Tracer<'a, 'g> {
                         reset_sig.is_none_or(|r| !s.contains(r))
                     });
                 step.load = Some(Load { edge_time: t, enable: has_enable.then(|| "0x1".into()), reset: a.reset });
+                if is_reset {
+                    let rp = reset_path.as_deref().unwrap_or_default();
+                    self.notes.push(if a.reset {
+                        format!("loaded when asynchronous reset `{rp}` was asserted at {t}")
+                    } else {
+                        format!("asynchronous reset `{rp}` was asserted at {t}, but the block took a non-reset branch")
+                    });
+                }
                 self.check_rhs(frame, a, sample, recorded);
             }
-            Some(Found::AsyncReset(t)) => {
-                sample = Some(t);
-                self.notes.push(format!("asynchronous reset asserted at {t}"));
-                if let Some(a) = seq.iter().rev().find(|a| a.reset).copied() {
-                    step.assignment = Some(a.id.clone());
-                    step.source = source_ref(&a.source);
-                    let mut env = self.env(frame, sample);
-                    step.branch = branch(a, &mut env);
-                    let src: BTreeSet<String> = a.sources.iter().cloned().collect();
-                    step.inputs = self.local_inputs(frame, &src, sample);
-                    self.check_rhs(frame, a, sample, recorded);
-                } else {
-                    step.source = source_ref(&reg.source);
-                }
-                step.load = Some(Load { edge_time: t, enable: None, reset: true });
-            }
-            Some(Found::Ambiguous(t, cands)) => {
-                sample = t.checked_sub(1);
+            Some(Found::Ambiguous(t, cands, at)) => {
+                sample = at;
                 let mut src = BTreeSet::new();
                 cands.iter().for_each(|a| src.extend(a.sources.iter().cloned()));
                 step.inputs = self.local_inputs(frame, &src, sample);
                 step.source = source_ref(&reg.source);
                 step.load = Some(Load { edge_time: t, enable: None, reset: cands.iter().all(|a| a.reset) });
+                if let Some(tc) = last_change.filter(|tc| *tc < t) {
+                    self.notes.push(format!("`{}` last changed at {tc}", step.path));
+                }
             }
             None => step.source = source_ref(&reg.source),
         }
         if let (Some(r), Some(rp)) = (&reg.reset, reset_path) {
+            let wf = self.wf(&rp);
             let v = match sample {
-                Some(t) => self.waves.value_at(&self.wf(&rp), t),
-                None => Err("no data before time 0".into()),
+                Some(t) => self.waves.value_at(&wf, t),
+                None => Err(format!("no data: nothing is recorded before time 0 for `{wf}`")),
             };
             if let Err(e) = &v {
                 self.notes.push(e.clone());
+            }
+            // The reset branch applied while the reset was at its inactive level.
+            if let (Some(load), Ok(val)) = (&step.load, &v) {
+                let inactive = match r.active {
+                    Level::Low => val.truth() == Bit::One,
+                    Level::High => val.truth() == Bit::Zero,
+                };
+                if load.reset && inactive {
+                    self.notes.push(format!(
+                        "the reset branch applied while `{rp}` was {}, its inactive level (active {})",
+                        val.display(),
+                        level_name(r.active)
+                    ));
+                }
             }
             step.reset = Some(ResetInfo {
                 signal: rp,
@@ -667,6 +677,13 @@ impl<'a, 'g> Tracer<'a, 'g> {
             }
         }
         out
+    }
+}
+
+fn level_name(l: Level) -> &'static str {
+    match l {
+        Level::Low => "low",
+        Level::High => "high",
     }
 }
 
@@ -730,6 +747,21 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
     }
     step.notes = t.notes.0;
     Ok(step)
+}
+
+/// Finds the waveform scope of the design top: the scope whose variables
+/// include every top-level port, ranked by how many of the top's signals and
+/// instances it also holds. Ties leave the choice to the user.
+pub fn derive_scope(graph: &ImplGraph, waves: &Waves) -> Result<ScopeChoice, String> {
+    let top = module(graph, &graph.top)?;
+    let ports: Vec<&str> = top.ports.iter().map(|p| p.name.as_str()).collect();
+    let names: Vec<&str> = ports
+        .iter()
+        .copied()
+        .chain(top.signals.iter().map(|s| s.name.as_str()))
+        .chain(top.instances.iter().map(|i| i.name.as_str()))
+        .collect();
+    Ok(waves.derive_scope(&graph.top, &ports, &names))
 }
 
 /// A clock net and the edges registers use on it.
