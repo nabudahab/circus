@@ -57,10 +57,9 @@ pub fn convert(ast: &J, top: &str, mut files: BTreeMap<String, String>, root: &P
     let mut named = BTreeSet::new();
     collect_files(ast, &mut named);
     for f in named {
-        if !files.contains_key(&f) {
-            let p = root.join(&f);
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                files.insert(f, text);
+        if let std::collections::btree_map::Entry::Vacant(e) = files.entry(f) {
+            if let Ok(text) = std::fs::read_to_string(root.join(e.key())) {
+                e.insert(text);
             }
         }
     }
@@ -957,8 +956,7 @@ impl<'a> Cx<'a> {
             }
             let reset_value = raws
                 .iter()
-                .filter(|r| r.reset && r.target == target && r.bits.is_none())
-                .last()
+                .rfind(|r| r.reset && r.target == target && r.bits.is_none())
                 .and_then(|r| match &r.rhs {
                     Expr::Const { value } => Some(value.clone()),
                     _ => None,
