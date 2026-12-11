@@ -719,11 +719,11 @@ impl<'a, 'g> Tracer<'a, 'g> {
         let branch = exprs
             .iter()
             .map(|e| {
-                let value = match eval::eval(e, &mut env) {
-                    Ok(v) => v.display(),
-                    Err(_) => NO_DATA.to_string(),
+                // `taken` only when the condition is known true: x or no data is not.
+                let (value, taken) = match eval::eval(e, &mut env) {
+                    Ok(v) => (v.display(), v.truth() == Bit::One),
+                    Err(_) => (NO_DATA.to_string(), false),
                 };
-                let taken = value != "0x0";
                 BranchStep { expr: eval::expr_text(e), value, taken }
             })
             .collect();

@@ -101,9 +101,13 @@ export class TracePanel {
       this.host.appendChild(html('div', { class: 'held-box' }, [
         html('h4', { text: 'Held' }),
         html('p', { class: 'small' }, [`At the clock edge ${formatTime(h.edge_time, timescale)} no assignment applied, so the register kept its value. Its conditions there:`]),
-        html('ul', { class: 'guards' }, h.branch.map((b) => html('li', { class: b.taken ? 'taken' : 'not-taken' }, [
-          html('span', { class: 'mark', text: b.taken ? '✓' : '✗' }), ' ', html('code', { text: b.expr }), ' = ', valueChip(b.value),
-        ]))),
+        html('ul', { class: 'guards' }, h.branch.map((b) => {
+          // A guard that is x or has no data is neither true nor false.
+          const state = b.taken ? 'taken' : /^0x[0-9a-f]+$/i.test(b.value) ? 'not-taken' : 'unknown';
+          return html('li', { class: state }, [
+            html('span', { class: 'mark', text: { taken: '✓', 'not-taken': '✗', unknown: '?' }[state], title: state === 'unknown' ? 'unknown' : null }), ' ', html('code', { text: b.expr }), ' = ', valueChip(b.value),
+          ]);
+        })),
         h.inputs.length ? this.stepBackList(h.inputs, s.time, timescale) : null,
       ]));
     }

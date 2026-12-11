@@ -316,6 +316,7 @@ body.no-wave .wave-hint { display: flex; }
 .guards .mark { font-weight: 800; }
 .guards .taken .mark { color: var(--ok); }
 .guards .not-taken .mark { color: var(--muted); }
+.guards .unknown .mark { color: var(--hue-x); }
 .facts { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.15rem 0.6rem; margin: 0; font-size: 0.84rem; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
