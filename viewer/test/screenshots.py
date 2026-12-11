@@ -11,7 +11,12 @@ page logs an error. Scenes for minisoc:
   minisoc-source-reset           reset-polarity: the trace's last step in the reset branch
   minisoc-findings-swapped-bundle  swapped-bundle: a finding clicked, its edge highlighted
 
-spectrum-soc writes one mid-run shot of every page of the clean run.
+spectrum-soc, the same kinds of scene:
+
+  spectrum-soc-system-midrun     the system page at its busiest cycle
+  spectrum-soc-datapath-trace    forward-ex-disconnected: the trace from gpio_out at the forwarding mux
+  spectrum-soc-source-reset      ex-reset-polarity: the trace's last step at u_ex's reset port
+  spectrum-soc-findings-cdc-bridge-bypassed  cdc-bridge-bypassed: the unbound bridge finding clicked
 Needs Playwright for Python and Google Chrome (channel "chrome").
 """
 
@@ -20,7 +25,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from e2e import SYSTEM, Browser, cycle_of, first_difference, goto_cycle, walk_back
+from e2e import SYSTEM, Browser, clean_value, current_step, cycle_of, first_difference, goto_cycle, walk_back
 
 THEMES = ("light", "dark")
 
@@ -83,16 +88,76 @@ def minisoc(br, shot):
     clean.close()
 
 
+def samples(page, path, times):
+    return page.evaluate("([p, ts]) => ts.map(t => window.circus.engine.values([p], t)[0].value)", [path, times])
+
+
+def first_wrong(page, clean, path, until):
+    """The first sample, just before a cycle's edge, at which path differs
+    from the clean run, up to until."""
+    ts = [t - 1 for t in page.evaluate("window.circus.times") if 0 < t <= until] + [until]
+    ts = sorted(set(ts))
+    for t, a, b in zip(ts, samples(page, path, ts), samples(clean, path, ts)):
+        if a != b:
+            return t
+    return None
+
+
+def walk_first_wrong(page, clean, until=None):
+    """Follow the trace back as the spectrum-soc tests do: of the inputs that
+    differ from the clean run, step back to the one that went wrong first, at
+    the sample where it first went wrong (a program loop makes every value
+    differ after the first divergence)."""
+    step = current_step(page)
+    while step["path"] != until:
+        cands = [i for i in (step.get("held") or {}).get("inputs", [])] + list(step.get("inputs") or [])
+        wrong = [i for i in cands if clean_value(clean, i["path"], i["time"]) != i["value"]]
+        picks = [(first_wrong(page, clean, i["path"], i["time"]), i["path"]) for i in wrong]
+        picks = sorted(p for p in picks if p[0] is not None)
+        if not picks:
+            break
+        t, path = picks[0]
+        n = page.evaluate("window.circus.trail.length")
+        page.evaluate("([p, t]) => window.circus.stepBack({ path: p, time: t })", [path, t])
+        page.wait_for_function("(n) => window.circus.trail.length === n + 1", arg=n)
+        step = current_step(page)
+    return step
+
+
 def spectrum(br, shot):
-    page = br.open("clean")
-    views = page.evaluate("window.circus.design.views().map(v => [v.key, v.inst, v.page.page])")
-    for key, inst, name in views:
-        page.click(f'.page-link[data-key="{key}"][data-inst="{inst}"]')
-        n = busiest_cycle(page, 1, min(40, page.evaluate("window.circus.times.length") - 1))
-        goto_cycle(page, n)
-        settle(page)
-        shot(page, f"spectrum-soc-{name}")
+    clean = br.open("clean")
+    n = busiest_cycle(clean, 4, 40)
+    goto_cycle(clean, n)
+    settle(clean)
+    shot(clean, "spectrum-soc-system-midrun")
+
+    page = br.open("forward-ex-disconnected")
+    goto_cycle(page, first_difference(page, clean, "soc.gpio_out"))
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    step = walk_first_wrong(page, clean)
+    print(f"forward-ex-disconnected: ends at {step['path']} @{step['time']}")
+    settle(page)
+    shot(page, "spectrum-soc-datapath-trace")
     page.close()
+
+    page = br.open("ex-reset-polarity")
+    goto_cycle(page, first_difference(page, clean, "soc.gpio_out"))
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    step = walk_first_wrong(page, clean)
+    print(f"ex-reset-polarity: ends at {step['path']} @{step['time']}")
+    settle(page)
+    shot(page, "spectrum-soc-source-reset")
+    page.close()
+
+    page = br.open("cdc-bridge-bypassed")
+    goto_cycle(page, n)
+    page.click(".finding:has-text('bridge')")
+    settle(page)
+    shot(page, "spectrum-soc-findings-cdc-bridge-bypassed")
+    page.close()
+    clean.close()
 
 
 def main():

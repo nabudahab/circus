@@ -5,7 +5,9 @@
 #   viewer/test/pages.sh OUT_DIR [--example minisoc|spectrum-soc] [--no-build]
 #
 # minisoc writes clean.html and one page per bug in BUGS (default: alu-op
-# reset-polarity swapped-bundle). spectrum-soc writes clean.html.
+# reset-polarity swapped-bundle). spectrum-soc writes clean.html and one page
+# per bug in BUGS (default: forward-ex-disconnected ex-reset-polarity
+# cdc-bridge-bypassed).
 # Needs what scripts/build-view.sh needs, plus Icarus Verilog (minisoc) or
 # Verilator (spectrum-soc).
 set -euo pipefail
@@ -48,6 +50,15 @@ case "$example" in
     dir="$root/examples/spectrum-soc"
     (cd "$dir" && ./run.sh > /dev/null)
     "$circus" view "$dir/circus.toml" --wave "$dir/out/clean/tb_soc.vcd" --out "$out/clean.html"
+    for bug in ${BUGS:-forward-ex-disconnected ex-reset-polarity cdc-bridge-bypassed}; do
+      # The view shows the patched source, so simulate and view a patched copy.
+      copy="$(mktemp -d)"
+      cp -r "$dir/circus.toml" "$dir/rtl" "$dir/tb" "$dir/diagrams" "$dir/run.sh" "$copy/"
+      (cd "$copy" && patch -s -p1 < "$dir/bugs/$bug.patch" && ./run.sh > /dev/null) || true
+      [ -f "$copy/out/clean/tb_soc.vcd" ] || { echo "pages.sh: bug $bug wrote no tb_soc.vcd" >&2; exit 1; }
+      "$circus" view "$copy/circus.toml" --wave "$copy/out/clean/tb_soc.vcd" --out "$out/$bug.html"
+      rm -rf "$copy"
+    done
     ;;
   *)
     echo "pages.sh: unknown example $example; examples are minisoc and spectrum-soc" >&2

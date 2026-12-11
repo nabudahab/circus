@@ -56,5 +56,5 @@ python3 viewer/test/screenshots.py /tmp/pages screenshots
 
 `test/pages.sh OUT_DIR` writes the minisoc pages; `test/screenshots.py
 PAGES_DIR OUT_DIR` writes the shots listed in `screenshots/README.md`. With
-`--example spectrum-soc` on both, they write the spectrum-soc page and one shot
-per page of it.
+`--example spectrum-soc` on both, they write the spectrum-soc pages (clean and
+three bugs) and the spectrum-soc shots.
