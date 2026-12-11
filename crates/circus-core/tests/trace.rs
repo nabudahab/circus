@@ -31,7 +31,9 @@ fn step(path: &str, time: u64) -> TraceStep {
 fn inputs(s: &TraceStep) -> Vec<(String, u64, String)> {
     s.inputs
         .iter()
-        .map(|InputValue { path, time, value }| (path.trim_start_matches("trace_top.").to_string(), *time, value.clone()))
+        .map(|InputValue { path, time, value }| {
+            (path.trim_start_matches("trace_top.").to_string(), *time, value.clone())
+        })
         .collect()
 }
 
@@ -113,10 +115,7 @@ fn register_with_enable_names_the_loading_edge() {
         assert!(!load.reset);
         // Inputs are valued just before the edge.
         assert_eq!(inputs(&s), vec![input("dbl", 24, "0x2a"), input("en", 24, "0x1"), input("rst_n", 24, "0x1")]);
-        assert_eq!(
-            branch(&s),
-            vec![("!rst_n".into(), "0x0".into(), false), ("en".into(), "0x1".into(), true)]
-        );
+        assert_eq!(branch(&s), vec![("!rst_n".into(), "0x0".into(), false), ("en".into(), "0x1".into(), true)]);
         let r = s.reset.as_ref().expect("reset");
         assert_eq!((r.signal.as_str(), r.value.as_str()), ("trace_top.rst_n", "0x1"));
         assert_eq!((r.active, r.kind, r.reset_value.as_deref()), (Level::Low, ResetKind::Async, Some("8'h0")));

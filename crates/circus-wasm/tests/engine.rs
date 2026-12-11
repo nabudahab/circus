@@ -46,7 +46,8 @@ fn session_flow() {
     assert_eq!(parse(e.edges("trace_top.clk", 0, 30).unwrap()), json!([5, 15, 25]));
     assert!(e.edges("trace_top.a", 0, 30).unwrap_err().contains("is not a clock"));
 
-    let vals = parse(e.values(r#"["trace_top.q","trace_top.u_inv.i","trace_top.ghost","trace_top.nope"]"#, 30).unwrap());
+    let vals =
+        parse(e.values(r#"["trace_top.q","trace_top.u_inv.i","trace_top.ghost","trace_top.nope"]"#, 30).unwrap());
     assert_eq!(
         vals,
         json!([

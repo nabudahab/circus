@@ -37,8 +37,7 @@ impl Waves {
         // Single-threaded: the WebAssembly build has no threads.
         let options = LoadOptions { multi_thread: false, remove_scopes_with_empty_name: false };
         let header = wellen::viewers::read_header(Cursor::new(bytes), &options).map_err(|e| e.to_string())?;
-        let body =
-            wellen::viewers::read_body(header.body, &header.hierarchy, None).map_err(|e| e.to_string())?;
+        let body = wellen::viewers::read_body(header.body, &header.hierarchy, None).map_err(|e| e.to_string())?;
         Ok(Waves {
             hierarchy: header.hierarchy,
             source: body.source,
@@ -80,7 +79,8 @@ impl Waves {
 
     /// Every scope's full name, sorted.
     pub fn scopes(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.hierarchy.all_scopes().map(|s| self.hierarchy[s].full_name(&self.hierarchy)).collect();
+        let mut out: Vec<String> =
+            self.hierarchy.all_scopes().map(|s| self.hierarchy[s].full_name(&self.hierarchy)).collect();
         out.sort();
         out.dedup();
         out

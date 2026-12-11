@@ -135,9 +135,10 @@ pub fn locate_instance<'g>(graph: &'g ImplGraph, path: &str) -> Result<Vec<Frame
     }];
     for name in parts {
         let parent = frames.last().unwrap();
-        let inst = parent.module.instance(name).ok_or_else(|| {
-            format!("`{}` (module `{}`) has no instance `{name}`", parent.path, parent.module_name)
-        })?;
+        let inst = parent
+            .module
+            .instance(name)
+            .ok_or_else(|| format!("`{}` (module `{}`) has no instance `{name}`", parent.path, parent.module_name))?;
         frames.push(Frame {
             path: format!("{}.{name}", parent.path),
             module_name: inst.module.as_str(),
@@ -356,7 +357,9 @@ impl<'a, 'g> Tracer<'a, 'g> {
     /// Notes when the rhs, evaluated from recorded inputs, disagrees with the
     /// recorded value, or why it could not be evaluated.
     fn check_rhs(&mut self, frame: &Frame<'g>, a: &Assignment, at: Option<u64>, recorded: &Result<Value, String>) {
-        let Some(width) = frame.module.signal_width(&a.target) else { return };
+        let Some(width) = frame.module.signal_width(&a.target) else {
+            return;
+        };
         let width = match a.bits {
             Some([m, l]) => m.abs_diff(l) + 1,
             None => width,
@@ -418,7 +421,13 @@ impl<'a, 'g> Tracer<'a, 'g> {
         if groups.len() > 1 {
             let parts: Vec<String> = taken
                 .iter()
-                .map(|a| format!("{} drives {}", a.id, a.bits.map(|[m, l]| format!("[{m}:{l}]")).unwrap_or("all bits".into())))
+                .map(|a| {
+                    format!(
+                        "{} drives {}",
+                        a.id,
+                        a.bits.map(|[m, l]| format!("[{m}:{l}]")).unwrap_or("all bits".into())
+                    )
+                })
                 .collect();
             if !parts.is_empty() {
                 self.notes.push(format!("`{signal}` is assigned in parts: {}", parts.join("; ")));
@@ -665,7 +674,9 @@ impl<'a, 'g> Tracer<'a, 'g> {
     fn child_drivers(&self, frame: &Frame<'g>, signal: &str) -> Vec<(&'g Instance, String)> {
         let mut out = Vec::new();
         for inst in &frame.module.instances {
-            let Some(child) = self.graph.modules.get(&inst.module) else { continue };
+            let Some(child) = self.graph.modules.get(&inst.module) else {
+                continue;
+            };
             for conn in &inst.connections {
                 let drives = child
                     .ports
@@ -741,9 +752,9 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
     } else {
         t.notes.push(format!("no driver of `{signal}` in module `{}`", frame.module_name));
         step.source = source_ref(
-            &port.map(|p| p.source.clone()).unwrap_or_else(|| {
-                module.signals.iter().find(|s| s.name == signal).and_then(|s| s.source.clone())
-            }),
+            &port
+                .map(|p| p.source.clone())
+                .unwrap_or_else(|| module.signals.iter().find(|s| s.name == signal).and_then(|s| s.source.clone())),
         );
     }
     step.notes = t.notes.0;

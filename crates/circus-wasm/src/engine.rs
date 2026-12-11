@@ -50,7 +50,9 @@ impl Engine {
             serde_json::from_str(view_json).map_err(|e| format!("the view bundle is not valid JSON: {e}"))?;
         match bundle.get("schema").and_then(Json::as_str) {
             Some(VIEW_SCHEMA) => {}
-            Some(other) => return Err(format!("the view bundle has schema `{other}`; this engine reads `{VIEW_SCHEMA}`")),
+            Some(other) => {
+                return Err(format!("the view bundle has schema `{other}`; this engine reads `{VIEW_SCHEMA}`"))
+            }
             None => return Err(format!("the view bundle has no `schema`; expected `{VIEW_SCHEMA}`")),
         }
         let g = bundle.get("graph").ok_or("the view bundle has no `graph`")?;
@@ -64,8 +66,8 @@ impl Engine {
                 ))
             }
         }
-        let graph: ImplGraph =
-            serde_json::from_value(g.clone()).map_err(|e| format!("the bundle's implementation graph is malformed: {e}"))?;
+        let graph: ImplGraph = serde_json::from_value(g.clone())
+            .map_err(|e| format!("the bundle's implementation graph is malformed: {e}"))?;
         if !graph.modules.contains_key(&graph.top) {
             return Err(format!("the implementation graph has no module for its top `{}`", graph.top));
         }
@@ -119,7 +121,10 @@ impl Engine {
     fn ready(&mut self) -> Result<(&mut Waves, &str), String> {
         let w = self.waves.as_mut().ok_or("no waveform is open")?;
         let s = self.scope.as_deref().ok_or_else(|| {
-            format!("no scope is set; choose one of: {}", if self.candidates.is_empty() { "(none found)".to_string() } else { self.candidates.join(", ") })
+            format!(
+                "no scope is set; choose one of: {}",
+                if self.candidates.is_empty() { "(none found)".to_string() } else { self.candidates.join(", ") }
+            )
         })?;
         Ok((w, s))
     }

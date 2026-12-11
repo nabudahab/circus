@@ -525,9 +525,8 @@ fn decimal_bits(digits: &str) -> Option<Vec<Bit>> {
             limbs.push(carry as u64);
         }
     }
-    let mut bits: Vec<Bit> = (0..limbs.len() * 64)
-        .map(|i| if limbs[i / 64] >> (i % 64) & 1 == 1 { Bit::One } else { Bit::Zero })
-        .collect();
+    let mut bits: Vec<Bit> =
+        (0..limbs.len() * 64).map(|i| if limbs[i / 64] >> (i % 64) & 1 == 1 { Bit::One } else { Bit::Zero }).collect();
     while bits.len() > 1 && bits.last() == Some(&Bit::Zero) {
         bits.pop();
     }

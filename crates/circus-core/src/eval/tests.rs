@@ -9,10 +9,7 @@ struct TestEnv {
 
 impl TestEnv {
     fn new(sigs: &[(&str, &str)]) -> TestEnv {
-        TestEnv {
-            vals: sigs.iter().map(|(n, b)| (n.to_string(), Value::from_bin(b))).collect(),
-            signed: vec![],
-        }
+        TestEnv { vals: sigs.iter().map(|(n, b)| (n.to_string(), Value::from_bin(b))).collect(), signed: vec![] }
     }
 }
 
@@ -114,10 +111,7 @@ fn arithmetic_uses_context_width() {
     // Wide arithmetic across limbs.
     let mut env = TestEnv::new(&[("w", &"1".repeat(100))]);
     assert_eq!(ev_sized(op(Op::Add, vec![sig("w"), c("1")]), &mut env, 101), format!("0x1{}", "0".repeat(25)));
-    assert_eq!(
-        ev_sized(op(Op::Mul, vec![sig("w"), c("2")]), &mut env, 101),
-        format!("0x1{}e", "f".repeat(24))
-    );
+    assert_eq!(ev_sized(op(Op::Mul, vec![sig("w"), c("2")]), &mut env, 101), format!("0x1{}e", "f".repeat(24)));
 }
 
 #[test]
