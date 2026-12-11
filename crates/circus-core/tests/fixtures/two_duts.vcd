@@ -1,0 +1,18 @@
+$timescale 1ps $end
+$scope module tb $end
+$scope module dut0 $end
+$var wire 8 A i [7:0] $end
+$var wire 8 B o [7:0] $end
+$upscope $end
+$scope module dut1 $end
+$var wire 8 C i [7:0] $end
+$var wire 8 D o [7:0] $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+b0 A
+b11111111 B
+b1 C
+b11111110 D
+#10

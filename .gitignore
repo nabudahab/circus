@@ -6,3 +6,4 @@
 !/examples/**/fixtures/*.vcd
 /viewer/dist
 /screenshots/raw
+!/crates/*/tests/fixtures/*.vcd

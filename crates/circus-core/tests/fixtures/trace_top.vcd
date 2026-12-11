@@ -1,0 +1,160 @@
+$date fixture $end
+$version tb_trace model $end
+$timescale 1ns $end
+$scope module tb_trace $end
+$var wire 1 A clk $end
+$var wire 1 B rst_n $end
+$var wire 1 C en $end
+$var wire 2 D sel [1:0] $end
+$var wire 8 E a [7:0] $end
+$var wire 8 F b [7:0] $end
+$var wire 8 G y [7:0] $end
+$scope module dut $end
+$var wire 1 H clk $end
+$var wire 1 I rst_n $end
+$var wire 1 J en $end
+$var wire 2 K sel [1:0] $end
+$var wire 8 L a [7:0] $end
+$var wire 8 M b [7:0] $end
+$var wire 8 N y [7:0] $end
+$var wire 8 O sum [7:0] $end
+$var wire 8 P dbl [7:0] $end
+$var wire 8 Q q [7:0] $end
+$var wire 8 R qb [7:0] $end
+$var wire 8 S xr [7:0] $end
+$var wire 8 T xo [7:0] $end
+$var wire 8 U m [7:0] $end
+$scope module u_inv $end
+$var wire 8 V i [7:0] $end
+$var wire 8 W o [7:0] $end
+$upscope $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0A
+1B
+0C
+b0 D
+b11 E
+b101 F
+b11111100 G
+0H
+1I
+0J
+b0 K
+b11 L
+b101 M
+b11111100 N
+b1000 O
+b10000 P
+bx Q
+bx R
+bx S
+bx T
+b11 U
+b11 V
+b11111100 W
+$end
+#2
+0B
+0I
+b0 Q
+b11 R
+#5
+1A
+1H
+#10
+0A
+0H
+#12
+1B
+1I
+#15
+1A
+1H
+b0 R
+#18
+1C
+b10000 E
+b11101111 G
+1J
+b10000 L
+b11101111 N
+b10101 O
+b101010 P
+b10000 U
+b10000 V
+b11101111 W
+#20
+0A
+0H
+#25
+1A
+1H
+b101010 Q
+b101 S
+b110 T
+#28
+0C
+b1 D
+b11111010 G
+0J
+b1 K
+b11111010 N
+b101 U
+b101 V
+b11111010 W
+#30
+0A
+0H
+#35
+1A
+1H
+#38
+b10 D
+b111 F
+b11010101 G
+b10 K
+b111 M
+b11010101 N
+b10111 O
+b101110 P
+b101010 U
+b101010 V
+b11010101 W
+#40
+0A
+0H
+#42
+1C
+b11 D
+b11101000 G
+1J
+b11 K
+b11101000 N
+b10111 U
+b10111 V
+b11101000 W
+#45
+1A
+1H
+b101110 Q
+b111 S
+b1000 T
+#48
+xC
+b11010001 G
+xJ
+b11010001 N
+b101110 U
+b101110 V
+b11010001 W
+#50
+0A
+0H
+#55
+1A
+1H
+#60
