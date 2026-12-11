@@ -154,7 +154,7 @@ input[type="range"] { accent-color: var(--hue-lit); }
 .inspect { border-left: 1px solid var(--rule); }
 .panel { padding: 0.8rem 0.9rem; border-bottom: 1px solid var(--rule); min-height: 0; overflow: auto; scrollbar-color: var(--rule-strong) var(--sunken); }
 .side .panel:first-child { flex: 0 1 auto; max-height: 45%; }
-.findings-panel { flex: 1 1 auto; }
+.findings-panel { flex: 1 1 0; }
 .trace-panel { flex: 1 1 52%; }
 .source-panel { flex: 1 1 48%; display: flex; flex-direction: column; }
 .source-panel > div { min-height: 0; flex: 1; display: flex; flex-direction: column; }

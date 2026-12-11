@@ -210,6 +210,11 @@ def test_findings(br):
         check(rule == "unconnected", f"swapped-bundle: finding rule {rule}")
         found[where.split("·")[-1].strip()] = items.nth(i)
     check(set(found) == {"e_xbar_gpio", "e_xbar_ram"}, f"swapped-bundle: findings on {sorted(found)}")
+    # The long findings list leaves the page list whole.
+    for key in (SYSTEM, DATAPATH):
+        link = page.locator(f'.page-link[data-key="{key}"]')
+        box, panel = link.bounding_box(), page.locator(".side .panel").first.bounding_box()
+        check(box and box["y"] + box["height"] <= panel["y"] + panel["height"], f"swapped-bundle: page link {key} is cut off by the findings")
     # Start from the datapath so the click must switch page.
     page.click(f'.page-link[data-key="{DATAPATH}"]')
     for edge, item in sorted(found.items()):
