@@ -11,7 +11,7 @@ use super::{BlockBinding, Ctx, EdgeBinding, Rule, Sink};
 use crate::bind::iface::{BundleDecl, Side, SignalDir};
 use crate::bind::net::{suggest, ModNet};
 use crate::diagram::Kind;
-use crate::graph::{Direction, Module};
+use crate::graph::{Direction, Expr, Module, Op};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,12 +101,24 @@ impl SysCtx<'_> {
     fn nets_of(&self, owner: &Owner, port: &str) -> BTreeSet<String> {
         match owner {
             Owner::Page => [self.net.root(port).to_string()].into_iter().collect(),
-            Owner::Inst(i, _) => self
-                .m
-                .instance(i)
-                .and_then(|inst| inst.connections.iter().find(|c| c.port == port))
-                .map(|c| c.sources.iter().map(|s| self.net.root(s).to_string()).collect())
-                .unwrap_or_default(),
+            Owner::Inst(i, _) => {
+                let Some(c) = self.m.instance(i).and_then(|inst| inst.connections.iter().find(|c| c.port == port)) else {
+                    return BTreeSet::new();
+                };
+                // A port is on a net only when wired to signals (or their
+                // slices and concatenations); `!d` or `a + b` is a value of its own.
+                fn plain(e: &Expr) -> bool {
+                    match e {
+                        Expr::Sig { .. } => true,
+                        Expr::Op { op: Op::Concat, args } => args.iter().all(plain),
+                        _ => false,
+                    }
+                }
+                match &c.expr {
+                    Some(e) if !plain(e) => [format!("({})", crate::eval::expr_text(e))].into_iter().collect(),
+                    _ => c.sources.iter().map(|s| self.net.root(s).to_string()).collect(),
+                }
+            }
         }
     }
 
@@ -577,7 +589,8 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
             EdgeBinding {
                 from: src.display.clone(),
                 to: dst.display.clone(),
-                pairs: pairs.iter().map(|(a, b)| [src.full(a), dst.full(b)]).collect(),
+                // Only the pairs that connect: a mismatch is a finding, not a pair.
+                pairs: pairs.iter().filter(|(a, b)| wired(a, b)).map(|(a, b)| [src.full(a), dst.full(b)]).collect(),
                 derived,
             },
         );

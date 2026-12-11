@@ -205,7 +205,8 @@ At system level a bundle name (`dmem` in `u_core.dmem`) resolves, in order, to
 a bundle declared in an interface type file, a port of that name, the ports
 named `dmem_*`, or the members of an interface port (`dmem.valid`). Two bundles pair their signals by the part after the prefix
 (`dmem_valid` with `m_valid`) and connect when each pair shares a net in the
-page module (`assign a = b;` joins two nets). A port of a plain-port bundle
+page module (`assign a = b;` joins two nets). A port wired to an expression
+other than signals, slices and concatenations (`.x(!d)`) is on no net. A port of a plain-port bundle
 that is a clock or reset input of its module (derived from the RTL) needs no
 partner on the other side.
 

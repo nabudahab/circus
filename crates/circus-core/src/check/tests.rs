@@ -610,3 +610,19 @@ fn system_block_names_the_declared_module_of_a_parameterization() {
     let b = &r.bindings["diagrams/soc.drawio#soc-system"];
     assert_eq!(b.blocks["mem"].module.as_deref(), Some("mem"));
 }
+
+#[test]
+fn system_inverted_connection_is_not_the_net() {
+    // u_mem.s_valid wired to !d_valid: it reads the net, but is not on it.
+    let mut g = soc_graph("");
+    let soc = g.modules.get_mut("soc").unwrap();
+    let u_mem = soc.instances.iter_mut().find(|i| i.name == "u_mem").unwrap();
+    let c = u_mem.connections.iter_mut().find(|c| c.port == "s_valid").unwrap();
+    c.expr = Some(crate::graph::Expr::Op { op: crate::graph::Op::Not, args: vec![crate::graph::Expr::Sig { sig: "d_valid".into(), bits: None }] });
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
+    assert!(has(&r, "e_dmem", Rule::Unconnected, "u_mem.s_valid on (!d_valid)"), "{}", show(&r));
+    // The binding lists only the pairs that connect.
+    let e = &r.bindings["diagrams/soc.drawio#soc-system"].edges["e_dmem"];
+    assert!(!e.pairs.iter().any(|p| p[1] == "u_mem.s_valid"), "{:?}", e.pairs);
+    assert!(e.pairs.contains(&["u_core.dmem_addr".to_string(), "u_mem.s_addr".to_string()]));
+}
