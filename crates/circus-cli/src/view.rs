@@ -11,9 +11,8 @@
 //!
 //! Exit status: 0 when the page is written; input errors are returned as `Err`.
 
+use crate::elab_adapter::Project;
 use std::path::{Path, PathBuf};
-
-const USAGE: &str = "usage: circus view circus.toml [--wave FILE [--scope PATH]] [--diagram NAME] [--out FILE]";
 
 /// The template's placeholders, each present exactly once.
 const BUNDLE: &str = "@@CIRCUS_BUNDLE@@";
@@ -21,25 +20,32 @@ const WAVE: &str = "@@CIRCUS_WAVE@@";
 const WASM: &str = "@@CIRCUS_WASM@@";
 const GLUE: &str = "@@CIRCUS_GLUE@@";
 
-#[derive(Debug, PartialEq)]
+#[derive(clap::Args, Debug)]
 pub struct Args {
+    /// The manifest, circus.toml.
     pub manifest: PathBuf,
+    /// Embed this waveform (VCD, FST or GHW) so the page opens it on load.
+    #[arg(long)]
     pub wave: Option<PathBuf>,
+    /// The waveform scope of the design top, when it cannot be derived.
+    #[arg(long, requires = "wave")]
     pub scope: Option<String>,
+    /// Show only this page (page name or file#page).
+    #[arg(long)]
     pub diagram: Option<String>,
+    /// Write the page here instead of standard output.
+    #[arg(long)]
     pub out: Option<PathBuf>,
 }
 
 /// Runs the verb on the arguments after `view`.
-pub fn run(args: Vec<String>) -> Result<i32, String> {
-    let args = parse(&args)?;
+pub fn run(args: Args) -> Result<i32, String> {
     let dist = dist_dir()?;
     let template = read_text(&dist.join("template.html"))?;
     let wasm = read_bytes(&dist.join("circus_wasm_bg.wasm"))?;
     let glue = read_bytes(&dist.join("circus_wasm.js"))?;
 
-    let project = adapter::load(&args.manifest)?;
-    let mut bundle = project.bundle;
+    let mut bundle = bundle(&args.manifest)?;
     if let Some(name) = &args.diagram {
         select_diagram(&mut bundle, name)?;
     }
@@ -67,41 +73,6 @@ pub fn run(args: Vec<String>) -> Result<i32, String> {
         }
     }
     Ok(0)
-}
-
-pub fn parse(args: &[String]) -> Result<Args, String> {
-    let mut manifest = None;
-    let (mut wave, mut scope, mut diagram, mut out) = (None, None, None, None);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        let mut value = |flag: &str| it.next().cloned().ok_or_else(|| format!("circus view: {flag} needs a value\n{USAGE}"));
-        let slot = match a.as_str() {
-            "--wave" => &mut wave,
-            "--scope" => &mut scope,
-            "--diagram" => &mut diagram,
-            "--out" => &mut out,
-            "-h" | "--help" => return Err(USAGE.to_string()),
-            f if f.starts_with('-') => {
-                return Err(format!("circus view: unknown option {f}; options are --wave, --scope, --diagram and --out\n{USAGE}"))
-            }
-            _ => {
-                if manifest.is_some() {
-                    return Err(format!("circus view: unexpected argument {a}\n{USAGE}"));
-                }
-                manifest = Some(PathBuf::from(a));
-                continue;
-            }
-        };
-        if slot.is_some() {
-            return Err(format!("circus view: {a} given twice"));
-        }
-        *slot = Some(value(a)?);
-    }
-    let manifest = manifest.ok_or_else(|| format!("circus view: no manifest given\n{USAGE}"))?;
-    if scope.is_some() && wave.is_none() {
-        return Err("circus view: --scope needs --wave: a scope belongs to a waveform".to_string());
-    }
-    Ok(Args { manifest, wave: wave.map(PathBuf::from), scope, diagram, out: out.map(PathBuf::from) })
 }
 
 /// The directory holding the built page template and engine.
@@ -202,85 +173,27 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The one place `view` meets the elaborator, the diagram loader and the
-/// checker. Assumed interfaces:
-/// - `circus_elab::load_manifest(path) -> Result<Manifest, Error>`, with
-///   `manifest.root`, `manifest.design.top` and `manifest.diagram_files()`
-///   (paths relative to `root`);
-/// - `circus_elab::elaborate(&Manifest) -> Result<ImplGraph, Error>`;
-/// - `circus_core::diagram::load(file, text) -> Result<Vec<Page>, Vec<LoadError>>`;
-/// - `circus_core::check::check(&ImplGraph, &Diagrams) -> T: Serialize`
-///   (`circus-check/1`).
-mod adapter {
-    use circus_core::diagram::{self, Diagrams};
-    use std::path::Path;
-
-    pub struct Project {
-        pub bundle: serde_json::Value,
-    }
-
-    pub fn load(manifest_path: &Path) -> Result<Project, String> {
-        let manifest = circus_elab::load_manifest(manifest_path).map_err(|e| e.to_string())?;
-        let graph = circus_elab::elaborate(&manifest).map_err(|e| e.to_string())?;
-
-        let mut pages = Vec::new();
-        let mut errors = Vec::new();
-        for file in manifest.diagram_files().map_err(|e| e.to_string())? {
-            let path = manifest.root.join(&file);
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            match diagram::load(&file, &text) {
-                Ok(p) => pages.extend(p),
-                Err(es) => errors.extend(es.iter().map(|e| e.to_string())),
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
-        }
-        let diagrams = Diagrams { pages, ..Diagrams::default() };
-        let check = serde_json::to_value(circus_core::check::check(&graph, &diagrams)).map_err(|e| e.to_string())?;
-        let bundle = serde_json::json!({
-            "schema": "circus-view/1",
-            "graph": serde_json::to_value(&graph).map_err(|e| e.to_string())?,
-            "diagrams": serde_json::to_value(&diagrams).map_err(|e| e.to_string())?,
-            "check": check,
-            "manifest": { "top": manifest.design.top },
-        });
-        Ok(Project { bundle })
-    }
+/// The view bundle (`circus-view/1`): graph, diagrams, check result and manifest.
+fn bundle(manifest: &Path) -> Result<serde_json::Value, String> {
+    let project = Project::load(manifest)?;
+    let pages = project.diagrams().map_err(|e| e.join("\n"))?;
+    let ifaces = project.interfaces().map_err(|e| e.join("\n"))?;
+    let graph = project.graph()?;
+    let check = circus_core::check::check(&pages, &graph, &ifaces);
+    let diagrams = circus_core::diagram::Diagrams { pages, ..Default::default() };
+    let json = |v: Result<serde_json::Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    Ok(serde_json::json!({
+        "schema": "circus-view/1",
+        "graph": json(serde_json::to_value(&graph))?,
+        "diagrams": json(serde_json::to_value(&diagrams))?,
+        "check": json(serde_json::to_value(&check))?,
+        "manifest": { "top": project.top() },
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn s(v: &[&str]) -> Vec<String> {
-        v.iter().map(|x| x.to_string()).collect()
-    }
-
-    #[test]
-    fn parses_every_flag() {
-        let a = parse(&s(&["c.toml", "--wave", "run.fst", "--scope", "TOP.tb.dut", "--diagram", "fetch", "--out", "v.html"])).unwrap();
-        assert_eq!(a.manifest, PathBuf::from("c.toml"));
-        assert_eq!(a.wave, Some(PathBuf::from("run.fst")));
-        assert_eq!(a.scope.as_deref(), Some("TOP.tb.dut"));
-        assert_eq!(a.diagram.as_deref(), Some("fetch"));
-        assert_eq!(a.out, Some(PathBuf::from("v.html")));
-    }
-
-    #[test]
-    fn rejects_scope_without_wave() {
-        let e = parse(&s(&["c.toml", "--scope", "TOP.tb"])).unwrap_err();
-        assert!(e.contains("--scope needs --wave"), "{e}");
-    }
-
-    #[test]
-    fn rejects_unknown_flags_naming_the_legal_ones() {
-        let e = parse(&s(&["c.toml", "--level", "system"])).unwrap_err();
-        assert!(e.contains("unknown option --level") && e.contains("--diagram"), "{e}");
-        assert!(parse(&s(&["--out", "v.html"])).unwrap_err().contains("no manifest"));
-        assert!(parse(&s(&["c.toml", "--wave"])).unwrap_err().contains("needs a value"));
-        assert!(parse(&s(&["c.toml", "--out", "a", "--out", "b"])).unwrap_err().contains("twice"));
-    }
 
     #[test]
     fn fills_each_placeholder_once_and_literally() {
