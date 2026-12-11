@@ -90,7 +90,8 @@ pub struct BundleDecl {
     pub interface: String,
     pub side: Side,
     /// Plain ports: each signal is the port `prefix + signal name`. Left out,
-    /// the bundle is a SystemVerilog interface port called `name`.
+    /// the bundle is a SystemVerilog interface port called `name`, whose
+    /// members elaborate to ports `name.signal`.
     #[serde(default)]
     pub prefix: Option<String>,
 }

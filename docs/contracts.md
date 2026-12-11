@@ -177,7 +177,8 @@ prefix = "dmem_"         # plain ports dmem_valid, dmem_addr, ...
 - `role` is `data`, `valid` or `ready`. The testbench template holds
   `valid` low on the bundles it drives.
 - A bundle without `prefix` is a SystemVerilog interface port named `name`
-  of the declared interface type.
+  of the declared interface type. The elaborator flattens it to one port per
+  member (`out.valid`), which the bundle's signals pair with.
 - A name used in an edge's `rtl` that is not a declared bundle is a single
   port of that module.
 
@@ -201,8 +202,8 @@ source block wired to one of the target block. Otherwise the edge is
 `unbound`, and the finding lists the candidates.
 
 At system level a bundle name (`dmem` in `u_core.dmem`) resolves, in order, to
-a bundle declared in an interface type file, a port of that name, or the ports
-named `dmem_*`. Two bundles pair their signals by the part after the prefix
+a bundle declared in an interface type file, a port of that name, the ports
+named `dmem_*`, or the members of an interface port (`dmem.valid`). Two bundles pair their signals by the part after the prefix
 (`dmem_valid` with `m_valid`) and connect when each pair shares a net in the
 page module (`assign a = b;` joins two nets). A port of a plain-port bundle
 that is a clock or reset input of its module (derived from the RTL) needs no

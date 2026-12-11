@@ -122,3 +122,66 @@ fn view_never_writes_over_an_input() {
     }
     assert_eq!(std::fs::read_to_string(dir.join("rtl/top.sv")).unwrap(), RTL);
 }
+
+/// The interface fixture of circus-elab: `producer u_p` and `consumer u_c`
+/// joined by a `stream_if` interface instance.
+fn iface_project(name: &str, interfaces: Option<&str>) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("diagrams")).unwrap();
+    let rtl = Path::new(env!("CARGO_MANIFEST_DIR")).join("../circus-elab/tests/fixtures/iface/rtl");
+    let mut toml = format!("[design]\nsources = [\"{}/*.sv\"]\ntop = \"top\"\n", rtl.display());
+    if let Some(text) = interfaces {
+        std::fs::write(dir.join("stream.toml"), text).unwrap();
+        toml.push_str("[interfaces]\npaths = [\"stream.toml\"]\n");
+    }
+    std::fs::write(dir.join("circus.toml"), toml).unwrap();
+    let page = r#"<mxfile><diagram id="t" name="top"><mxGraphModel><root>
+<object label="" module="top" level="system" id="0"><mxCell/></object>
+<mxCell id="1" parent="0"/>
+<object label="P" kind="module" rtl="u_p" module="producer" id="p"><mxCell vertex="1" parent="1"><mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell></object>
+<object label="C" kind="module" rtl="u_c" module="consumer" id="c"><mxCell vertex="1" parent="1"><mxGeometry x="200" y="0" width="80" height="40" as="geometry"/></mxCell></object>
+<object label="last" kind="port" rtl="last" id="l"><mxCell vertex="1" parent="1"><mxGeometry x="400" y="0" width="80" height="40" as="geometry"/></mxCell></object>
+<object label="clocks" kind="omit" rtl="clk rst_n" reason="derived" id="n"><mxCell vertex="1" parent="1"><mxGeometry x="0" y="100" width="80" height="40" as="geometry"/></mxCell></object>
+<object label="" rtl="u_p.out u_c.in" id="e"><mxCell edge="1" parent="1" source="p" target="c"><mxGeometry relative="1" as="geometry"/></mxCell></object>
+<object label="" rtl="u_c.last last" id="e2"><mxCell edge="1" parent="1" source="c" target="l"><mxGeometry relative="1" as="geometry"/></mxCell></object>
+</root></mxGraphModel></diagram></mxfile>"#;
+    std::fs::write(dir.join("diagrams/top.drawio"), page).unwrap();
+    dir
+}
+
+#[test]
+fn interface_port_edge_binds_its_members() {
+    const STREAM: &str = r#"
+[[interface]]
+name = "stream"
+clock = "clk"
+reset = "rst_n"
+reset_active = "low"
+signal = [
+  { name = "valid", role = "valid", dir = "out", width = 1 },
+  { name = "ready", role = "ready", dir = "in", width = 1 },
+  { name = "data", role = "data", dir = "out", width = 8 },
+]
+
+[[bundle]]
+module = "producer"
+name = "out"
+interface = "stream"
+side = "initiator"
+
+[[bundle]]
+module = "consumer"
+name = "in"
+interface = "stream"
+side = "target"
+"#;
+    for (name, types) in [("iface_plain", None), ("iface_declared", Some(STREAM))] {
+        let dir = iface_project(name, types);
+        let o = circus(&dir, &["check", "circus.toml", "--format", "json"]);
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{name}: {}", text(&o)));
+        assert_eq!(v["findings"], serde_json::json!([]), "{name}: {v:#}");
+        let e = &v["bindings"]["diagrams/top.drawio#top"]["edges"]["e"];
+        assert!(e["pairs"].as_array().unwrap().contains(&serde_json::json!(["u_p.out.valid", "u_c.in.valid"])), "{name}: {e:#}");
+    }
+}

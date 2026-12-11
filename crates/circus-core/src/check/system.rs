@@ -133,10 +133,16 @@ impl SysCtx<'_> {
         };
         if let Some(decl) = self.ctx.ifaces.bundle(mname, name) {
             let iface = self.ctx.ifaces.interface_of(decl);
-            let Some(prefix) = &decl.prefix else {
-                let port = mk(name, name, None)
-                    .ok_or_else(|| format!("bundle {mname}.{name} is an interface port, but {mname} has no port {name}"))?;
-                return Ok(Unit { display, owner: owner.clone(), decl: Some(decl.clone()), single: true, ports: vec![port] });
+            // An interface port elaborates to one port per member (`out.valid`).
+            let member = format!("{name}.");
+            let prefix = match &decl.prefix {
+                Some(p) => p,
+                None if md.ports.iter().any(|p| p.name.starts_with(&member)) => &member,
+                None => {
+                    let port = mk(name, name, None)
+                        .ok_or_else(|| format!("bundle {mname}.{name} is an interface port, but {mname} has no port {name}"))?;
+                    return Ok(Unit { display, owner: owner.clone(), decl: Some(decl.clone()), single: true, ports: vec![port] });
+                }
             };
             let mut ports = Vec::new();
             let mut missing = Vec::new();
@@ -161,14 +167,16 @@ impl SysCtx<'_> {
         if let Some(p) = mk(name, name, None) {
             return Ok(Unit { display, owner: owner.clone(), decl: None, single: true, ports: vec![p] });
         }
-        let prefix = format!("{name}_");
-        let ports: Vec<UPort> = md
-            .ports
-            .iter()
-            .filter_map(|p| p.name.strip_prefix(&prefix).and_then(|k| mk(k, &p.name, None)))
-            .collect();
-        if !ports.is_empty() {
-            return Ok(Unit { display, owner: owner.clone(), decl: None, single: false, ports });
+        // Plain ports sharing a prefix (`dmem_addr`), or an interface port's members (`out.valid`).
+        for prefix in [format!("{name}_"), format!("{name}.")] {
+            let ports: Vec<UPort> = md
+                .ports
+                .iter()
+                .filter_map(|p| p.name.strip_prefix(&prefix).and_then(|k| mk(k, &p.name, None)))
+                .collect();
+            if !ports.is_empty() {
+                return Ok(Unit { display, owner: owner.clone(), decl: None, single: false, ports });
+            }
         }
         let names = unit_names(self.ctx, mname, md);
         let hint = suggest(name, names.iter());
