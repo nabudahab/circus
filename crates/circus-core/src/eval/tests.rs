@@ -128,6 +128,9 @@ fn x_propagation() {
     assert_eq!(ev1(op(Op::And, vec![sig("f"), sig("u")]), &mut env), "0x0");
     assert_eq!(ev1(op(Op::Or, vec![sig("t"), sig("u")]), &mut env), "0x1");
     assert_eq!(ev1(op(Op::And, vec![sig("t"), sig("u")]), &mut env), "x");
+    // More than two arguments: each one counts.
+    assert_eq!(ev1(op(Op::Or, vec![sig("f"), sig("f"), sig("t")]), &mut env), "0x1");
+    assert_eq!(ev1(op(Op::And, vec![sig("t"), sig("t"), sig("f")]), &mut env), "0x0");
     assert_eq!(ev1(op(Op::Not, vec![sig("u")]), &mut env), "x");
     assert_eq!(ev1(op(Op::Not, vec![sig("a")]), &mut env), "0x0");
     // Equality: a differing known bit decides; otherwise x.

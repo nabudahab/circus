@@ -739,12 +739,19 @@ fn ev(e: &Expr, env: &mut dyn Env, w: u32, s: bool) -> Result<Value, String> {
                     })
                 }
                 Op::And | Op::Or => {
-                    let a = eval(a0()?, env)?.truth();
-                    let b = eval(arg(args, 1, op)?, env)?.truth();
+                    // Every argument counts, should a graph hold more than two.
+                    arg(args, 1, op)?;
                     let (dom, other) = if op == Op::And { (Bit::Zero, Bit::One) } else { (Bit::One, Bit::Zero) };
-                    bit(if a == dom || b == dom {
+                    let mut all_other = true;
+                    let mut any_dom = false;
+                    for a in args {
+                        let t = eval(a, env)?.truth();
+                        any_dom |= t == dom;
+                        all_other &= t == other;
+                    }
+                    bit(if any_dom {
                         dom
-                    } else if a == other && b == other {
+                    } else if all_other {
                         other
                     } else {
                         Bit::X
