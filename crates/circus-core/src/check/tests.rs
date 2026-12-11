@@ -3,6 +3,7 @@
 use super::fixture::*;
 use super::*;
 use crate::diagram::{Block, Kind, Level, Omission};
+use crate::graph::{Connection, Direction, Port};
 
 fn run(pages: &[Page], graph: &ImplGraph) -> Report {
     check(pages, graph, &InterfaceSet::default())
@@ -226,6 +227,63 @@ fn unknown_page_module() {
     p.module = "cor".into();
     let r = run(&[p], &core_graph(""));
     assert!(has(&r, "", Rule::Unbound, "page module cor is not in this elaboration; similar modules: core"), "{}", show(&r));
+}
+
+/// `cpu` loads `y` through a register inside the child `preg`; with
+/// `twice`, the child has two registers in series.
+fn registered_child_graph(twice: bool) -> ImplGraph {
+    // `v` is the stage's valid flag, cleared by reset only; the bar binds it.
+    let mut preg = M::new("preg").input("clk", 1).input("rst_n", 1).input("d", 8).output("q", 8).output("v", 1).reg("v", &[], "clk");
+    preg = if twice { preg.reg("m", &["d"], "clk").reg("q", &["m"], "clk") } else { preg.reg("q", &["d"], "clk") };
+    let cpu = M::new("cpu")
+        .input("clk", 1)
+        .input("rst_n", 1)
+        .input("a", 8)
+        .output("z", 8)
+        .signal("x", 8)
+        .signal("y", 8)
+        .signal("vq", 1)
+        .comb("x", &["a"])
+        .inst("u_pr", "preg", &[("clk", &["clk"]), ("rst_n", &["rst_n"]), ("d", &["x"]), ("q", &["y"]), ("v", &["vq"])])
+        .comb("z", &["y"]);
+    graph("cpu", vec![preg, cpu])
+}
+
+fn registered_child_page(alu_on_bar: bool) -> Page {
+    let mut pr = block("pr", Kind::Alu, "y", 300.0, 100.0);
+    if !alu_on_bar {
+        pr.x = 220.0; // before the bar: the edge into it crosses nothing
+    }
+    page(
+        "cpu",
+        Level::Register,
+        vec![
+            block("a", Kind::Port, "a", 0.0, 100.0),
+            block("x", Kind::Logic, "x", 150.0, 100.0),
+            block("bar", Kind::Bar, "vq", 310.0, 0.0),
+            pr,
+            block("z", Kind::Port, "z", 500.0, 100.0),
+        ],
+        &[("e_ax", "a", "x", "a x"), ("e_xy", "x", "pr", "x y"), ("e_yz", "pr", "z", "y z")],
+        vec![omission("n_clk", "clk rst_n")],
+    )
+}
+
+#[test]
+fn register_edge_through_a_register_in_a_child() {
+    // The edge ends at the child's registered output, drawn on a bar.
+    let r = run(&[registered_child_page(true)], &registered_child_graph(false));
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    // Two registers inside the child: one cycle does not reach y.
+    let r = run(&[registered_child_page(true)], &registered_child_graph(true));
+    assert!(has(&r, "e_xy", Rule::Unconnected, "x does not reach y within one clock cycle"), "{}", show(&r));
+}
+
+#[test]
+fn register_stage_block_drawn_on_a_bar() {
+    // Moved off the bar, the ALU block no longer shows the register its component holds.
+    let r = run(&[registered_child_page(false)], &registered_child_graph(false));
+    assert!(has(&r, "e_xy", Rule::Stage, "the RTL registers y from x"), "{}", show(&r));
 }
 
 // ------------------------------------------------------------------ system
@@ -500,4 +558,23 @@ fn json_is_sorted_and_stable() {
     let mut sorted = r.findings.clone();
     sorted.sort();
     assert_eq!(sorted, r.findings);
+}
+
+#[test]
+fn system_bundle_clock_needs_no_partner() {
+    // The core's dmem bundle holds its clock input dmem_clk; the memory's s bundle has none.
+    let mut g = soc_graph("");
+    let core = g.modules.get_mut("core").unwrap();
+    core.ports.push(Port { name: "dmem_clk".into(), dir: Direction::In, width: 1, source: None });
+    core.registers.iter_mut().for_each(|r| r.clock = "dmem_clk".into());
+    let soc = g.modules.get_mut("soc").unwrap();
+    let u_core = soc.instances.iter_mut().find(|i| i.name == "u_core").unwrap();
+    u_core.connections.push(Connection { port: "dmem_clk".into(), expr: None, sources: vec!["clk".into()] });
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
+    assert!(!r.findings.iter().any(|f| f.element == "e_dmem"), "{}", show(&r));
+    // A data port without a partner is still a mismatch.
+    let core = g.modules.get_mut("core").unwrap();
+    core.ports.push(Port { name: "dmem_extra".into(), dir: Direction::Out, width: 1, source: None });
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
+    assert!(has(&r, "e_dmem", Rule::Unconnected, "u_mem.s has no signal matching u_core.dmem_extra"), "{}", show(&r));
 }
