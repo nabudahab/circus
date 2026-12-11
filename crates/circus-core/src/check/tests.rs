@@ -574,7 +574,7 @@ fn system_bundle_clock_needs_no_partner() {
     // The core's dmem bundle holds its clock input dmem_clk; the memory's s bundle has none.
     let mut g = soc_graph("");
     let core = g.modules.get_mut("core").unwrap();
-    core.ports.push(Port { name: "dmem_clk".into(), dir: Direction::In, width: 1, source: None });
+    core.ports.push(Port { name: "dmem_clk".into(), dir: Direction::In, width: 1, signed: false, source: None });
     core.registers.iter_mut().for_each(|r| r.clock = "dmem_clk".into());
     let soc = g.modules.get_mut("soc").unwrap();
     let u_core = soc.instances.iter_mut().find(|i| i.name == "u_core").unwrap();
@@ -583,7 +583,7 @@ fn system_bundle_clock_needs_no_partner() {
     assert!(!r.findings.iter().any(|f| f.element == "e_dmem"), "{}", show(&r));
     // A data port without a partner is still a mismatch.
     let core = g.modules.get_mut("core").unwrap();
-    core.ports.push(Port { name: "dmem_extra".into(), dir: Direction::Out, width: 1, source: None });
+    core.ports.push(Port { name: "dmem_extra".into(), dir: Direction::Out, width: 1, signed: false, source: None });
     let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
     assert!(has(&r, "e_dmem", Rule::Unconnected, "u_mem.s has no signal matching u_core.dmem_extra"), "{}", show(&r));
 }

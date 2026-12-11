@@ -252,9 +252,8 @@ impl Env for ModEnv<'_, '_> {
         self.module.signal_width(name)
     }
 
-    fn signed(&self, _name: &str) -> bool {
-        // The implementation graph does not record signedness yet.
-        false
+    fn signed(&self, name: &str) -> bool {
+        self.module.signal_signed(name)
     }
 }
 

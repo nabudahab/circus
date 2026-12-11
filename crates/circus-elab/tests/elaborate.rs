@@ -530,3 +530,11 @@ fn trace_fixture_graph_matches_elaboration() {
     let key = |a: &Assignment| (a.target.clone(), a.reset, a.conditions.clone(), a.rhs.clone());
     assert_eq!(got.assignments.iter().map(key).collect::<Vec<_>>(), want.assignments.iter().map(key).collect::<Vec<_>>());
 }
+
+#[test]
+fn signedness_is_recorded() {
+    let g = graph("func");
+    let m = &g.modules["func"];
+    assert!(m.signal_signed("sd"));
+    assert!(!m.signal_signed("a"));
+}

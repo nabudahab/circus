@@ -22,7 +22,7 @@ impl M {
     }
 
     fn port(mut self, name: &str, dir: Direction, width: u32) -> Self {
-        self.m.ports.push(Port { name: name.into(), dir, width, source: src(2) });
+        self.m.ports.push(Port { name: name.into(), dir, width, signed: false, source: src(2) });
         self
     }
     pub fn input(self, name: &str, width: u32) -> Self {
@@ -32,7 +32,7 @@ impl M {
         self.port(name, Direction::Out, width)
     }
     pub fn signal(mut self, name: &str, width: u32) -> Self {
-        self.m.signals.push(Signal { name: name.into(), width, source: src(3) });
+        self.m.signals.push(Signal { name: name.into(), width, signed: false, source: src(3) });
         self
     }
 
@@ -68,7 +68,7 @@ impl M {
     /// A register on `clock` with an async active-low reset `rst_n`, loading `sources`.
     pub fn reg(mut self, target: &str, sources: &[&str], clock: &str) -> Self {
         if !self.m.signals.iter().any(|s| s.name == target) && !self.m.ports.iter().any(|p| p.name == target) {
-            self.m.signals.push(Signal { name: target.into(), width: 8, source: src(4) });
+            self.m.signals.push(Signal { name: target.into(), width: 8, signed: false, source: src(4) });
         }
         self.m.registers.push(Register {
             signal: target.into(),

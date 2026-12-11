@@ -23,6 +23,7 @@ Written by `circus-elab` (native only). Read by everything else.
       "definition": "core",          // left out when it equals the key
       "source": { "file": "rtl/core.sv", "line": 1, "end_line": 120 },
       "ports": [ { "name": "imem_addr", "dir": "out", "width": 32, "source": {...} } ],
+                                   // a signed port or signal adds "signed": true
       "signals": [ { "name": "pc_q", "width": 32, "source": {...} } ],
       "registers": [
         {

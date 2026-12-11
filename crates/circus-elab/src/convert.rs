@@ -519,6 +519,17 @@ impl<'a> Cx<'a> {
         Some(w * dims_product(dims.trim())?)
     }
 
+    /// Whether a type string is signed: `logic signed[7:0]`, `int`, `byte`.
+    fn signed_type(&self, t: &str) -> bool {
+        let t = self.resolve_type(t);
+        let first = t.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+        let words: Vec<&str> = t.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+        if words.contains(&"unsigned") {
+            return false;
+        }
+        words.contains(&"signed") || matches!(first, "int" | "integer" | "shortint" | "longint" | "byte")
+    }
+
     /// `[msb, lsb]` of a packed struct member within the whole struct.
     fn member_bits(&self, struct_type: &str, member: &str) -> Option<[u32; 2]> {
         let t = self.resolve_type(struct_type);
@@ -578,6 +589,7 @@ impl<'a> Cx<'a> {
             module.signals.push(Signal {
                 name: local,
                 width: self.type_width(t).unwrap_or(0),
+                signed: self.signed_type(t),
                 source: self.symbol_source(sym),
             });
         }
@@ -613,6 +625,7 @@ impl<'a> Cx<'a> {
                         name: local,
                         dir: direction(s(m, "direction")),
                         width: self.type_width(t).unwrap_or(0),
+                        signed: self.signed_type(t),
                         source: self.symbol_source(m),
                     });
                 }
@@ -631,6 +644,7 @@ impl<'a> Cx<'a> {
                             name: port.to_string(),
                             dir: Direction::Inout,
                             width: 0,
+                            signed: false,
                             source: self.symbol_source(m),
                         });
                         continue;
@@ -647,6 +661,7 @@ impl<'a> Cx<'a> {
                             name: local,
                             dir,
                             width: self.type_width(t).unwrap_or(0),
+                            signed: self.signed_type(t),
                             source: self.symbol_source(m),
                         });
                     }

@@ -318,3 +318,33 @@ fn one_element_array_reads_as_its_element() {
     assert!(!waves.has_signal("top.neg"), "a two-element array has no single value");
     assert_eq!(waves.value_at("top.high", 0).unwrap().display(), "0x7");
 }
+
+#[test]
+fn signed_comparison_picks_the_branch_the_simulator_took() {
+    // y = (d < 0) ? via if/else, with d signed: d = -1 takes the if side.
+    let graph: ImplGraph = serde_json::from_value(serde_json::json!({
+        "schema": "circus-impl-graph/1", "top": "t", "files": {},
+        "modules": { "t": {
+            "source": null,
+            "ports": [
+                { "name": "d", "dir": "in", "width": 8, "signed": true, "source": null },
+                { "name": "y", "dir": "out", "width": 1, "source": null }
+            ],
+            "assignments": [
+                { "id": "t#1", "target": "y", "bits": null, "kind": "comb", "reset": false, "sources": ["d"],
+                  "conditions": [ { "expr": { "op": "lt", "args": [ { "sig": "d" }, { "const": "0" } ] }, "taken": true } ],
+                  "rhs": { "const": "1'b1" }, "source": null, "text": "y = 1'b1;" },
+                { "id": "t#2", "target": "y", "bits": null, "kind": "comb", "reset": false, "sources": ["d"],
+                  "conditions": [ { "expr": { "op": "lt", "args": [ { "sig": "d" }, { "const": "0" } ] }, "taken": false } ],
+                  "rhs": { "const": "1'b0" }, "source": null, "text": "y = 1'b0;" }
+            ]
+        } }
+    }))
+    .unwrap();
+    let vcd = "$timescale 1ns $end\n$scope module tb $end\n$scope module dut $end\n\
+               $var wire 8 ! d [7:0] $end\n$var wire 1 \" y $end\n\
+               $upscope $end\n$upscope $end\n$enddefinitions $end\n#0\nb11111111 !\n1\"\n";
+    let mut waves = Waves::open(vcd.as_bytes().to_vec()).unwrap();
+    let s = trace::trace(&graph, &mut waves, "tb.dut", "t.y", 0).unwrap();
+    assert_eq!(s.assignment.as_deref(), Some("t#1"), "{s:#?}");
+}

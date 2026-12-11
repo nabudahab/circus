@@ -7,7 +7,9 @@ module func (
   input  logic [1:0] k,
   output logic [3:0] y,
   output logic [3:0] z,
-  output logic [3:0] c
+  output logic [3:0] c,
+  input  logic signed [7:0] sd,
+  output logic       neg
 );
   logic [3:0] shadow;
 
@@ -33,4 +35,6 @@ module func (
       default: c = 4'd0;
     endcase
   end
+
+  assign neg = sd < 0;
 endmodule

@@ -68,6 +68,9 @@ pub struct Port {
     pub name: String,
     pub dir: Direction,
     pub width: u32,
+    /// Declared signed (`logic signed`, `int`); left out when unsigned.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub signed: bool,
     pub source: Option<Source>,
 }
 
@@ -75,7 +78,14 @@ pub struct Port {
 pub struct Signal {
     pub name: String,
     pub width: u32,
+    /// Declared signed; left out when unsigned.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub signed: bool,
     pub source: Option<Source>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +253,16 @@ impl Module {
             .find(|p| p.name == name)
             .map(|p| p.width)
             .or_else(|| self.signals.iter().find(|s| s.name == name).map(|s| s.width))
+    }
+
+    /// Whether a port or signal is declared signed.
+    pub fn signal_signed(&self, name: &str) -> bool {
+        self.ports
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| p.signed)
+            .or_else(|| self.signals.iter().find(|s| s.name == name).map(|s| s.signed))
+            .unwrap_or(false)
     }
 
     pub fn register(&self, name: &str) -> Option<&Register> {

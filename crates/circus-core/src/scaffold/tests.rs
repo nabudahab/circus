@@ -72,8 +72,8 @@ fn plan_graph(plan: &Plan) -> ImplGraph {
         m.order
             .iter()
             .map(|n| match &m.ports[n] {
-                PPort::Plain { dir, width } => Port { name: n.clone(), dir: *dir, width: *width, source: None },
-                PPort::Iface { .. } => Port { name: n.clone(), dir: Direction::Inout, width: 0, source: None },
+                PPort::Plain { dir, width } => Port { name: n.clone(), dir: *dir, width: *width, signed: false, source: None },
+                PPort::Iface { .. } => Port { name: n.clone(), dir: Direction::Inout, width: 0, signed: false, source: None },
             })
             .collect()
     };
