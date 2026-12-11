@@ -457,3 +457,15 @@ fn deep_ast_elaborates() {
     let back: ImplGraph = serde_json::from_str(&json).expect("default serde_json reads the graph");
     assert_eq!(back.modules["deep"].assignments.len(), deep.assignments.len());
 }
+
+/// The spectrum-soc example (procedural loops over automatic variables,
+/// interfaces, packages) elaborates, and every `seq` target is a register.
+#[test]
+fn spectrum_soc_example_elaborates() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/spectrum-soc/circus.toml");
+    let m = circus_elab::load_manifest(&path).unwrap();
+    let g = circus_elab::elaborate(&m).unwrap_or_else(|e| panic!("elaborating spectrum-soc: {e}"));
+    assert_eq!(g.top, "soc");
+    assert_eq!(g.modules.len(), 16, "{:?}", g.modules.keys());
+    check_ids(&g);
+}
