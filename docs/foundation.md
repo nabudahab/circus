@@ -1,8 +1,30 @@
 # Circus foundation
 
-Status: proposal. Nothing described here is implemented yet. Decisions marked
+Status: the four verbs, the engine and the view are implemented (see
+[Implementation status](#implementation-status)). Decisions marked
 **provisional** wait on the prototypes in [Open questions](#11-open-questions-and-prototypes).
 The research behind each decision is in [research.md](research.md).
+
+### Implementation status
+
+| Area | Status |
+| --- | --- |
+| Elaborator | slang `--ast-json`, converted in `crates/circus-elab`. Chosen without running P1's comparison. |
+| Diagram loader | `.drawio` and `.drawio.svg`, plain and compressed pages, the load-time rules of section 5 |
+| `check` | Every rule of section 8 at both levels. Checks that cannot run are listed as not checked. |
+| `draft`, `scaffold` | Implemented as in section 9 |
+| `view` | Circus's own SVG renderer (option R1 in section 10, chosen without running P2), values per cycle, findings, tracing into RTL source |
+| Tracer | Every element of section 4. A register step also names the latest edge at which it held, and the conditions there. |
+| Waveforms | VCD, FST and GHW through wellen |
+| Worked examples | `examples/minisoc` (Icarus Verilog) and `examples/spectrum-soc` (Verilator) |
+
+Not implemented:
+
+- IP-XACT import of bus definitions (section 7).
+- `when` data for parameter-dependent items (section 9).
+- `--format` on `draft`, `scaffold` and `view`; only `check` takes it.
+- Prototypes P1, P2, P3 and P5 have not been run, so objective 4's speed
+  targets are unmeasured. P4 has run on `examples/minisoc` only.
 
 Circus shows an RTL design as functional block diagrams and plays a testbench
 run on them. When a wrong value appears at an output, the designer follows it
