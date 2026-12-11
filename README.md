@@ -11,8 +11,9 @@ reset condition in the RTL source that went wrong.
 Circus also reports where your diagrams and your RTL disagree, and can start
 RTL from a diagram or a diagram from RTL.
 
-**Status:** design stage. Nothing is implemented yet; the proposal is in
-[docs/foundation.md](docs/foundation.md).
+**Status:** early. The four commands and the view work on the two examples
+in `examples/`; [docs/foundation.md](docs/foundation.md) lists what is not
+implemented.
 
 ## Two levels
 
@@ -26,23 +27,46 @@ RTL from a diagram or a diagram from RTL.
 
 A system block drills down into the diagrams of the module it instantiates.
 
-## How it works (proposed)
+## How it works
 
 You draw diagrams in [draw.io](https://www.drawio.com) with the Circus shape
-library and keep the `.drawio` files in your repository beside the RTL. Circus
-extracts the structure of the elaborated RTL and binds each block and wire to
-it. It never changes either side to make them agree: a difference is a finding.
+library (`library/circus-shapes.xml`) and keep the `.drawio` files beside the
+RTL. Circus elaborates the RTL with slang and binds each block and wire to it.
+It never changes either side to make them agree: a difference is a finding.
 
 ```sh
 circus draft    circus.toml --module core --level register --out diagrams/core.drawio  # diagram from RTL
 circus scaffold circus.toml --diagram soc --out rtl/                                    # RTL and testbench from a diagram
 circus check    circus.toml                                                             # diagrams versus RTL
-circus view     circus.toml --out view.html                                             # play and trace a run
+circus view     circus.toml --wave run.vcd --out view.html                              # play and trace a run
 ```
 
-`view.html` opens from disk. Open your testbench's waveform (VCD, FST or GHW) in
-it, step through cycles, and trace any value back to its cause. Rerun the
-testbench and reopen the waveform without rebuilding the page.
+`view.html` opens from disk with no network. It plays the waveform (VCD, FST
+or GHW) on the diagrams; click any value to trace it back to its cause. Open
+another waveform from the page without rebuilding it.
+
+## Build
+
+You need Rust with the `wasm32-unknown-unknown` target, `wasm-bindgen-cli`
+0.2.100, Node.js and [slang](https://github.com/MikePopoloski/slang) on
+`PATH`.
+
+```sh
+scripts/build-view.sh                 # the page template and the WebAssembly engine, into viewer/dist/
+cargo build --release -p circus-cli   # target/release/circus
+```
+
+## Try it
+
+```sh
+cd examples/minisoc
+./run.sh bug alu-op                   # needs Icarus Verilog 12
+../../target/release/circus check circus.toml
+../../target/release/circus view build/bug-alu-op/circus.toml --wave build/bug-alu-op/run.vcd --out view.html
+```
+
+`check` reports no findings on the clean example. [examples/minisoc](examples/minisoc/README.md)
+lists each seeded bug, its findings and where its trace ends.
 
 ## Documentation
 

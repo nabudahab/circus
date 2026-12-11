@@ -9,3 +9,4 @@
 !/crates/*/tests/fixtures/*.vcd
 __pycache__/
 /examples/*/build/
+view.html
