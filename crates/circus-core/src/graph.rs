@@ -18,6 +18,14 @@ pub struct ImplGraph {
     pub modules: BTreeMap<String, Module>,
 }
 
+impl ImplGraph {
+    /// The declared module name of the module keyed `key` (diagrams name
+    /// modules by it).
+    pub fn definition<'a>(&'a self, key: &'a str) -> &'a str {
+        self.modules.get(key).and_then(|m| m.definition.as_deref()).unwrap_or(key)
+    }
+}
+
 /// A location in a source file. `file` is a key of `ImplGraph::files`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
@@ -29,6 +37,11 @@ pub struct Source {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Module {
+    /// The module's declared name, when its key in `modules` differs: a
+    /// parameterization other than the first one elaborated gets its own key
+    /// (`pipeline_register(DATA_WIDTH=39)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
     pub source: Option<Source>,
     #[serde(default)]
     pub ports: Vec<Port>,

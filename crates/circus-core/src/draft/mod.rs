@@ -149,9 +149,9 @@ fn system_model(sc: &SysCtx) -> Model {
         blocks.push(DBlock {
             id: ids.take(&inst.name),
             kind,
-            label: format!("{}<br>{}", inst.module, inst.name),
+            label: format!("{}<br>{}", sc.ctx.graph.definition(&inst.module), inst.name),
             rtl: vec![inst.name.clone()],
-            module: Some(inst.module.clone()),
+            module: Some(sc.ctx.graph.definition(&inst.module).to_string()),
             side: None,
         });
         let bi = blocks.len() - 1;

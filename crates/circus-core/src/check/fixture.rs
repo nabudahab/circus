@@ -17,7 +17,7 @@ impl M {
     pub fn new(name: &str) -> M {
         M {
             name: name.into(),
-            m: Module { source: src(1), ports: vec![], signals: vec![], registers: vec![], assignments: vec![], instances: vec![] },
+            m: Module { definition: None, source: src(1), ports: vec![], signals: vec![], registers: vec![], assignments: vec![], instances: vec![] },
         }
     }
 

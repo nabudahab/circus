@@ -20,6 +20,7 @@ Written by `circus-elab` (native only). Read by everything else.
   "files": { "rtl/core.sv": "<full text>" },
   "modules": {
     "core": {
+      "definition": "core",          // left out when it equals the key
       "source": { "file": "rtl/core.sv", "line": 1, "end_line": 120 },
       "ports": [ { "name": "imem_addr", "dir": "out", "width": 32, "source": {...} } ],
       "signals": [ { "name": "pc_q", "width": 32, "source": {...} } ],
@@ -67,6 +68,11 @@ Written by `circus-elab` (native only). Read by everything else.
   the module signals a called function reads in its body.
 - Later assignments to the same target in one block override earlier ones
   (SystemVerilog semantics); order in the array is source order.
+- `modules` is keyed by module name. A module elaborated with parameter
+  values other than its first instance's gets its own key, the name with the
+  differing values (`pipeline_register(DATA_WIDTH=39)`), and `definition`
+  holds the declared name. `instances[].module` is the key; diagrams, the
+  `module` rule and block bindings use the declared name.
 - `files` holds every source file's text so the view can show lines.
 
 ### `Expr`

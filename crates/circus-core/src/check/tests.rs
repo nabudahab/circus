@@ -586,3 +586,18 @@ fn rules_sort_by_name() {
     let names: Vec<&str> = rules.iter().map(|r| r.name()).collect();
     assert_eq!(names, ["crossing", "direction", "module", "stage", "unbound", "unconnected", "undrawn", "width"]);
 }
+
+#[test]
+fn system_block_names_the_declared_module_of_a_parameterization() {
+    // u_mem's module is a parameterization of `mem` with its own graph key.
+    let mut g = soc_graph("");
+    let mut mem = g.modules.remove("mem").unwrap();
+    mem.definition = Some("mem".into());
+    g.modules.insert("mem(DEPTH=64)".into(), mem);
+    let soc = g.modules.get_mut("soc").unwrap();
+    soc.instances.iter_mut().find(|i| i.name == "u_mem").unwrap().module = "mem(DEPTH=64)".into();
+    let r = run(&[soc_page(soc_blocks(), &SOC_EDGES, clocks())], &g);
+    assert!(r.findings.is_empty(), "{}", show(&r));
+    let b = &r.bindings["diagrams/soc.drawio#soc-system"];
+    assert_eq!(b.blocks["mem"].module.as_deref(), Some("mem"));
+}

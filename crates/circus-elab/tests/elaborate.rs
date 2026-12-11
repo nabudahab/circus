@@ -468,7 +468,13 @@ fn spectrum_soc_example_elaborates() {
     let m = circus_elab::load_manifest(&path).unwrap();
     let g = circus_elab::elaborate(&m).unwrap_or_else(|e| panic!("elaborating spectrum-soc: {e}"));
     assert_eq!(g.top, "soc");
-    assert_eq!(g.modules.len(), 16, "{:?}", g.modules.keys());
+    // 16 definitions; the pipeline registers come at three widths.
+    assert_eq!(g.modules.len(), 18, "{:?}", g.modules.keys());
+    let width = |key: &str| g.modules[key].ports.iter().find(|p| p.name == "data_out").map(|p| p.width);
+    assert_eq!(
+        [width("pipeline_register"), width("pipeline_register(DATA_WIDTH=39)"), width("pipeline_register(DATA_WIDTH=38)")],
+        [Some(32), Some(39), Some(38)]
+    );
     check_ids(&g);
 }
 
@@ -492,3 +498,17 @@ fn a_call_does_not_read_what_its_function_writes() {
     assert_eq!(z[0].sources, vec!["b".to_string()], "`shadow` is written by `keep`, not read");
 }
 
+
+#[test]
+fn each_parameterization_is_its_own_module() {
+    let g = graph("params");
+    let insts: Vec<(&str, &str)> = g.modules["params"].instances.iter().map(|i| (i.name.as_str(), i.module.as_str())).collect();
+    assert_eq!(insts, [("u_a", "stage"), ("u_wide", "stage(W=39)"), ("u_b", "stage")]);
+    let width = |key: &str| g.modules[key].ports.iter().find(|p| p.name == "q").map(|p| p.width);
+    assert_eq!((width("stage"), width("stage(W=39)")), (Some(32), Some(39)));
+    assert_eq!(g.modules["stage"].definition, None);
+    assert_eq!(g.modules["stage(W=39)"].definition.as_deref(), Some("stage"));
+    assert_eq!(g.definition("stage(W=39)"), "stage");
+    let ids: Vec<&str> = g.modules["stage(W=39)"].assignments.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["stage(W=39)#1"]);
+}

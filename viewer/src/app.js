@@ -356,7 +356,7 @@ class App {
     const parts = inst.split('.');
     for (let n = 1; n <= parts.length; n++) {
       const path = parts.slice(0, n).join('.');
-      const mod = this.design.moduleOfInstance.get(path);
+      const mod = this.design.declared(this.design.moduleOfInstance.get(path));
       const views = this.design.pagesOf(mod);
       const last = n === parts.length;
       crumbs.push(last || !views.length

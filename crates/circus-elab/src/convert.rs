@@ -85,6 +85,7 @@ pub fn convert(ast: &J, top: &str, mut files: BTreeMap<String, String>, root: &P
         modules: BTreeMap::new(),
         iface_targets,
         aliases,
+        specs: Default::default(),
     };
     let top_inst = design
         .get("members")
@@ -280,6 +281,9 @@ struct Cx<'a> {
     /// Typedef name (unqualified) → target type string, for types slang
     /// prints by name.
     aliases: HashMap<String, &'a str>,
+    /// Definition name → its parameterizations seen so far: the parameter
+    /// values and the module key each got.
+    specs: std::cell::RefCell<HashMap<String, Vec<(Vec<(String, String)>, String)>>>,
 }
 
 /// The interface instance and modport a parent connects to an interface port.
@@ -351,6 +355,39 @@ impl<'a> Cx<'a> {
         }
         arr(body, "members").iter().any(|m| kind(m) == "Modport")
             || inst.get("addr").and_then(J::as_u64).is_some_and(|a| self.iface_targets.contains(&a))
+    }
+
+    /// The key of an instance body in `modules`: its definition name for the
+    /// first parameterization, else the name with the parameters that differ
+    /// from the first (`r(W=39)`).
+    fn module_key(&self, body: &J) -> String {
+        let def = self.definition_name(body).to_string();
+        let params: Vec<(String, String)> = arr(body, "members")
+            .iter()
+            .filter(|m| kind(m) == "Parameter" && m.get("isPort").and_then(J::as_bool).unwrap_or(false))
+            .map(|m| (name(m).to_string(), s(m, "value").unwrap_or("").to_string()))
+            .collect();
+        let mut specs = self.specs.borrow_mut();
+        let seen = specs.entry(def.clone()).or_default();
+        if let Some((_, key)) = seen.iter().find(|(p, _)| *p == params) {
+            return key.clone();
+        }
+        let key = match seen.first() {
+            None => def.clone(),
+            Some((first, _)) => {
+                let diff: Vec<String> =
+                    params.iter().filter(|p| !first.contains(p)).map(|(n, v)| format!("{n}={v}")).collect();
+                let mut key = format!("{def}({})", diff.join(","));
+                let mut n = 2;
+                while seen.iter().any(|(_, k)| *k == key) {
+                    key = format!("{def}({}#{n})", diff.join(","));
+                    n += 1;
+                }
+                key
+            }
+        };
+        seen.push((params, key.clone()));
+        key
     }
 
     fn definition_name<'b>(&self, body: &'b J) -> &'b str {
@@ -507,13 +544,15 @@ impl<'a> Cx<'a> {
         let body = self
             .body_of(inst)
             .ok_or_else(|| Error::Ast(format!("instance `{}` has no body", name(inst))))?;
-        let def = self.definition_name(body).to_string();
+        let def = self.module_key(body);
         if self.modules.contains_key(&def) {
             return Ok(());
         }
+        let declared = self.definition_name(body);
         // Reserve the name so recursive instances stop here.
         self.modules.insert(def.clone(), empty_module(None));
         let mut module = empty_module(self.symbol_source(body));
+        module.definition = (declared != def).then(|| declared.to_string());
         let mut scope = Scope::default();
         let members = arr(body, "members");
         self.declare(members, "", false, iface_conns, &mut scope, &mut module);
@@ -878,7 +917,7 @@ impl<'a> Cx<'a> {
         }
         let inst = Instance {
             name: format!("{prefix}{}", name(m)),
-            module: self.definition_name(body).to_string(),
+            module: self.module_key(body),
             connections,
             source: self.symbol_source(m),
         };
@@ -1552,6 +1591,7 @@ impl<'a> Cx<'a> {
 
 fn empty_module(source: Option<Source>) -> Module {
     Module {
+        definition: None,
         source,
         ports: vec![],
         signals: vec![],

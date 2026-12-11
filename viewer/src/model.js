@@ -18,13 +18,15 @@ export class Design {
     this.pages = sortBy(pages, (p) => [LEVEL_ORDER[p.level] ?? 9, p.module, p.file, p.page].join('\u0000'));
     this.byKey = new Map(this.pages.map((p) => [pageKey(p), p]));
 
-    // Instance tree from the top, depth first in declaration order.
+    // Instance tree from the top, depth first in declaration order. `module`
+    // is the declared name diagrams use; `moduleOfInstance` maps to the graph
+    // key, which differs for a parameterization of its own.
     this.instances = [];
     this.moduleOfInstance = new Map();
-    const walk = (path, module, depth, parent) => {
-      this.instances.push({ path, module, depth, parent });
-      this.moduleOfInstance.set(path, module);
-      const m = this.graph.modules[module];
+    const walk = (path, key, depth, parent) => {
+      this.instances.push({ path, module: this.declared(key), depth, parent });
+      this.moduleOfInstance.set(path, key);
+      const m = this.graph.modules[key];
       for (const inst of (m && m.instances) || []) walk(path + '.' + inst.name, inst.module, depth + 1, path);
     };
     if (this.top) walk(this.top, this.top, 0, null);
@@ -45,6 +47,8 @@ export class Design {
   pagesOf(module) { return this.pages.filter((p) => p.module === module); }
   instancesOf(module) { return this.instances.filter((i) => i.module === module).map((i) => i.path); }
   module(name) { return this.graph.modules[name] || null; }
+  // The declared name of the graph module keyed `key`.
+  declared(key) { const m = this.graph.modules[key]; return (m && m.definition) || key; }
 
   binding(page) {
     const b = this.check.bindings && this.check.bindings[pageKey(page)];
@@ -102,7 +106,7 @@ export class Design {
     const b = this.binding(page).blocks[blockId];
     if (!b || !b.instance) return null;
     const path = inst + '.' + b.instance;
-    return { path, module: b.module || this.moduleOfInstance.get(path) || null };
+    return { path, module: b.module || this.declared(this.moduleOfInstance.get(path)) || null };
   }
 
   // { from: [paths], to: [paths] } for an edge; the edge shows its `from` values.

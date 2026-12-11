@@ -324,7 +324,7 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                         .m
                         .instances
                         .iter()
-                        .filter(|i| module.is_none_or(|mm| &i.module == mm))
+                        .filter(|i| module.is_none_or(|mm| sc.ctx.graph.definition(&i.module) == mm))
                         .map(|i| i.name.as_str())
                         .collect();
                     if list.is_empty() {
@@ -357,12 +357,13 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                     );
                     continue;
                 };
+                let declared = sc.ctx.graph.definition(&inst.module);
                 if let Some(mm) = &b.module {
-                    if mm != &inst.module {
+                    if mm != declared {
                         sink.finding(
                             &b.id,
                             Rule::Module,
-                            format!("{} has module {mm}, but {name} is an instance of {}", sink.name(&b.id), inst.module),
+                            format!("{} has module {mm}, but {name} is an instance of {declared}", sink.name(&b.id)),
                             vec![name.clone()],
                             inst.source.as_ref(),
                         );
@@ -371,7 +372,7 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                 cov.drawn.entry(name.clone()).or_insert((pi, b.id.clone()));
                 sink.bindings.blocks.insert(
                     b.id.clone(),
-                    BlockBinding { instance: Some(name.clone()), module: Some(inst.module.clone()), ..Default::default() },
+                    BlockBinding { instance: Some(name.clone()), module: Some(declared.to_string()), ..Default::default() },
                 );
                 ends.insert(b.id.clone(), EndPoint { owner: Owner::Inst(name.clone(), inst.module.clone()), units: vec![], kind: b.kind });
             }
@@ -694,7 +695,12 @@ fn undrawn(sc: &SysCtx, sinks: &mut [Sink], cov: &Coverage) {
             sinks[0].finding(
                 "",
                 Rule::Undrawn,
-                format!("instance {} (module {}) is neither drawn nor omitted on any system page of {}", inst.name, inst.module, sc.module),
+                format!(
+                    "instance {} (module {}) is neither drawn nor omitted on any system page of {}",
+                    inst.name,
+                    sc.ctx.graph.definition(&inst.module),
+                    sc.module
+                ),
                 vec![inst.name.clone()],
                 inst.source.as_ref(),
             );
