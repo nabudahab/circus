@@ -8,3 +8,4 @@
 /screenshots/raw
 !/crates/*/tests/fixtures/*.vcd
 __pycache__/
+/examples/*/build/
