@@ -76,7 +76,14 @@ pipelined core with a second clock domain (needs Verilator 5.020 or newer).
 ```sh
 cargo test --workspace     # runs both examples end to end: needs slang, Icarus Verilog and Verilator
 scripts/test-view.sh       # the view page in headless Chrome: needs Playwright for Python (set PYTHON)
+python3 scripts/diagram-lint.py examples/*/diagrams/*.drawio   # layout of the example pages
 ```
+
+`diagram-lint.py` reports overlapping blocks, wires through blocks, wires of
+different signals on one line, blocks closer than 60 units vertically or 84
+horizontally, wires with no room for a value tag, and fonts below 12. It
+exits 1 on any of them and works on drafts too. It reads geometry only;
+`circus check` does not run it.
 
 ## Documentation
 

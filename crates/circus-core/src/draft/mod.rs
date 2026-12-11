@@ -370,10 +370,13 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
             (w, s.h)
         })
         .collect();
+    // An edge's source signal is the first name of its rtl.
+    let signals: Vec<String> = model.edges.iter().map(|e| e.rtl.split_whitespace().next().unwrap_or_default().to_string()).collect();
     let lay = layout::layout(
         &sizes,
         &model.blocks.iter().map(|b| b.side).collect::<Vec<_>>(),
         &model.edges.iter().map(|e| (e.src, e.dst)).collect::<Vec<_>>(),
+        &signals,
     );
     let mut cells = String::new();
     for (i, b) in model.blocks.iter().enumerate() {
@@ -392,9 +395,12 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
             r.h
         ));
     }
+    let mut note_h = 0.0;
     if let Some((rtl, reason)) = &model.omission {
         let s = shape(Kind::Omit);
         let label = format!("Not drawn: {}", rtl.join(", "));
+        let note_w = (lay.width - 80.0).clamp(s.w.max(220.0), 640.0).floor();
+        note_h = note_height(&label, note_w).max(s.h);
         cells.push_str(&format!(
             "        <object label=\"{}\" kind=\"omit\" rtl=\"{}\" reason=\"{}\" id=\"omit_clocks\">\n          <mxCell style=\"{}\" vertex=\"1\" parent=\"1\">\n            <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\" />\n          </mxCell>\n        </object>\n",
             escape_attr(&label),
@@ -403,8 +409,8 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
             escape_attr(s.style),
             40.0,
             lay.height + 20.0,
-            s.w.max(220.0),
-            s.h
+            note_w,
+            note_h
         ));
     }
     let mut eids = Ids(model.blocks.iter().map(|b| b.id.clone()).chain(["0".into(), "1".into(), "omit_clocks".into()]).collect());
@@ -414,7 +420,10 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
             .iter()
             .map(|p| format!("                <mxPoint x=\"{}\" y=\"{}\" />\n", p[0], p[1]))
             .collect();
-        let style = format!("{EDGE_STYLE}exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;");
+        let (s, d) = (lay.rects[e.src], lay.rects[e.dst]);
+        let exit_y = fraction(s.y, s.h, s.y + lay.exits[i]);
+        let entry_y = fraction(d.y, d.h, d.y + lay.entries[i]);
+        let style = format!("{EDGE_STYLE}exitX=1;exitY={exit_y};exitDx=0;exitDy=0;entryX=0;entryY={entry_y};entryDx=0;entryDy=0;");
         cells.push_str(&format!(
             "        <object label=\"\" rtl=\"{}\" id=\"{id}\">\n          <mxCell style=\"{}\" edge=\"1\" parent=\"1\" source=\"{}\" target=\"{}\">\n            <mxGeometry relative=\"1\" as=\"geometry\">\n              <Array as=\"points\">\n{pts}              </Array>\n            </mxGeometry>\n          </mxCell>\n        </object>\n",
             escape_attr(&e.rtl),
@@ -423,7 +432,7 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
             escape_attr(&model.blocks[e.dst].id),
         ));
     }
-    let height = lay.height + if model.omission.is_some() { 100.0 } else { 0.0 };
+    let height = lay.height + if model.omission.is_some() { note_h + 40.0 } else { 0.0 };
     format!(
         "<mxfile host=\"Circus\" agent=\"circus draft\">\n  <diagram id=\"{id}\" name=\"{name}\">\n    <mxGraphModel grid=\"1\" gridSize=\"10\" guides=\"1\" tooltips=\"1\" connect=\"1\" arrows=\"1\" fold=\"1\" page=\"1\" pageScale=\"1\" pageWidth=\"{w}\" pageHeight=\"{h}\" math=\"0\" shadow=\"0\">\n      <root>\n        <object label=\"\" module=\"{module}\" level=\"{level}\" id=\"0\">\n          <mxCell />\n        </object>\n        <mxCell id=\"1\" parent=\"0\" />\n{cells}      </root>\n    </mxGraphModel>\n  </diagram>\n</mxfile>\n",
         id = escape_attr(&ident(page)),
@@ -433,6 +442,50 @@ fn write(model: &Model, module: &str, level: Level, page: &str) -> String {
         module = escape_attr(module),
         level = level.name(),
     )
+}
+
+/// A relative position `f` along a side with `origin + f * size == at`
+/// exactly, so the loader puts the pin on the waypoints' line.
+fn fraction(origin: f64, size: f64, at: f64) -> f64 {
+    let f = (at - origin) / size;
+    let step = |v: f64, up: bool| {
+        if v == 0.0 {
+            return v;
+        }
+        let bits = v.to_bits();
+        f64::from_bits(if up == (v > 0.0) { bits + 1 } else { bits - 1 })
+    };
+    let (mut up, mut down) = (f, f);
+    for _ in 0..8 {
+        for c in [up, down] {
+            if origin + c * size == at {
+                return c;
+            }
+        }
+        up = step(up, true);
+        down = step(down, false);
+    }
+    f
+}
+
+/// Height of an omission note holding `label` in a note `w` wide at the
+/// viewer's 11.5-unit note font: wrapped lines of about 7 units a character.
+fn note_height(label: &str, w: f64) -> f64 {
+    let per_line = ((w - 34.0) / 7.0).floor().max(8.0) as usize;
+    let mut lines = 0usize;
+    let mut len = 0usize;
+    for word in label.split_whitespace() {
+        let n = word.chars().count();
+        if len > 0 && len + 1 + n > per_line {
+            lines += 1;
+            len = 0;
+        }
+        len += if len > 0 { 1 + n } else { n };
+    }
+    if len > 0 {
+        lines += 1;
+    }
+    ((lines.max(1) as f64 * 16.0 + 24.0) / 10.0).ceil() * 10.0
 }
 
 #[cfg(test)]
