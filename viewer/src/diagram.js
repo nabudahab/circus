@@ -172,7 +172,8 @@ export class DiagramView {
   // onPick('block', id), onPick('edge', id); onPick('value', path, where)
   // where where = { type, id } names the block or edge whose bundle the value
   // stands for when it hides other members (a "+N" badge row or tag), else
-  // undefined; onPick('finding', element, { rule }) from a finding mark.
+  // undefined; onPick('finding', element) from a finding mark, which stands
+  // for every finding on its element.
   constructor(opts) {
     this.opts = opts;
     this.page = opts.page;
@@ -716,12 +717,17 @@ export class DiagramView {
     const design = this.opts.design;
     const widthOf = (p) => { const s = design.splitPath(p); return s.module !== null ? design.widthOf(s.module, s.name) : null; };
     const items = [];
-    const findings = [...this.findings].sort((a, b) => (a.element < b.element ? -1 : a.element > b.element ? 1 : a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0));
-    findings.forEach((f) => {
-      const item = { kind: 'mark', own: f.element, finding: f, w: MARK, rows: [{ path: null }] };
-      item.candidates = this.edges.has(f.element) ? () => this.wireSpots(this.edges.get(f.element), item, true) : () => this.blockSpots(this.blocks.get(f.element).model, item, true);
+    // One mark per element, however many findings it has.
+    const marked = new Map();
+    for (const f of this.findings) {
+      if (!marked.has(f.element)) marked.set(f.element, []);
+      marked.get(f.element).push(f);
+    }
+    for (const id of [...marked.keys()].sort()) {
+      const item = { kind: 'mark', own: id, findings: marked.get(id), w: MARK, rows: [{ path: null }] };
+      item.candidates = this.edges.has(id) ? () => this.wireSpots(this.edges.get(id), item, true) : () => this.blockSpots(this.blocks.get(id).model, item, true);
       items.push(item);
-    });
+    }
     for (const [id, blk] of [...this.blocks].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       const b = blk.model;
       if (b.kind === 'module' || b.kind === 'omit') continue;
@@ -901,17 +907,19 @@ export class DiagramView {
   drawSlot(item, at, slots) {
     if (item.kind === 'mark') {
       if (!at) return;
-      const f = item.finding;
+      const id = item.own, all = item.findings, n = all.length;
       const c = [at.x + MARK / 2, at.y + MARK / 2];
-      const g = svg('g', { class: 'finding-mark', 'data-element': f.element, 'data-rule': f.rule }, this.gTag);
+      const g = svg('g', { class: 'finding-mark', 'data-element': id, 'data-count': String(n) }, this.gTag);
       svg('rect', { class: 'slot', x: at.x, y: at.y, width: MARK, height: MARK }, g);
       svg('circle', { cx: c[0], cy: c[1], r: MARK / 2 }, g);
-      svg('text', { x: c[0], y: c[1] + 0.5, text: '!' }, g);
-      g.appendChild(svg('title', { text: `${f.rule}: ${f.message}` }));
+      svg('text', { x: c[0], y: c[1] + 0.5, text: n > 1 ? String(n) : '!' }, g);
+      g.appendChild(svg('title', { text: all.map((f) => `${f.rule}: ${f.message}`).join('\n') }));
       g.setAttribute('tabindex', '0');
       g.setAttribute('role', 'button');
-      g.setAttribute('aria-label', `${f.rule} finding on ${f.element}: show it in the findings list`);
-      const go = (e) => { e.stopPropagation(); e.preventDefault(); this.opts.onPick('finding', f.element, { rule: f.rule }); };
+      g.setAttribute('aria-label', n > 1
+        ? `${n} findings on ${id} (${[...new Set(all.map((f) => f.rule))].join(', ')}): show them in the findings list`
+        : `${all[0].rule} finding on ${id}: show it in the findings list`);
+      const go = (e) => { e.stopPropagation(); e.preventDefault(); this.opts.onPick('finding', id); };
       g.addEventListener('click', go);
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
       slots.marks.push(g);

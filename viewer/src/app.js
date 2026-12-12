@@ -656,7 +656,7 @@ class App {
       else this.startTrace(id);
       return;
     }
-    if (type === 'finding') { this.gotoFindingOf(page, id, where && where.rule); return; }
+    if (type === 'finding') { this.gotoFindingsOf(page, id); return; }
     this.diagram.select(type, id);
     this.selected = { type, id };
     if (type === 'block') {
@@ -971,24 +971,32 @@ class App {
     }
   }
 
-  gotoFindingOf(page, element, rule) {
+  // Every finding on one element of a page: the element's mark stands for all.
+  gotoFindingsOf(page, element) {
     const all = this.design.check.findings || [];
-    const i = all.findIndex((f) => f.file === page.file && f.page === page.page && f.element === element && (!rule || f.rule === rule));
-    if (i >= 0) this.gotoFinding(all[i], page, i);
+    const on = all.map((f, i) => i).filter((i) => all[i].file === page.file && all[i].page === page.page && all[i].element === element);
+    if (!on.length) return;
+    this.gotoFinding(all[on[0]], page, on[0]);
+    this.markFinding(on, page);
   }
 
+  // Marks findings as current in the list: one index, several, or null for none.
   markFinding(i, page) {
     document.querySelectorAll('#findings .finding.cur').forEach((n) => { n.classList.remove('cur'); n.querySelector('.finding-go').removeAttribute('aria-current'); });
     this.selectedFinding = null;
     if (i === null || i === undefined) return;
-    const item = document.querySelector(`#findings .finding[data-index="${i}"]`);
-    if (!item) return;
-    item.classList.add('cur');
-    item.querySelector('.finding-go').setAttribute('aria-current', 'true');
-    const det = item.querySelector('details');
-    if (det) det.open = true;
-    item.scrollIntoView({ block: 'nearest' });
-    this.selectedFinding = { index: i, key: page ? pageKey(page) : null };
+    const items = [].concat(i).map((n) => document.querySelector(`#findings .finding[data-index="${n}"]`)).filter(Boolean);
+    if (!items.length) return;
+    for (const item of items) {
+      item.classList.add('cur');
+      item.querySelector('.finding-go').setAttribute('aria-current', 'true');
+      // Several stay compact, so they fit the list together.
+      const det = item.querySelector('details');
+      if (det && items.length === 1) det.open = true;
+    }
+    // The last one into view first, so the first one is always shown.
+    for (const item of [items[items.length - 1], items[0]]) item.scrollIntoView({ block: 'nearest' });
+    this.selectedFinding = { key: page ? pageKey(page) : null };
   }
 
   gotoFinding(f, page, i) {

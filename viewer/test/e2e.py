@@ -394,6 +394,29 @@ def check_trace_time(page, bug):
     return True
 
 
+def check_guards(page, bug):
+    """Each guard of the taken branch is marked in the source text at the
+    range the engine gives it, and none is listed as not located."""
+    step = current_step(page)
+    check(step["branch"], f"{bug}: the last step has no guards to mark")
+    check(page.locator("#source-body .src-guards").count() == 0, f"{bug}: guards listed outside the text")
+    text = page.evaluate("(f) => window.circus.design.graph.files[f]", step["source"]["file"]).split("\n")
+    for b in step["branch"]:
+        g = b["source"]
+        check(g["line"] == g["end_line"], f"{bug}: guard {b['expr']} spans lines; extend this check")
+        want = text[g["line"] - 1][g["column"] - 1:g["end_column"] - 1]
+        line = page.locator("#source-body .src-line").nth(g["line"] - 1)
+        side = "taken" if b["taken"] else "not-taken"
+        check(want.replace(" ", "") in line.locator(f".in-guard.{side}").evaluate_all("ns => ns.map((n) => n.textContent.trim()).join('')"), f"{bug}: {want!r} is not marked {side} on line {g['line']}")
+        check(any(b["expr"] in c for c in line.locator(".chip").all_inner_texts()), f"{bug}: no chip for {b['expr']} on line {g['line']}")
+    # Without a range from the engine the guard is listed, not dropped.
+    page.evaluate("""() => { const a = window.circus, s = structuredClone(a.current().step);
+      s.branch = [{ expr: 'not_in_the_text', value: '0x1', taken: true }];
+      a.sourcePanel.render(s, null, a.wave.timescale); }""")
+    check(page.locator("#source-body .src-guards li").count() == 1, f"{bug}: a guard without a range is dropped")
+    page.evaluate("window.circus.sourcePanel.render(window.circus.current().step, (p, t) => window.circus.engine.values(p, t), window.circus.wave.timescale)")
+
+
 def trace_bug(br, clean, bug, expect):
     """(d) Trace gpio_out back to the seeded line, choosing inputs that differ from the clean run."""
     page = br.open(bug)
@@ -436,6 +459,7 @@ def trace_bug(br, clean, bug, expect):
         check("reset" in hit.get_attribute("class"), f"{bug}: the highlighted line is not marked as the reset branch")
         check(hit.locator(".chip.reset").inner_text() == "reset branch", f"{bug}: no reset branch chip on the line")
         check(page.locator("#trace-body .tr-head.is-reset .chip.reset").count() == 1, f"{bug}: trace panel does not mark the reset branch")
+    check_guards(page, bug)
     # Every inline value names its own sample.
     for a in page.locator("#source-body .src-line.hit .ann").all():
         prov = a.get_attribute("data-prov") or ""
@@ -793,8 +817,24 @@ def test_spectrum_findings(br):
     check(n >= 1, "cdc-bridge-bypassed: no findings")
     first = page.locator("#findings .finding").first
     check(first.is_visible(), "cdc-bridge-bypassed: first finding not visible")
+    # An element with several findings has one mark that counts them all.
+    per = {}
+    for f in page.evaluate("window.circus.design.check.findings"):
+        if f["element"]:
+            per[f["element"]] = per.get(f["element"], 0) + 1
+    many = [e for e, k in per.items() if k > 1]
+    check(many, "cdc-bridge-bypassed: no element has several findings")
+    for el, k in sorted(per.items()):
+        mark = page.locator(f'svg.diagram g.finding-mark[data-element="{el}"]')
+        check(mark.count() == 1, f"cdc-bridge-bypassed: {mark.count()} marks on {el}")
+        check(mark.locator("text").text_content() == (str(k) if k > 1 else "!"), f"cdc-bridge-bypassed: the mark on {el} does not count its {k} findings")
+        check(mark.locator("title").text_content().count("\n") == k - 1, f"cdc-bridge-bypassed: the mark on {el} does not name its {k} findings")
+        mark.click()
+        cur = page.locator("#findings .finding.cur")
+        check(cur.count() == k and set(cur.evaluate_all("ns => ns.map((n) => n.dataset.element)")) == {el}, f"cdc-bridge-bypassed: the mark on {el} selected {cur.count()} findings, want {k}")
+        check(cur.first.is_visible(), f"cdc-bridge-bypassed: {el}'s first finding is not shown")
     page.close()
-    print(f"ok   spectrum findings: not checked and not applicable collapsed and grouped; {n} findings listed")
+    print(f"ok   spectrum findings: not checked and not applicable collapsed and grouped; {n} findings listed; one mark per element, {', '.join(f'{per[e]} on {e}' for e in sorted(many))}")
 
 
 SPECTRUM_BUGS = {

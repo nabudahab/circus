@@ -443,6 +443,8 @@ button.val:hover:not(:disabled) { background: var(--ink); box-shadow: 0 0 0 2px 
 .src-line.taken .ln { box-shadow: inset 3px 0 0 var(--ok); }
 .src-line.not-taken .ln { box-shadow: inset 3px 0 0 var(--rule-strong); }
 .in-span { background: color-mix(in srgb, var(--hue-trace) 30%, transparent); border-radius: 2px; }
+.in-guard { text-decoration: underline 2px; text-underline-offset: 3px; text-decoration-color: var(--muted); }
+.in-guard.taken { text-decoration-color: var(--ok); }
 .tk-kw { color: var(--link); font-weight: 600; }
 .tk-num { color: var(--hue-reset); }
 .tk-comment { color: var(--muted); font-style: italic; }

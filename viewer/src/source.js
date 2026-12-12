@@ -41,6 +41,13 @@ function spanOf(src) {
   return { line: src.line, col, endLine: src.end_line || src.line, endCol: endCol || null };
 }
 
+// The columns of a guard's range on line n, or null without columns.
+function guardCols(b, n) {
+  const s = b.source && spanOf(b.source);
+  if (!s) return null;
+  return { from: n === s.line ? s.col - 1 : 0, to: n === s.endLine && s.endCol ? s.endCol - 1 : Infinity, taken: b.taken };
+}
+
 export class SourcePanel {
   constructor(host, design) {
     this.host = host;
@@ -94,13 +101,16 @@ export class SourcePanel {
       if (hit && step.load && step.load.reset) cls.push('reset');
       if (mark) cls.push(mark.taken ? 'taken' : 'not-taken');
       const cols = span && hit ? { from: n === span.line ? span.col - 1 : 0, to: n === span.endLine && span.endCol ? span.endCol - 1 : Infinity } : null;
+      const guards = mark ? mark.items.map((b) => guardCols(b, n)).filter(Boolean) : [];
       const row = html('div', { class: cls.join(' ') }, [
         html('span', { class: 'ln', text: String(n) }),
-        html('span', { class: 'code' }, this.codeSpans(line, hit ? ann : null, cols)),
+        html('span', { class: 'code' }, this.codeSpans(line, hit ? ann : null, cols, guards)),
       ]);
       if (hit && step.load && step.load.reset) row.appendChild(html('span', { class: 'chip reset', text: 'reset branch' }));
       if (mark) {
         for (const b of mark.items) {
+          // A guard over several lines has its chip on the last one.
+          if (b.source && n !== (b.source.end_line || b.source.line)) continue;
           row.appendChild(html('span', { class: 'chip ' + (b.taken ? 'taken' : 'not-taken'), title: `${b.expr} = ${b.value}`, text: `${b.taken ? 'taken' : 'not taken'}: ${b.expr} = ${formatValue(b.value)}` }));
         }
       }
@@ -108,7 +118,9 @@ export class SourcePanel {
       if (n === first) target = row;
     });
     this.host.appendChild(pre);
-    const unplaced = (step.branch || []).filter((b) => ![...marks.values()].some((m) => m.items.includes(b)));
+    // Only a guard without a range from the engine can be missing in the text.
+    const placed = new Set([...marks.values()].flatMap((m) => m.items));
+    const unplaced = (step.branch || []).filter((b) => !placed.has(b));
     if (unplaced.length) {
       this.host.appendChild(html('p', { class: 'small muted src-guards-head', text: 'Guards not located in the text:' }));
       this.host.appendChild(html('ul', { class: 'src-guards' }, unplaced.map((b) => html('li', {}, [
@@ -155,11 +167,13 @@ export class SourcePanel {
     return out;
   }
 
-  // cols: { from, to } marks the exact span the engine reported.
-  codeSpans(line, ann, cols) {
+  // cols: { from, to } marks the exact span the engine reported; guards:
+  // [{ from, to, taken }] the conditions of the taken branch.
+  codeSpans(line, ann, cols, guards = []) {
     return tokens(line).flatMap((tk) => {
-      const inSpan = cols && tk.at + tk.s.length > cols.from && tk.at < cols.to && tk.t !== 'comment';
-      const span = html('span', { class: 'tk-' + tk.t + (inSpan ? ' in-span' : '') }, tk.s);
+      const within = (c) => c && tk.at + tk.s.length > c.from && tk.at < c.to && tk.t !== 'comment';
+      const guard = guards.find(within);
+      const span = html('span', { class: 'tk-' + tk.t + (within(cols) ? ' in-span' : '') + (guard ? ' in-guard ' + (guard.taken ? 'taken' : 'not-taken') : '') }, tk.s);
       if (!ann || tk.t !== 'id' || !ann.has(tk.s)) return [span];
       const a = ann.get(tk.s);
       const cls = valueClass(a.value);
@@ -169,7 +183,8 @@ export class SourcePanel {
   }
 
   // Lines that hold each branch guard: line -> marks. A guard with a source
-  // line from the engine goes there; else search upward from the step's line.
+  // range from the engine goes exactly there; only one without a range (an
+  // older graph) is searched for, upward from the step's line.
   branchMarks(step, lines, line) {
     const marks = new Map();
     const put = (n, b) => {
@@ -183,7 +198,10 @@ export class SourcePanel {
     let from = line;
     // Outermost guard first in `branch`; search upward from the innermost.
     for (const b of [...(step.branch || [])].reverse()) {
-      if (b.source && b.source.file === step.source.file && b.source.line) { put(b.source.line, b); continue; }
+      if (b.source && b.source.file === step.source.file) {
+        for (let n = b.source.line; n <= (b.source.end_line || b.source.line); n++) put(n, b);
+        continue;
+      }
       const want = norm(b.expr);
       for (let n = from; n >= floor; n--) {
         const code = norm(lines[n - 1].replace(/\/\/.*$/, ''));
