@@ -351,28 +351,37 @@ fn undrawn_paths(net: &ModNet, page: &Page, st: &PageState, sink: &mut Sink) {
 }
 
 /// Counts where a polyline crosses the bar's centre line: (forward, backward).
+/// A crossing goes from one side to the other and meets the centre line
+/// within the bar, at a point or along a stretch; a line that touches the
+/// centre and turns back, or ends there, does not cross.
 fn crossings(points: &[[f64; 2]], bar: &Block) -> (usize, usize) {
     let vertical = bar.h >= bar.w;
+    let (lo, hi, centre) = if vertical { (bar.y, bar.y + bar.h, bar.x + bar.w / 2.0) } else { (bar.x, bar.x + bar.w, bar.y + bar.h / 2.0) };
     let (mut fwd, mut back) = (0, 0);
-    for w in points.windows(2) {
-        let (p, q) = (w[0], w[1]);
-        let (a, b, lo, hi, c, pa, qa) = if vertical {
-            (p[0], q[0], bar.y, bar.y + bar.h, bar.x + bar.w / 2.0, p[1], q[1])
-        } else {
-            (p[1], q[1], bar.x, bar.x + bar.w, bar.y + bar.h / 2.0, p[0], q[0])
-        };
-        if (a - c) * (b - c) >= 0.0 {
+    // The last point off the centre, and where the line has met the centre since.
+    let mut last: Option<[f64; 2]> = None;
+    let mut contact: Option<[f64; 2]> = None;
+    for p in points {
+        // (distance past the centre, position along the bar)
+        let q = if vertical { [p[0] - centre, p[1]] } else { [p[1] - centre, p[0]] };
+        if q[0].abs() < 1e-6 {
+            contact = Some(contact.map_or([q[1], q[1]], |c| [c[0].min(q[1]), c[1].max(q[1])]));
             continue;
         }
-        let at = pa + (qa - pa) * (c - a) / (b - a);
-        if at < lo || at > hi {
-            continue;
+        if let Some(l) = last.filter(|l| l[0] * q[0] < 0.0) {
+            let met = contact.unwrap_or_else(|| {
+                let at = l[1] - (q[1] - l[1]) * l[0] / (q[0] - l[0]);
+                [at, at]
+            });
+            if met[1] >= lo && met[0] <= hi {
+                if q[0] > 0.0 {
+                    fwd += 1;
+                } else {
+                    back += 1;
+                }
+            }
         }
-        if b > a {
-            fwd += 1;
-        } else {
-            back += 1;
-        }
+        (last, contact) = (Some(q), None);
     }
     (fwd, back)
 }
@@ -581,5 +590,29 @@ pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_crosses_a_bar_from_one_side_to_the_other() {
+        // Centre x = 110, y from 0 to 400.
+        let bar = crate::check::fixture::block("bar", Kind::Bar, "q", 100.0, 0.0);
+        let count = |pts: &[[f64; 2]]| crossings(pts, &bar);
+        assert_eq!(count(&[[0.0, 20.0], [200.0, 20.0]]), (1, 0));
+        assert_eq!(count(&[[200.0, 20.0], [0.0, 20.0]]), (0, 1));
+        // Along the centre for a stretch, or through a waypoint on it.
+        assert_eq!(count(&[[0.0, 20.0], [110.0, 20.0], [110.0, 60.0], [200.0, 60.0]]), (1, 0));
+        assert_eq!(count(&[[0.0, 20.0], [110.0, 20.0], [200.0, 20.0]]), (1, 0));
+        assert_eq!(count(&[[200.0, 20.0], [110.0, 20.0], [110.0, 60.0], [0.0, 60.0]]), (0, 1));
+        // Touched and left on the same side, or ended on.
+        assert_eq!(count(&[[0.0, 20.0], [110.0, 20.0], [110.0, 60.0], [0.0, 60.0]]), (0, 0));
+        assert_eq!(count(&[[0.0, 20.0], [110.0, 20.0]]), (0, 0));
+        // Round the end of the bar, also along its centre line.
+        assert_eq!(count(&[[0.0, 450.0], [200.0, 450.0]]), (0, 0));
+        assert_eq!(count(&[[0.0, 450.0], [110.0, 450.0], [110.0, 500.0], [200.0, 500.0]]), (0, 0));
     }
 }
