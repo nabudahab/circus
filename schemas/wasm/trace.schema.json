@@ -5,6 +5,17 @@
         "expr": {
           "type": "string"
         },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The guard's text in the RTL: the condition, the `case` item, or the\n`case` selector when no earlier item matched."
+        },
         "taken": {
           "description": "The side of the condition the assignment sits on (`false`: the else side).",
           "type": "boolean"

@@ -129,6 +129,12 @@ A small expression tree the tracer can evaluate on waveform values.
 { "op": "opaque", "text": "foo(a, b)", "sources": ["a", "b"] }
 ```
 
+`bits` counts from the signal's least significant bit, whatever range it
+declares: `x[5]` of `logic [7:4] x` is `[1, 1]`. A constant element or slice
+of a packed array is its bit range (`g[1]` of `logic [1:0][2:0] g` is
+`[5, 3]`); an element at a variable index is a `concat` of one `index` per
+bit.
+
 Ops: `not` (logical), `bnot`, `neg`, `and`, `or` (logical), `band`, `bor`,
 `bxor`, `eq`, `ne`, `ceq` and `cne` (`===`, `!==`: x and z compare as values),
 `lt`, `le`, `gt`, `ge`, `add`, `sub`, `mul`, `shl`, `shr`,
@@ -355,7 +361,7 @@ concatenations in another order are not connected (a width difference is
 the `width` rule's). A port wired to anything but signals, slices and
 concatenations is a value of its own and connects to nothing. Two signals
 are one net only through `assign a = b;` with no select, no condition and
-the same declared width. Bit indices are the declared ones.
+the same declared width. Bit indices count from the least significant bit.
 
 Coverage (`undrawn`) spans every page of a module at one level: a register
 or instance drawn on any of them counts. A module-wide finding is reported on

@@ -67,4 +67,23 @@ module basic (
   assign g_bit = grid[1][2];
   assign g_var = grid[0][sel];
   assign g_rowvar = grid[sel[0]];
+
+  // Ranges that do not end at 0, or ascend: bits count from the lowest bit.
+  logic [7:4] off;
+  logic [0:3] asc;
+  logic [2:0][1:0] pairs;
+  logic off_bit, asc_bit;
+  logic [1:0] off_hi;
+  logic [3:0] two_pairs;
+  assign off = a;
+  assign asc = b;
+  assign pairs = d[5:0];
+  assign off_bit = off[5];
+  assign off_hi = off[7:6];
+  assign asc_bit = asc[0];
+  assign two_pairs = pairs[2:1];
+
+  // A packed register file: a variable element is written and read.
+  logic [3:0][7:0] rf;
+  always_ff @(posedge clk) if (en) rf[sel] <= d;
 endmodule

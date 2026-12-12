@@ -111,6 +111,17 @@
         "expr": {
           "$ref": "#/$defs/Expr"
         },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The guard's text: an `if` or `?:` condition, a `case` item's\nexpressions, or the `case` selector when no earlier item matched."
+        },
         "taken": {
           "description": "True when the assignment sits on the side where `expr` holds.",
           "type": "boolean"

@@ -1240,7 +1240,7 @@ impl<'a> Cx<'a> {
                         (Some(a), Some(b)) => self.range_between(a, b),
                         _ => None,
                     };
-                    let matches: Vec<Expr> = arr(item, "expressions")
+                    let matches: Vec<Expr> = exprs
                         .iter()
                         .map(|x| {
                             let item_e = self.at_pos(self.expr(x, scope), pos);
@@ -1389,7 +1389,7 @@ impl<'a> Cx<'a> {
             for op in arr(lhs_s, "operands") {
                 if let Some((target, bits, extra)) = self.target(op, scope) {
                     let mut srcs = sources_of([&rhs_e]);
-                    srcs.extend(extra);
+                    srcs.extend(extra.unwrap_or_default());
                     srcs.sort();
                     srcs.dedup();
                     out.push(raw(target, bits, opaque(whole.clone(), srcs)));
@@ -1398,33 +1398,29 @@ impl<'a> Cx<'a> {
             return;
         }
         let Some((target, bits, extra)) = self.target(lhs_s, scope) else { return };
-        let rhs_e = if extra.is_empty() {
-            rhs_e
-        } else {
-            let mut srcs = sources_of([&rhs_e]);
-            srcs.extend(extra);
-            srcs.sort();
-            srcs.dedup();
-            opaque(text.clone().unwrap_or_default(), srcs)
+        let rhs_e = match extra {
+            None => rhs_e,
+            Some(extra) => {
+                let mut srcs = sources_of([&rhs_e]);
+                srcs.extend(extra);
+                srcs.sort();
+                srcs.dedup();
+                opaque(text.clone().unwrap_or_default(), srcs)
+            }
         };
         out.push(raw(target, bits, rhs_e));
     }
 
-    /// The written signal, its bits, and signals a dynamic index reads.
-    fn target(&self, lhs: &J, scope: &Scope) -> Option<(String, Option<[u32; 2]>, Vec<String>)> {
-        match self.expr(lhs, scope) {
-            Expr::Sig { sig, bits } => Some((sig, bits, vec![])),
-            Expr::Op { op: Op::Index, args } => match args.as_slice() {
-                [Expr::Sig { sig, bits: None }, idx] => Some((sig.clone(), None, sources_of([idx]))),
-                _ => None,
-            },
-            Expr::Opaque { sources, .. } => {
-                // Dynamic part-select or similar: the base signal.
-                let base = self.base_signal(lhs, scope)?;
-                Some((base, None, sources))
-            }
-            _ => None,
+    /// The written signal, its bits and, for a target selected by a variable
+    /// index (`rf[rd]`), the signals that select it: the bits written are
+    /// then unknown and the whole signal is the target.
+    #[allow(clippy::type_complexity)]
+    fn target(&self, lhs: &J, scope: &Scope) -> Option<(String, Option<[u32; 2]>, Option<Vec<String>>)> {
+        if let Expr::Sig { sig, bits } = self.expr(lhs, scope) {
+            return Some((sig, bits, None));
         }
+        let by: Vec<Expr> = selectors(lhs).into_iter().map(|x| self.expr(x, scope)).collect();
+        Some((self.base_signal(lhs, scope)?, None, Some(sources_of(&by))))
     }
 
     fn base_signal(&self, e: &J, scope: &Scope) -> Option<String> {
@@ -1676,20 +1672,28 @@ impl<'a> Cx<'a> {
             return self.opaque_of(n, scope);
         };
         let base = self.expr_at(v, scope, depth);
-        let unpacked = s(v, "type").is_some_and(|t| self.resolve_type(t).contains('$'));
+        let unpacked = s(v, "type").is_some_and(|t| self.resolve_type(t).contains("$["));
         let idx = self.expr_at(sel, scope, depth);
         if let (Expr::Sig { sig, bits }, false) = (&base, unpacked) {
-            if let Some(e) = self.packed_element(n, v, sig, *bits, &idx) {
-                return e;
-            }
-            if bits.is_none() && matches!(idx, Expr::Const { .. }) {
-                return self.opaque_of(n, scope);
-            }
+            return self.packed_element(n, v, sig, *bits, &idx).unwrap_or_else(|| self.opaque_of(n, scope));
         }
-        if matches!(base, Expr::Sig { .. }) || unpacked {
+        if unpacked {
             return bin(Op::Index, base, idx);
         }
         self.opaque_of(n, scope)
+    }
+
+    /// The outermost packed dimension `[a:b]` of `v`'s type and the width of
+    /// one element. None when they do not fit the type's width, or the bits
+    /// `base_bits` that `v` already selects.
+    fn packed_dim(&self, v: &J, base_bits: Option<[u32; 2]>) -> Option<(i64, i64, u32)> {
+        let t = s(v, "type")?;
+        let total = self.type_width(t)?;
+        // A type without dimensions (`int`, a packed struct) selects as [width-1:0].
+        let (a, b) = first_dim(&self.resolve_type(t)).unwrap_or((i64::from(total) - 1, 0));
+        let count = u32::try_from((a - b).unsigned_abs() + 1).ok()?;
+        let whole = base_bits.is_none_or(|[m, l]| m >= l && m - l + 1 == total);
+        (whole && total > 0 && total % count == 0).then_some((a, b, total / count))
     }
 
     /// One element of a packed array (`grid[1]`, `grid[1][2]`, `d[3]`),
@@ -1697,32 +1701,16 @@ impl<'a> Cx<'a> {
     /// constant index, an `index` per element bit for a variable one. None
     /// when the selected dimension or the element width is unknown.
     fn packed_element(&self, n: &J, v: &J, sig: &str, base_bits: Option<[u32; 2]>, idx: &Expr) -> Option<Expr> {
-        let w = self.type_width(s(n, "type")?)?;
-        let vt = s(v, "type")?;
-        let total = self.type_width(vt)?;
-        let (a, b) = first_dim(&self.resolve_type(vt))?;
-        let count = (a - b).unsigned_abs() as u32 + 1;
-        if w == 0 || count.checked_mul(w)? != total {
+        let (a, b, w) = self.packed_dim(v, base_bits)?;
+        if s(n, "type").and_then(|t| self.type_width(t)) != Some(w) {
             return None;
         }
-        if let Some([m, l]) = base_bits {
-            if m < l || m - l + 1 != total {
-                return None;
-            }
-        }
-        let lo = base_bits.map_or(0, |[_, l]| l);
-        // Position of element `i` counted from the least significant element.
-        let (lo_i, hi_i) = (a.min(b), a.max(b));
         if let Expr::Const { value } = idx {
             let i = parse_int(value)?;
-            if i < lo_i || i > hi_i {
-                return None;
-            }
-            let pos = (if a >= b { i - b } else { b - i }) as u32;
-            let l = lo + pos * w;
-            return Some(Expr::Sig { sig: sig.to_string(), bits: Some([l + w - 1, l]) });
+            return Some(Expr::Sig { sig: sig.to_string(), bits: Some(packed_bits((a, b, w), base_bits, i, i)?) });
         }
         let base = Expr::Sig { sig: sig.to_string(), bits: base_bits };
+        // Position of the element counted from the least significant one.
         let pos = match (a >= b, b) {
             (true, 0) => idx.clone(),
             (true, b) => bin(Op::Sub, idx.clone(), konst(b.to_string())),
@@ -1741,24 +1729,38 @@ impl<'a> Cx<'a> {
         let (Some(v), Some(l), Some(r)) = (n.get("value"), n.get("left"), n.get("right")) else {
             return self.opaque_of(n, scope);
         };
-        let Expr::Sig { sig, bits: None } = self.expr_at(v, scope, depth) else {
+        let unpacked = s(v, "type").is_some_and(|t| self.resolve_type(t).contains("$["));
+        let (Expr::Sig { sig, bits: base_bits }, false) = (self.expr_at(v, scope, depth), unpacked) else {
             return self.opaque_of(n, scope);
         };
         let ci = |x: &J| self.const_text(x).and_then(|c| parse_int(&c));
-        let (Some(a), Some(b)) = (ci(l), ci(r)) else {
+        let (Some(i), Some(j), Some(dim)) = (ci(l), ci(r), self.packed_dim(v, base_bits)) else {
             return self.opaque_of(n, scope);
         };
-        let bits = match s(n, "selectionKind").unwrap_or("Simple") {
-            "Simple" => [a, b],
-            "IndexedUp" => [a + b - 1, a],
-            "IndexedDown" => [a, a - b + 1],
+        let (i, j) = match s(n, "selectionKind").unwrap_or("Simple") {
+            "Simple" => (i, j),
+            "IndexedUp" => (i, i + j - 1),
+            "IndexedDown" => (i, i - j + 1),
             _ => return self.opaque_of(n, scope),
         };
-        if bits.iter().any(|&x| x < 0) {
-            return self.opaque_of(n, scope);
+        match packed_bits(dim, base_bits, i, j) {
+            Some(bits) => Expr::Sig { sig, bits: Some(bits) },
+            None => self.opaque_of(n, scope),
         }
-        Expr::Sig { sig, bits: Some([bits[0] as u32, bits[1] as u32]) }
     }
+}
+
+/// The bits of elements `i` to `j` (either order) of a packed dimension
+/// `[a:b]` whose elements are `w` bits wide, counted from the signal's least
+/// significant bit. None when an index is outside the dimension.
+fn packed_bits((a, b, w): (i64, i64, u32), base_bits: Option<[u32; 2]>, i: i64, j: i64) -> Option<[u32; 2]> {
+    let pos = |i: i64| {
+        let inside = (a.min(b)..=a.max(b)).contains(&i);
+        inside.then(|| (i - b).unsigned_abs() as u32)
+    };
+    let (p, q) = (pos(i)?, pos(j)?);
+    let lo = base_bits.map_or(0, |[_, l]| l);
+    Some([lo + p.max(q) * w + w - 1, lo + p.min(q) * w])
 }
 
 fn empty_module(source: Option<Source>) -> Module {
@@ -1901,17 +1903,12 @@ fn after_braces(t: &str) -> Option<&str> {
 }
 
 /// The first (outermost) packed dimension of a type string:
-/// `logic[1:0][2:0]` gives (1, 0). None for a struct, an enum, a typedef
-/// name or a type without dimensions.
+/// `logic[1:0][2:0]` gives (1, 0), `pkg::t[3:0]` gives (3, 0). None for a
+/// type without dimensions after its name.
 fn first_dim(t: &str) -> Option<(i64, i64)> {
-    let t = t.replace(" signed", "").replace(" unsigned", "");
-    let base_len = t.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(t.len());
-    let (base, dims) = t.split_at(base_len);
-    if !matches!(base, "logic" | "bit" | "reg" | "wire" | "tri" | "wand" | "wor" | "uwire") {
-        return None;
-    }
-    let (inner, _) = dims.trim().strip_prefix('[')?.split_once(']')?;
-    let (a, b) = inner.split_once(':')?;
+    let named = t.rfind('}').map_or(t, |i| &t[i + 1..]);
+    let dims = &named[named.find('[')?..];
+    let (a, b) = dims[1..].split_once(']')?.0.split_once(':')?;
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
 }
 
@@ -1942,7 +1939,15 @@ mod tests {
         assert_eq!(first_dim("logic[1:0][2:0]"), Some((1, 0)));
         assert_eq!(first_dim("logic signed[0:3]"), Some((0, 3)));
         assert_eq!(first_dim("logic"), None);
-        assert_eq!(first_dim("pkg::t[3:0]"), None);
+        assert_eq!(first_dim("pkg::t[3:0]"), Some((3, 0)));
+        assert_eq!(first_dim("int"), None);
+        assert_eq!(first_dim("struct packed{logic[3:0] tag;logic ok;}s$1"), None);
+        // [7:4]: bit 5 is the second from the bottom; [0:3]: bit 0 is the top one.
+        assert_eq!(packed_bits((7, 4, 1), None, 5, 5), Some([1, 1]));
+        assert_eq!(packed_bits((0, 3, 1), None, 0, 1), Some([3, 2]));
+        assert_eq!(packed_bits((1, 0, 3), None, 1, 1), Some([5, 3]));
+        assert_eq!(packed_bits((2, 0, 1), Some([5, 3]), 2, 2), Some([5, 5]));
+        assert_eq!(packed_bits((3, 0, 1), None, 4, 4), None);
         let (f, rest) = struct_fields("{logic[3:0] tag;logic ok;}misc_pkg::s$1").unwrap();
         assert_eq!(f, vec![("logic[3:0]".into(), "tag".into()), ("logic".into(), "ok".into())]);
         assert_eq!(rest, "misc_pkg::s$1");

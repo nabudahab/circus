@@ -21,7 +21,7 @@
 //! note; the tracer still follows its drivers.
 
 use crate::eval::{self, Bit, Env, Value};
-use crate::graph::{AssignKind, Assignment, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Register, ResetKind};
+use crate::graph::{AssignKind, Assignment, Condition, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Register, ResetKind};
 use crate::waves::{ScopeChoice, Waves};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -128,6 +128,10 @@ pub struct BranchStep {
     pub value: String,
     /// The side of the condition the assignment sits on (`false`: the else side).
     pub taken: bool,
+    /// The guard's text in the RTL: the condition, the `case` item, or the
+    /// `case` selector when no earlier item matched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -516,6 +520,7 @@ fn branch(a: &Assignment, env: &mut ModEnv) -> Vec<BranchStep> {
                 Err(_) => "not evaluated".into(),
             },
             taken: c.taken,
+            source: source_ref(&c.source),
         })
         .collect()
 }
@@ -1007,26 +1012,24 @@ impl<'a, 'g> Tracer<'a, 'g> {
 
     /// The conditions of a register's assignments at an edge where none applied.
     fn held(&mut self, frame: &Frame<'g>, seq: &[&'g Assignment], edge_time: u64, at: Option<u64>) -> Held {
-        let mut exprs: Vec<&Expr> = Vec::new();
-        for a in seq {
-            for c in &a.conditions {
-                if !exprs.contains(&&c.expr) {
-                    exprs.push(&c.expr);
-                }
+        let mut guards: Vec<&Condition> = Vec::new();
+        for c in seq.iter().flat_map(|a| &a.conditions) {
+            if !guards.iter().any(|g| g.expr == c.expr) {
+                guards.push(c);
             }
         }
         let mut src = BTreeSet::new();
-        exprs.iter().for_each(|e| expr_signals(e, &mut src));
+        guards.iter().for_each(|c| expr_signals(&c.expr, &mut src));
         let mut env = self.env(frame, at);
-        let branch = exprs
+        let branch = guards
             .iter()
-            .map(|e| {
+            .map(|c| {
                 // `taken` only when the condition is known true: x or no data is not.
-                let (value, taken) = match eval::eval(e, &mut env) {
+                let (value, taken) = match eval::eval(&c.expr, &mut env) {
                     Ok(v) => (v.display(), v.truth() == Bit::One),
                     Err(_) => (NO_DATA.to_string(), false),
                 };
-                BranchStep { expr: eval::expr_text(e), value, taken }
+                BranchStep { expr: eval::expr_text(&c.expr), value, taken, source: source_ref(&c.source) }
             })
             .collect();
         let inputs = self.local_inputs(frame, &src, at);

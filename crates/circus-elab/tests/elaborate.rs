@@ -287,6 +287,25 @@ fn ternary_continuous_assign_and_part_selects() {
     assert_eq!(assigns(m, "g_var")[0].rhs, op(Op::Index, vec![bits("grid", 2, 0), sig("sel")]));
     let row = |k: &str| op(Op::Index, vec![sig("grid"), op(Op::Add, vec![op(Op::Mul, vec![bits("sel", 0, 0), c("3")]), c(k)])]);
     assert_eq!(assigns(m, "g_rowvar")[0].rhs, op(Op::Concat, vec![row("2"), row("1"), row("0")]));
+    // `[7:4] off`, `[0:3] asc` and a slice of two elements of `[2:0][1:0] pairs`.
+    assert_eq!(assigns(m, "off_bit")[0].rhs, bits("off", 1, 1));
+    assert_eq!(assigns(m, "off_hi")[0].rhs, bits("off", 3, 2));
+    assert_eq!(assigns(m, "asc_bit")[0].rhs, bits("asc", 3, 3));
+    assert_eq!(assigns(m, "two_pairs")[0].rhs, bits("pairs", 5, 2));
+}
+
+/// `rf[sel] <= d` writes one element of a packed array: the array is the
+/// target, loaded from the data and the index.
+#[test]
+fn packed_element_write_targets_the_array() {
+    let g = graph("basic");
+    let m = &g.modules["basic"];
+    let w = assigns(m, "rf");
+    assert_eq!(w.len(), 1);
+    assert_eq!((w[0].kind, w[0].bits), (AssignKind::Seq, None));
+    assert_eq!(w[0].sources, ["d", "en", "sel"]);
+    assert_eq!(w[0].conditions, [taken(sig("en"))]);
+    assert_eq!(m.registers.iter().find(|r| r.signal == "rf").map(|r| r.clock.as_str()), Some("clk"));
 }
 
 #[test]
