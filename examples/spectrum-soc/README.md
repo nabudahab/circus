@@ -183,20 +183,32 @@ The clean design has no findings (exit 0). `crossing` is `not checked` on
 unknown, and the bridge captures it on `io_clk`. The `not applicable` list
 names the edges a rule has nothing to compare on: those of `core` that start
 or end at a port, which the page of `soc` compares, and `gpio_out`, which
-leaves the design. On a bug copy:
+leaves the design.
+
+```text
+not checked (1):
+  diagrams/soc.drawio#soc e_gpio_in: crossing: gpio_in is an input of the design top, so its launch clock is unknown; it is captured on io_clk with no block of kind sync
+not applicable (6):
+  diagrams/core.drawio#datapath e_dmem_wait e_ex_addr e_ex_store e_ex_wdata e_rdata: crossing: no register launches a value onto the edge and captures it within one cycle in this module or its children; a module port's clocks are compared on the parent's page
+  diagrams/soc.drawio#soc e_gpio_out: crossing: no register launches a value onto the edge and captures it within one cycle in the design; what is outside the design top is not compared
+0 findings on 2 pages
+```
+
+On a bug copy:
 
 ```sh
 ./run.sh bug cdc-bridge-bypassed
 circus check out/cdc-bridge-bypassed/circus.toml
 ```
 
-`check` exits 1 when it reports a finding and 0 when it reports none
-(`tests/spectrum.rs` in `crates/circus-cli` checks this table):
+`check` exits 1 when it reports a finding and 0 when it reports none. Every
+bug copy also prints the `e_gpio_in` entry and the `not applicable` list above.
+`tests/spectrum.rs` in `crates/circus-cli` checks this table:
 
 | Bug | Findings |
 | --- | --- |
 | `forward-ex-disconnected` | `unconnected` on `e_ex_fwd_a`: `ex_result` does not reach `fwd_a`. `stage` and `crossing` list the same edge as not checked: there is no path to compare |
-| `cdc-bridge-bypassed` | 9 findings: `crossing` on `e_dmem`, `e_dec_addr` and `e_dec_hit` (values launched on `clk` reach `u_gpio` registers on `io_clk` through the bus), `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` three times on the clock omission note `n_clocks`, for `u_bridge.destination_clk`, `u_bridge.source_clk` and `u_bridge.source_n_rst` |
+| `cdc-bridge-bypassed` | 9 findings: `crossing` on `e_dmem`, `e_dec_addr` and `e_dec_hit` (values launched on `clk` reach `u_gpio` registers on `io_clk` through the bus), `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` three times on the clock omission note `n_clocks`, for `u_bridge.destination_clk`, `u_bridge.source_clk` and `u_bridge.source_n_rst`. `unconnected` lists `e_gpio_bus`, `e_io` and `e_io_rst_bridge` as not checked: one end is the missing bridge. Without the bridge, `gpio_in` is captured on `clk` |
 | `ex-reset-polarity`, `decoder-targets-swapped`, `and-or-swapped` | none: the structure matches the diagrams; these are value bugs, found by tracing |
 
 ### Trace a bug

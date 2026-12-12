@@ -142,7 +142,16 @@ reports 0 findings and exits 0, and the bug is found by tracing (below). For
 ```text
 diagrams/soc.drawio#soc e_xbar_gpio: unconnected: u_xbar.s1 does not connect to u_gpio.s: u_xbar.s1_addr is on ram_addr, u_gpio.s_addr on io_addr; ...
 diagrams/soc.drawio#soc e_xbar_ram: unconnected: u_xbar.s0 does not connect to u_ram.s: u_xbar.s0_addr is on io_addr, u_ram.s_addr on ram_addr; ...
+not checked (2):
+  diagrams/soc.drawio#soc e_xbar_gpio: crossing: u_xbar.s1 does not connect to u_gpio.s, so there is no path to compare; see the unconnected finding on this edge
+  diagrams/soc.drawio#soc e_xbar_ram: crossing: u_xbar.s0 does not connect to u_ram.s, so there is no path to compare; see the unconnected finding on this edge
+not applicable (4):
+  ...
+2 findings on 2 pages
 ```
+
+The four `missing-bypass` edges are likewise not checked for `crossing` and
+`stage`: where the RTL has no path, those rules have nothing to compare.
 
 ## Trace a bug
 
