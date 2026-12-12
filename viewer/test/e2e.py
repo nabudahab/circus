@@ -672,6 +672,153 @@ def test_bundle(br):
     print("ok   bundle: member list with values and trace buttons; unconnected edge never lit")
 
 
+def click_all_values(page, where):
+    """Click every value the diagram shows, and every Trace button of the
+    member lists that open. Each opens a trace of that signal at the time and
+    with the value it showed. Returns how many were clicked."""
+    opened = 0
+
+    def same_step(path, text, time):
+        step = current_step(page)
+        check((step["path"], step["time"]) == (path, time), f"{where}: clicked {path} {text!r} shown at {time}, opened {step['path']} at {step['time']}")
+        rec = page.evaluate("([p, t]) => window.circus.engine.values([p], t)[0]", [path, time])
+        check(text.split(" +")[0].split(" ", 1)[-1] == fmt(rec) or text.split(" +")[0] == fmt(rec), f"{where}: {path} showed {text!r}, the engine has {fmt(rec)!r} at {time}")
+        check(step["value"] == rec["value"], f"{where}: clicked {path} {text!r}, opened a step with {step['value']}")
+        check(page.evaluate("window.circus.shownTime") == time, f"{where}: the diagram left {time} for {page.evaluate('window.circus.shownTime')}")
+
+    time = page.evaluate("window.circus.shownTime")
+    slots = page.locator("svg.diagram g.badge:not(.empty):not(.unplaced):not(.v-nd), svg.diagram g.wire-value:not(.empty):not(.unplaced):not(.v-nd)")
+    for i in range(slots.count()):
+        slot = slots.nth(i)
+        path, text = slot.get_attribute("data-path"), slot.locator("text").first.text_content()
+        slot.locator("rect").first.click()
+        if page.locator("#trace-body .tr-card .members").count():
+            for k in range(page.locator("#trace-body .tr-card .members li").count()):
+                row = page.locator("#trace-body .tr-card .members li").nth(k)
+                button = row.locator("button.mem-trace")
+                title, value = button.get_attribute("title"), row.locator("button.val")
+                if "v-nd" in value.get_attribute("class"):
+                    continue
+                member, shown = title.removeprefix("Trace ").split(" at ")
+                check(int(shown) == time, f"{where}: the member list of {path} is at {shown}, the diagram at {time}")
+                text = value.inner_text()
+                button.click()
+                same_step(member, text, time)
+                opened += 1
+                # A trace may open another page or close the list: open it again.
+                if not page.locator("#trace-body .tr-card .members").count():
+                    slot.locator("rect").first.click()
+            page.click("#trace-body .tr-card .card-close")
+        else:
+            same_step(path, text, time)
+            opened += 1
+    return opened
+
+
+def test_clicked_time(br):
+    """A click on a value traces the value it shows at the time it shows it,
+    at the run cursor and while the diagram is at an earlier trace step."""
+    page = br.open("alu-op")
+    goto_cycle(page, 10)
+    run_time = page.evaluate("window.circus.time")
+    counts = []
+    for key in (SYSTEM, DATAPATH):
+        page.click(f'.page-link[data-key="{key}"]')
+        page.evaluate("window.circus.clearTrace()")
+        counts.append(click_all_values(page, f"{key} at the run cursor"))
+        check(page.evaluate("window.circus.shownTime") == run_time, "clicked time: the diagram left the run cursor")
+
+    # The review's case: wb_data shows 0x4 just before the edge at 95,000 ps,
+    # while the run cursor is at 105,000 ps, where it is 0x10.
+    page.evaluate("window.circus.clearTrace()")
+    page.click(f'.page-link[data-key="{SYSTEM}"]')
+    page.click('svg.diagram g.badge[data-path="soc.gpio_out"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    inspect_at(page, 94999)
+    check(page.evaluate("window.circus.time") == run_time, "clicked time: inspecting moved the run cursor")
+    page.click(f'.page-link[data-key="{DATAPATH}"]')
+    if page.evaluate("window.circus.shownTime") != 94999:
+        page.click("#time-note button")
+    wb = page.locator('svg.diagram [data-path="soc.u_core.wb_data"]:not(.empty):not(.unplaced)').first
+    check(wb.locator("text").first.text_content() == "0x4", f"clicked time: wb_data shows {wb.locator('text').first.text_content()!r} at 94,999 ps, want 0x4")
+    wb.locator("rect").first.click()
+    step = current_step(page)
+    check((step["path"], step["time"], int(step["value"], 16)) == ("soc.u_core.wb_data", 94999, 4), f"clicked time: wb_data 0x4 at 94999 opened {step['path']} {step['value']} at {step['time']}")
+    counts.append(click_all_values(page, f"{DATAPATH} at 94999"))
+    # Back to the run cursor with the note's button: its values are traced there.
+    page.click("#time-note button")
+    check(page.evaluate("window.circus.shownTime") == run_time, "clicked time: 'Show run cursor' did not")
+    wb.locator("rect").first.click()
+    step = current_step(page)
+    check((step["time"], int(step["value"], 16)) == (run_time, 16), f"clicked time: wb_data at the run cursor opened {step['value']} at {step['time']}")
+    page.close()
+    print(f"ok   clicked time: {counts[0]} + {counts[1]} values at the run cursor and {counts[2]} at 94,999 ps open the step they show")
+
+
+def test_tooltip_follows(br):
+    """A provenance tooltip that stays open while the run steps shows the
+    value's current record, and closes when its value goes away."""
+    page = br.open("clean")
+    goto_cycle(page, 8)
+    pop = page.locator("#prov-pop")
+    for selector in ('svg.diagram g.badge[data-path="soc.gpio_out"]', "svg.diagram g.wire-value:not(.empty)"):
+        page.focus(selector)
+        for k in ("ArrowRight", "ArrowRight", "ArrowLeft"):
+            page.keyboard.press(k)
+            check(pop.is_visible(), f"tooltip: {k} closed it")
+            want = page.evaluate("document.activeElement.dataset.prov")
+            check(pop.inner_text().strip() == want.strip(), f"tooltip: after {k} it says {pop.inner_text()!r}, the value has {want!r}")
+            now = f"{page.evaluate('window.circus.time'):,}"
+            check(now in pop.inner_text().replace("\u202f", ","), f"tooltip: after {k} it does not name the time {now}: {pop.inner_text()!r}")
+    # Another waveform ends the value it described.
+    page.set_input_files("#wave-file", str(FIXTURES / "wrong-scope.vcd"))
+    page.wait_for_function("document.querySelector('#wave-name').textContent === 'wrong-scope.vcd'")
+    check(pop.is_hidden(), f"tooltip: still open over a run without the value: {pop.inner_text()!r}")
+    page.close()
+    print("ok   tooltip: follows its value over steps in both directions, closes with it")
+
+
+def test_source_panel(br):
+    """Wrapped code keeps the selected line in view and the panel's width, and
+    a guard's value names the waveform record of what it reads."""
+    page = br.open("alu-op")
+    goto_cycle(page, 10)
+    page.click(f'.page-link[data-key="{DATAPATH}"]')
+    page.locator('svg.diagram g.badge[data-path="soc.u_core.alu_y"]').first.click()
+    page.wait_for_selector("#source-body .src-line.hit")
+    in_view = """() => {
+      const r = document.querySelector('#source-body .src-line.hit').getBoundingClientRect();
+      const b = document.querySelector('#source-body .src-code').getBoundingClientRect();
+      return r.top >= b.top - 1 && r.bottom <= b.bottom + 1;
+    }"""
+    for state in ("wrapped", "unwrapped"):
+        page.click("#source-body .src-wrap")
+        page.wait_for_timeout(50)
+        check(page.evaluate(in_view), f"source: {state}, the selected line is out of view")
+        if state == "wrapped":
+            narrow = page.evaluate("""() => {
+              const b = document.querySelector('#source-body .src-code').clientWidth;
+              return [...document.querySelectorAll('#source-body .src-line .code')].filter((c) => c.getBoundingClientRect().width < 0.7 * b).length;
+            }""")
+            check(narrow == 0, f"source: {narrow} wrapped lines use under 70% of the panel")
+    guard = page.locator("#source-body .chip.guard").first
+    guard.focus()
+    text = page.inner_text("#prov-pop")
+    check("Guard " in text and "tb_soc.dut.u_core." in text and " ps" in text, f"source: a guard's tooltip says {text!r}")
+    page.close()
+    print("ok   source: wrapping keeps the selected line and the width; guards name their signals' records")
+
+
+def test_no_wave_hint(br):
+    """Without a waveform, the hint to open one covers no part of the diagram."""
+    page = br.open("clean")
+    page.evaluate("document.body.classList.add('no-wave')")
+    hint, stage = page.locator(".wave-hint").bounding_box(), page.locator("#stage .stage").bounding_box()
+    check(hint and hint["y"] >= stage["y"] + stage["height"] - 1, f"no waveform: the hint at {hint} covers the stage {stage}")
+    page.close()
+    print("ok   no waveform: the hint lies below the diagram")
+
+
 def test_keyboard(br):
     """(B10) Space and Enter act; arrows step only on the stage or stepper and
     keep focus on the same value; "open" opens in one click; panels collapse."""
@@ -886,6 +1033,10 @@ def main():
             for bug, expect in BUGS.items():
                 steps[bug] = run(f"trace {bug}", trace_bug, br, clean, bug, expect)
             run("history", test_history, br, clean)
+            run("clicked time", test_clicked_time, br)
+            run("tooltip", test_tooltip_follows, br)
+            run("source panel", test_source_panel, br)
+            run("no-waveform hint", test_no_wave_hint, br)
         else:
             run("clock switch", test_clock_switch, br)
             run("spectrum findings", test_spectrum_findings, br)

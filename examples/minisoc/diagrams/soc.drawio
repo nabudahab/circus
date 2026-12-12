@@ -1,6 +1,6 @@
 <mxfile host="Circus example" version="24.7.17">
   <diagram name="soc" id="soc-system">
-    <mxGraphModel dx="0" dy="0" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1360" pageHeight="580" math="0" shadow="0">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="580" math="0" shadow="0">
       <root>
         <object id="0" module="soc" level="system">
           <mxCell />
@@ -41,22 +41,22 @@
         </object>
         <object id="xbar" label="xbar&#10;u_xbar&#10;dmem_addr[7] selects" kind="module" rtl="u_xbar" module="xbar">
           <mxCell style="rounded=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
-            <mxGeometry x="692" y="260" width="160" height="200" as="geometry" />
+            <mxGeometry x="708" y="260" width="160" height="200" as="geometry" />
           </mxCell>
         </object>
         <object id="ram" label="ram&#10;u_ram&#10;addr[7]=0, index[3:0]" kind="module" rtl="u_ram" module="ram">
           <mxCell style="rounded=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
-            <mxGeometry x="936" y="260" width="180" height="80" as="geometry" />
+            <mxGeometry x="968" y="260" width="180" height="80" as="geometry" />
           </mxCell>
         </object>
         <object id="gpio" label="gpio&#10;u_gpio&#10;addr[7]=1" kind="module" rtl="u_gpio" module="gpio">
           <mxCell style="rounded=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
-            <mxGeometry x="936" y="400" width="180" height="80" as="geometry" />
+            <mxGeometry x="968" y="400" width="180" height="80" as="geometry" />
           </mxCell>
         </object>
         <object id="gpio_out" label="gpio_out" kind="port" rtl="gpio_out">
           <mxCell style="shape=parallelogram;perimeter=parallelogramPerimeter;fixedSize=1;size=10;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
-            <mxGeometry x="1200" y="420" width="120" height="40" as="geometry" />
+            <mxGeometry x="1240" y="420" width="120" height="40" as="geometry" />
           </mxCell>
         </object>
         <object id="e_btn_sync" rtl="btn_async u_sync.d">
@@ -71,19 +71,23 @@
         </object>
         <object id="e_core_xbar" label="dmem" rtl="u_core.dmem u_xbar.m">
           <mxCell style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;jumpStyle=arc;jumpSize=8;endArrow=block;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;labelBackgroundColor=#ffffff;fontSize=12;" edge="1" parent="1" source="core" target="xbar">
-            <mxGeometry relative="1" as="geometry" />
+            <mxGeometry relative="1" as="geometry">
+              <mxPoint x="0" y="-12" as="offset" />
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_xbar_ram" label="s0" rtl="u_xbar.s0 u_ram.s">
           <mxCell style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;jumpStyle=arc;jumpSize=8;endArrow=block;endFill=1;exitX=1;exitY=0.2;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;labelBackgroundColor=#ffffff;fontSize=12;" edge="1" parent="1" source="xbar" target="ram">
             <mxGeometry relative="1" as="geometry">
-              </mxGeometry>
+              <mxPoint x="0" y="-12" as="offset" />
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_xbar_gpio" label="s1" rtl="u_xbar.s1 u_gpio.s">
           <mxCell style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;jumpStyle=arc;jumpSize=8;endArrow=block;endFill=1;exitX=1;exitY=0.9;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;labelBackgroundColor=#ffffff;fontSize=12;" edge="1" parent="1" source="xbar" target="gpio">
             <mxGeometry relative="1" as="geometry">
-              </mxGeometry>
+              <mxPoint x="0" y="-12" as="offset" />
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_gpio_out" rtl="u_gpio.gpio_out gpio_out">

@@ -246,7 +246,8 @@ button.collapse { position: absolute; top: 0.45rem; right: 0.35rem; z-index: 6; 
 .lg-reset { --sw: var(--hue-reset); }
 .lg-x { --sw: repeating-linear-gradient(135deg, var(--hue-x) 0 3px, transparent 3px 5px); }
 .lg-nd::before { background: none; border: 1.5px dashed var(--muted); height: 0.6rem; }
-.wave-hint { display: none; position: absolute; left: 50%; bottom: 3.2rem; transform: translateX(-50%); width: min(34rem, calc(100% - 2rem)); padding: 0.8rem 1rem; background: var(--surface); border: 1px solid var(--rule-strong); border-radius: var(--radius-l); box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); align-items: center; gap: 1rem; }
+/* Below the diagram, not over it: the hint covers nothing drawn. */
+.wave-hint { display: none; padding: 0.6rem 0.9rem; background: var(--surface); border-top: 1px solid var(--rule); align-items: center; justify-content: center; gap: 1rem; }
 .wave-hint p { margin: 0; font-size: 0.88rem; }
 body.no-wave .wave-hint { display: flex; }
 
@@ -314,6 +315,8 @@ body.no-wave .wave-hint { display: flex; }
 .trace .ln { stroke-width: max(3.4px, calc(3 * var(--px))); }
 .trace.past { opacity: 0.6; }
 .trace.past .ln { stroke-dasharray: 7 4; }
+/* A label that lies on a wire sits on a plate of the page colour, as in draw.io. */
+.label-plate { fill: var(--paper); }
 .wire-label { font-size: 11.5px; font-family: var(--font-mono); fill: var(--muted) !important; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--paper); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
 .flash { fill: none; stroke: var(--error); stroke-width: 3; }
 
@@ -324,6 +327,7 @@ body.no-wave .wave-hint { display: flex; }
 .badge.empty, .wire-value.empty, .badge.unplaced, .wire-value.unplaced { display: none; }
 .badge .slot, .wire-value .slot, .finding-mark .slot { fill: none; stroke: none; pointer-events: all; }
 .leader { stroke: var(--muted); stroke-width: max(1px, var(--px)); stroke-dasharray: 2 2; }
+.leader-dot { fill: var(--muted); }
 .badge .chip { fill: var(--ink); }
 .badge text { fill: var(--surface); font-size: 11.5px; font-family: var(--font-mono); text-anchor: middle; dominant-baseline: middle; }
 .badge.changed .chip { fill: var(--hue-lit); stroke: var(--ink); stroke-width: 1.5; }
@@ -353,6 +357,8 @@ button.val:hover:not(:disabled) { background: var(--ink); box-shadow: 0 0 0 2px 
 .val.mismatch { box-shadow: inset 0 0 0 1.5px var(--warn); outline: 1px dashed var(--warn); outline-offset: 1px; }
 .chip { display: inline-block; font-size: 0.72rem; font-weight: 650; padding: 0 0.45rem; border-radius: 999px; margin-left: 0.4rem; white-space: nowrap; }
 .chip.reset { background: color-mix(in srgb, var(--hue-reset) 20%, var(--surface)); color: var(--hue-reset); box-shadow: inset 0 0 0 1px var(--hue-reset); }
+.chip.guard { cursor: help; }
+.chip.guard:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .chip.taken { background: color-mix(in srgb, var(--ok) 15%, var(--surface)); color: var(--ok); }
 .chip.not-taken { background: var(--sunken); color: var(--muted); }
 .prov-pop { position: fixed; z-index: 60; padding: 0.4rem 0.6rem; font: 0.78rem/1.4 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); background: var(--surface); border: 1px solid var(--rule-strong); border-radius: var(--radius-s); box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); pointer-events: none; }
@@ -432,8 +438,11 @@ button.val:hover:not(:disabled) { background: var(--ink); box-shadow: 0 0 0 2px 
 .src-wrap[aria-pressed="true"] { font-weight: 650; }
 .src-code { flex: 1; min-height: 6rem; overflow: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; background: var(--sunken); border-radius: var(--radius-m); padding: 0.4rem 0; scrollbar-color: var(--rule-strong) var(--sunken); }
 .src-line { display: flex; align-items: baseline; white-space: pre; padding-right: 0.6rem; min-width: max-content; background: var(--sunken); }
-.src-code.wrap .src-line { white-space: pre-wrap; min-width: 0; }
-.src-code.wrap .src-line .code { min-width: 0; overflow-wrap: anywhere; }
+/* Wrapped, the code has the whole width beside its line number; the chips of
+   the line go below it. */
+.src-code.wrap .src-line { white-space: pre-wrap; min-width: 0; flex-wrap: wrap; }
+.src-code.wrap .src-line .code { flex: 0 0 calc(100% - 3rem); min-width: 0; overflow-wrap: anywhere; }
+.src-code.wrap .src-line .chip { margin-left: 3rem; white-space: normal; overflow-wrap: anywhere; border-radius: var(--radius-m); }
 .src-line .ln { position: sticky; left: 0; z-index: 1; flex: none; width: 3rem; padding-right: 0.7rem; text-align: right; color: var(--muted); user-select: none; background: inherit; }
 .src-line.hit { background: color-mix(in srgb, var(--hue-trace) 16%, var(--sunken)); }
 .src-line.hit .ln { box-shadow: inset 3px 0 0 var(--hue-trace); color: var(--ink); }

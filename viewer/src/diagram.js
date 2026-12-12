@@ -18,8 +18,11 @@ const ROW = TAG_H + 2;
 const MARK = 16;
 const PAD = { tag: 12, badge: 14 };
 // Clearances in page units around what an overlay must not cover.
-const CLEAR = { overlay: 2, block: 3, wire: 2.5, text: 1, head: 6, dot: 4 };
+const CLEAR = { overlay: 2, block: 3, wire: 2.5, apart: 8, text: 1, head: 6, dot: 4 };
 const OFFSETS = [4, 12, 20, 28];
+// A value further than this from its wire has a leader to it.
+const NEAR_WIRE = 12;
+const PLATE = 2;
 // Gutter search: offsets on an 8-unit grid around the anchor, nearest first.
 const REACH = 400;
 const GRID = (() => {
@@ -587,22 +590,29 @@ export class DiagramView {
     if (!this.svg.isConnected) return false;
     this.gTag.replaceChildren();
     const adv = this.measure();
+    this.drawPlates();
     const obstacles = this.obstacles();
     const placed = [];
     const items = this.items(adv);
     const slots = { tags: new Map(), badges: new Map(), marks: [], hidden: 0 };
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const grow = (r) => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); };
-    const place = (item) => {
-      let at = null;
-      for (const c of item.candidates()) {
-        if (this.free(item, c, obstacles, placed)) { at = c; break; }
+    // Beside its element before away from it on a leader; each first with room
+    // around it, so a value is nearest to its own wire and hides none.
+    const find = (item) => {
+      for (const [far, strict] of [[false, true], [false, false], [true, true], [true, false]]) {
+        for (const c of item.candidates()) if (!!c.leader === far && this.free(item, c, obstacles, placed, strict)) return c;
       }
-      if (!at && item.onFail) { item.onFail.forEach(place); return; }
+      return null;
+    };
+    const place = (item) => {
+      const at = find(item);
       if (at) {
         for (const r of this.rows(item, at)) { placed.push(r); grow(r); }
-        if (at.leader) placed.push({ leader: at.leader });
-        if (at.leader) grow({ x: Math.min(at.leader[0][0], at.leader[1][0]), y: Math.min(at.leader[0][1], at.leader[1][1]), w: Math.abs(at.leader[1][0] - at.leader[0][0]), h: Math.abs(at.leader[1][1] - at.leader[0][1]) });
+        if (at.leader) {
+          placed.push({ leader: at.leader });
+          grow({ x: Math.min(at.leader[0][0], at.leader[1][0]), y: Math.min(at.leader[0][1], at.leader[1][1]), w: Math.abs(at.leader[1][0] - at.leader[0][0]), h: Math.abs(at.leader[1][1] - at.leader[0][1]) });
+        }
       } else slots.hidden++;
       this.drawSlot(item, at, slots);
     };
@@ -645,6 +655,21 @@ export class DiagramView {
     return out;
   }
 
+  // An opaque plate of the page colour under each edge label that lies on a
+  // wire, so no wire strikes through the text. Labels stay where draw.io puts
+  // them; a label beside its wire needs no plate.
+  drawPlates() {
+    this.gLabel.querySelectorAll('.label-plate').forEach((n) => n.remove());
+    for (const t of [...this.gLabel.querySelectorAll('text')]) {
+      let b;
+      try { b = t.getBBox(); } catch (e) { continue; }
+      const r = { x: b.x - PLATE, y: b.y, w: b.width + 2 * PLATE, h: b.height };
+      const on = [...this.edges.values()].some((w) => w.pts.some((p, i) => i && segBox(w.pts[i - 1], p, r) < (w.bus ? 1.2 : 0.7)));
+      if (!on) continue;
+      this.gLabel.prepend(svg('rect', { class: 'label-plate', 'data-edge': t.dataset.edge, x: round(r.x), y: round(r.y), width: round(r.w), height: round(r.h), rx: 2 }));
+    }
+  }
+
   // What overlays must not cover: blocks, text and notes, wires, arrowheads, dots.
   obstacles() {
     const blocks = [];
@@ -654,7 +679,7 @@ export class DiagramView {
     }
     const text = [];
     const boxOf = (el) => { try { const b = el.getBBox(); return b.width || b.height ? { x: b.x, y: b.y, w: b.width, h: b.height } : null; } catch (e) { return null; } };
-    for (const el of this.svg.querySelectorAll('.decorations text, .decorations rect.note, .labels text')) {
+    for (const el of this.svg.querySelectorAll('.decorations text, .decorations rect.note, .labels rect, .labels text')) {
       if (!el.textContent.trim() && el.tagName === 'text') continue;
       const r = boxOf(el);
       if (r) text.push(r);
@@ -679,12 +704,21 @@ export class DiagramView {
     return item.rows.map((r, i) => ({ x: at.x, y: at.y + i * ROW, w: item.w, h: TAG_H, path: r.path }));
   }
 
-  free(item, at, obs, placed) {
+  // Whether an item fits at a candidate position. `strict` also keeps it off
+  // the wires of its own signal, and its leader off every other wire, leader
+  // and text.
+  free(item, at, obs, placed, strict) {
     if (at.leader) {
       // A leader crosses no overlay, no other leader's box and no block but its own.
       const [a, b] = at.leader;
       for (const p of placed) if (!p.leader && segBox(a, b, p) < CLEAR.overlay) return false;
       for (const k of obs.blocks) if (k.id !== item.own && segBox(a, b, { x: k.x + 1, y: k.y + 1, w: k.w - 2, h: k.h - 2 }) === 0) return false;
+      if (strict) {
+        const own = (s) => (item.edges ? item.edges.includes(s.edge) : item.rows.some((r) => s.paths.includes(r.path)));
+        for (const t of obs.text) if (segBox(a, b, t) < CLEAR.text) return false;
+        for (const p of placed) if (p.leader && crosses(a, b, p.leader[0], p.leader[1])) return false;
+        for (const s of obs.wires) if (!own(s) && crosses(a, b, s.a, s.b)) return false;
+      }
     }
     for (const r of this.rows(item, at)) {
       for (const p of placed) {
@@ -696,10 +730,11 @@ export class DiagramView {
         if (hits(r, b, CLEAR.block)) return false;
       }
       for (const t of obs.text) if (hits(r, t, CLEAR.text)) return false;
-      const related = (paths) => (r.path !== null && paths.includes(r.path));
+      const related = (paths) => !strict && r.path !== null && paths.includes(r.path);
       for (const s of obs.wires) {
         if (related(s.paths) || (item.kind === 'mark' && s.edge === item.own)) continue;
-        const reach = s.half + CLEAR.wire;
+        // A tag with room around it is nearer to its own wire than to any other.
+        const reach = s.half + (strict && item.edges && !item.edges.includes(s.edge) ? CLEAR.apart : CLEAR.wire);
         if (Math.max(s.a[0], s.b[0]) < r.x - reach || Math.min(s.a[0], s.b[0]) > r.x + r.w + reach || Math.max(s.a[1], s.b[1]) < r.y - reach || Math.min(s.a[1], s.b[1]) > r.y + r.h + reach) continue;
         if (segBox(s.a, s.b, r) < reach) return false;
       }
@@ -726,7 +761,7 @@ export class DiagramView {
     }
     for (const id of [...marked.keys()].sort()) {
       const item = { kind: 'mark', own: id, findings: marked.get(id), w: MARK, rows: [{ path: null }] };
-      item.candidates = this.edges.has(id) ? () => this.wireSpots(this.edges.get(id), item, true) : () => this.blockSpots(this.blocks.get(id).model, item, true);
+      item.candidates = this.edges.has(id) ? () => this.wireSpots([[this.edges.get(id), 'on'], [this.edges.get(id), 'beside']], item) : () => this.blockSpots(this.blocks.get(id).model, item, true);
       items.push(item);
     }
     for (const [id, blk] of [...this.blocks].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
@@ -741,12 +776,12 @@ export class DiagramView {
       item.candidates = () => this.blockSpots(b, item, false);
       items.push(item);
     }
-    // Tags: one per wire, or one for a group of wires of the same signal
-    // from the same block whose routes share their first stretch.
+    // Tags: one per wire, or one for a fan-out: wires of the same signal that
+    // leave the same block at the same point.
     const groups = new Map();
     for (const [id, w] of [...this.edges].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (!w.paths.from.length) continue;
-      const k = w.model.source + '\u0000' + w.net;
+      const k = [w.model.source, w.net, round(w.pts[0][0]), round(w.pts[0][1])].join('\u0000');
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(id);
     }
@@ -754,20 +789,13 @@ export class DiagramView {
       const lead = this.edges.get(ids[0]);
       const chars = valueChars(widthOf(lead.paths.from[0])) + (lead.paths.from.length > 1 ? String(lead.paths.from.length - 1).length + 2 : 0);
       const w = Math.ceil(chars * adv.tag + PAD.tag);
-      const make = (members, trunk) => {
-        const e = this.edges.get(members[0]);
-        const item = { kind: 'tag', own: members[0], edges: members, rows: [{ path: e.paths.from[0], chars }], w, adv: adv.tag };
-        item.candidates = () => this.wireSpots(trunk || e, item, false);
-        return item;
-      };
+      const item = { kind: 'tag', own: ids[0], edges: ids, rows: [{ path: lead.paths.from[0], chars }], w, adv: adv.tag };
+      // A fan-out shows its value once: on the stretch its wires share, else
+      // beside the first wire with room, else on a leader.
       const trunk = ids.length > 1 ? this.trunk(ids) : null;
-      if (trunk) {
-        // One tag on the shared trunk; when the trunk has no room, one per wire.
-        const shared = make(ids, null);
-        shared.candidates = () => this.wireSpots(trunk, shared, false, true);
-        shared.onFail = ids.map((id) => make([id], null));
-        items.push(shared);
-      } else ids.forEach((id) => items.push(make([id], null)));
+      const places = [...(trunk ? [[trunk, 'trunk']] : []), ...ids.map((id) => [this.edges.get(id), 'beside'])];
+      item.candidates = () => this.wireSpots(places, item);
+      items.push(item);
     }
     return items;
   }
@@ -799,53 +827,14 @@ export class DiagramView {
     return { pts, cum: cumulative(pts) };
   }
 
-  // Candidate positions beside a wire: near offsets before far ones; the
-  // middle and quarters of each segment (longest first) before 8-unit steps;
-  // below or right of the wire before above or left. A mark sits on the wire.
-  * wireSpots(w, item, onWire, trunkOnly) {
-    const h = item.rows.length * ROW - 2, wd = item.w;
-    const total = w.cum[w.cum.length - 1];
-    const segs = [];
-    for (let i = 1; i < w.pts.length; i++) segs.push({ i, a: w.pts[i - 1], b: w.pts[i], L: w.cum[i] - w.cum[i - 1], s0: w.cum[i - 1] });
-    segs.sort((u, v) => v.L - u.L || u.i - v.i);
-    const ends = trunkOnly ? 4 : 10;
-    const samples = (seg, coarse) => {
-      const out = [];
-      if (coarse) for (const f of [0.5, 0.25, 0.75]) out.push(f * seg.L);
-      else for (let s = 8; s < seg.L - 4; s += 8) out.push(s);
-      return out.filter((s) => (seg.s0 + s >= Math.min(ends, total / 2) || trunkOnly) && (trunkOnly || seg.s0 + s <= total - Math.min(ends, total / 2)));
-    };
-    const spot = (seg, s, off, side) => {
-      const ux = (seg.b[0] - seg.a[0]) / (seg.L || 1), uy = (seg.b[1] - seg.a[1]) / (seg.L || 1);
-      const p = [seg.a[0] + ux * s, seg.a[1] + uy * s];
-      const horiz = Math.abs(ux) >= Math.abs(uy);
-      let x, y, align;
-      if (off === null) { x = p[0] - wd / 2; y = p[1] - h / 2; align = 'middle'; }
-      else if (horiz) { x = p[0] - wd / 2; y = side ? p[1] - off - h : p[1] + off; align = 'middle'; }
-      else { x = side ? p[0] - off - wd : p[0] + off; y = p[1] - h / 2; align = side ? 'end' : 'start'; }
-      const at = { x: half(x), y: half(y), align, anchor: p };
-      if (off !== null && off > OFFSETS[OFFSETS.length - 1]) {
-        // A leader from the wire to the nearest point of the tag.
-        const q = [Math.max(at.x, Math.min(p[0], at.x + wd)), Math.max(at.y, Math.min(p[1], at.y + h))];
-        at.leader = [p, q];
-      }
-      return at;
-    };
-    if (onWire) {
-      for (const coarse of [true, false]) for (const seg of segs) for (const s of samples(seg, coarse)) yield spot(seg, s, null, 0);
-    }
-    for (const off of OFFSETS) {
-      for (const coarse of [true, false]) {
-        for (const seg of segs) {
-          if (seg.L < 1) continue;
-          for (const s of samples(seg, coarse)) { yield spot(seg, s, off, 0); yield spot(seg, s, off, 1); }
-        }
-      }
-    }
-    if (trunkOnly) return;
-    // The nearest free space, with a leader from the nearest point of the wire.
-    const seg = segs[0];
-    const mid = [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2];
+  // Candidate positions of a wire's tag or mark: those of each [wire, where]
+  // in turn, then the free space nearest to the last wire, on a leader.
+  * wireSpots(places, item) {
+    for (const [w, where] of places) yield* this.alongWire(w, item, where);
+    const w = places[places.length - 1][0];
+    let k = 1;
+    for (let i = 2; i < w.pts.length; i++) if (w.cum[i] - w.cum[i - 1] > w.cum[k] - w.cum[k - 1]) k = i;
+    const mid = [(w.pts[k - 1][0] + w.pts[k][0]) / 2, (w.pts[k - 1][1] + w.pts[k][1]) / 2];
     const nearest = (q) => {
       let best = null, d = Infinity;
       for (let i = 1; i < w.pts.length; i++) {
@@ -856,7 +845,54 @@ export class DiagramView {
       }
       return best;
     };
-    yield* this.gutter(mid, wd, h, nearest);
+    yield* this.gutter(mid, item.w, item.rows.length * ROW - 2, nearest);
+  }
+
+  // Positions along a wire: near offsets before far ones; the middle and
+  // quarters of each segment (longest first) before 8-unit steps; below or
+  // right of the wire before above or left. where: 'on' the wire (a mark),
+  // 'beside' it clear of its ends, or 'trunk', beside a stretch of it.
+  * alongWire(w, item, where) {
+    const h = item.rows.length * ROW - 2, wd = item.w;
+    const total = w.cum[w.cum.length - 1];
+    const segs = [];
+    for (let i = 1; i < w.pts.length; i++) segs.push({ i, a: w.pts[i - 1], b: w.pts[i], L: w.cum[i] - w.cum[i - 1], s0: w.cum[i - 1] });
+    segs.sort((u, v) => v.L - u.L || u.i - v.i);
+    const trunk = where === 'trunk', ends = trunk ? 4 : 10;
+    const samples = (seg, coarse) => {
+      const out = [];
+      if (coarse) for (const f of [0.5, 0.25, 0.75]) out.push(f * seg.L);
+      else for (let s = 8; s < seg.L - 4; s += 8) out.push(s);
+      return out.filter((s) => trunk || (seg.s0 + s >= Math.min(ends, total / 2) && seg.s0 + s <= total - Math.min(ends, total / 2)));
+    };
+    const spot = (seg, s, off, side) => {
+      const ux = (seg.b[0] - seg.a[0]) / (seg.L || 1), uy = (seg.b[1] - seg.a[1]) / (seg.L || 1);
+      const p = [seg.a[0] + ux * s, seg.a[1] + uy * s];
+      const horiz = Math.abs(ux) >= Math.abs(uy);
+      let x, y, align;
+      if (off === null) { x = p[0] - wd / 2; y = p[1] - h / 2; align = 'middle'; }
+      else if (horiz) { x = p[0] - wd / 2; y = side ? p[1] - off - h : p[1] + off; align = 'middle'; }
+      else { x = side ? p[0] - off - wd : p[0] + off; y = p[1] - h / 2; align = side ? 'end' : 'start'; }
+      const at = { x: half(x), y: half(y), align, anchor: p };
+      if (off !== null && off > NEAR_WIRE) {
+        // A leader from the wire to the nearest point of the tag.
+        const q = [Math.max(at.x, Math.min(p[0], at.x + wd)), Math.max(at.y, Math.min(p[1], at.y + h))];
+        at.leader = [p, q];
+      }
+      return at;
+    };
+    if (where === 'on') {
+      for (const coarse of [true, false]) for (const seg of segs) for (const s of samples(seg, coarse)) yield spot(seg, s, null, 0);
+      return;
+    }
+    for (const off of OFFSETS) {
+      for (const coarse of [true, false]) {
+        for (const seg of segs) {
+          if (seg.L < 1) continue;
+          for (const s of samples(seg, coarse)) { yield spot(seg, s, off, 0); yield spot(seg, s, off, 1); }
+        }
+      }
+    }
   }
 
   // Positions on a grid around `center`, nearest first, each with a leader
@@ -941,6 +977,7 @@ export class DiagramView {
       // A slot that hides members of its bundle opens the member list.
       const hides = item.kind === 'badge' ? i === item.rows.length - 1 && item.more > 0 : this.edges.get(item.own).paths.from.length > 1;
       const where = hides ? { type: item.kind === 'badge' ? 'block' : 'edge', id: item.own } : undefined;
+      if (at && at.leader && i === 0) svg('circle', { class: 'leader-dot', cx: round(at.leader[0][0]), cy: round(at.leader[0][1]), r: 2.2 }, g);
       const pick = (e) => { e.stopPropagation(); this.opts.onPick('value', g.dataset.path, where); };
       g.addEventListener('click', pick);
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e); } });

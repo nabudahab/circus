@@ -12,6 +12,10 @@ places:
   overlay/shape    no overlay lies on a block (a finding mark may touch its own)
   overlay/wire     no overlay covers a wire that does not carry its signal
   overlay/label    no overlay covers an edge label, a note or a page text
+  label/wire       no wire strikes through an edge label: a label on a wire
+                   has an opaque plate of the page colour between the two
+  leader           a value away from its wire or block has a leader, which
+                   crosses no other leader, edge label or unrelated wire
   wire end         every wire ends on the outline drawn for its block
   extent           every text, overlay, shape and wire lies inside the viewBox
   click            the point at an overlay's centre hits that overlay, and a
@@ -53,7 +57,7 @@ RUNS = {
 }
 CYCLES = (0, 3, 8, 21)
 
-VIEWER = ("overlay/overlay", "overlay/shape", "overlay/wire", "overlay/label", "wire end", "extent", "click")
+VIEWER = ("overlay/overlay", "overlay/shape", "overlay/wire", "overlay/label", "label/wire", "leader", "wire end", "extent", "click")
 AUTHORED = ("block/block", "wire through block", "bar crossing", "authored wire end", "label")
 # Authored problems the example pages must not have.
 AUTHORED_FAIL = ("block/block", "wire through block", "authored wire end")
@@ -192,6 +196,31 @@ GEOMETRY = r"""() => {
     }
   }
 
+  // Labels against the wires under them.
+  const opaque = (el) => { const c = getComputedStyle(el); return Number(c.opacity) === 1 && /^rgb\(|^color\([^/]*\)$/.test(c.fill) && !/, 0\)$/.test(c.fill); };
+  const plates = [...svg.querySelectorAll('rect.label-plate')].filter((p) => shown(p) && opaque(p)).map(box);
+  for (const l of labels) {
+    const ink = shrink(l.r, 1);
+    if (plates.some((p) => p.x <= ink.x && p.y <= ink.y && p.x + p.w >= ink.x + ink.w && p.y + p.h >= ink.y + ink.h)) continue;
+    for (const [id, w] of wires) if (w.pts.some((p, k) => k && segBox(w.pts[k - 1], p, ink) < w.half)) add(viewer, 'label/wire', `"${l.text}" ${name(l.r)} is struck through by wire ${id}`);
+  }
+
+  // Leaders, and values that need one.
+  const leads = [];
+  for (const o of overlays) {
+    const n = o.g.querySelector('line.leader');
+    if (n) leads.push({ o, a: [+n.getAttribute('x1'), +n.getAttribute('y1')], b: [+n.getAttribute('x2'), +n.getAttribute('y2')] });
+    else if (o.kind === 'tag') {
+      const near = [...wires].filter(([id]) => carries(id, o.path)).map(([, w]) => Math.min(...w.pts.map((p, k) => (k ? segBox(w.pts[k - 1], p, o.r) : Infinity))));
+      if (!near.length || Math.min(...near) > 13) add(viewer, 'leader', `${o.key} ${name(o.r)} is ${r1(Math.min(...near))} from its wire and has no leader`);
+    }
+  }
+  for (const [i, l] of leads.entries()) {
+    for (const m of leads.slice(i + 1)) if (cross(l.a, l.b, m.a, m.b)) add(viewer, 'leader', `the leaders of ${l.o.key} and ${m.o.key} cross`);
+    for (const t of labels) if (segBox(l.a, l.b, shrink(t.r, 1)) === 0) add(viewer, 'leader', `the leader of ${l.o.key} crosses "${t.text}"`);
+    for (const [id, w] of wires) if (!carries(id, l.o.path) && w.pts.some((p, k) => k && cross(l.a, l.b, w.pts[k - 1], p))) add(viewer, 'leader', `the leader of ${l.o.key} crosses wire ${id}`);
+  }
+
   // Wire ends against the drawn outline.
   for (const e of page.edges || []) {
     const w = wires.get(e.id);
@@ -272,7 +301,7 @@ GEOMETRY = r"""() => {
 
   const signature = overlays.map((o) => `${o.key} ${name(o.r)}`).concat([`extent ${name(extent)}`]);
   const hidden = svg.querySelectorAll('g.wire-value.unplaced, g.badge.unplaced').length;
-  return { viewer, authored, signature, unseen, overlays: overlays.length, hidden };
+  return { viewer, authored, signature, unseen, overlays: overlays.length, hidden, leaders: leads.length };
 }"""
 
 # Mistakes to reintroduce in the drawn page, each with the check it must trip.
@@ -303,6 +332,28 @@ MUTATIONS = {
       const l = svg.querySelector('text.wire-label') || svg.querySelector('.decorations text');
       const s = l.getBBox(), r = g.querySelector('rect').getBBox();
       g.setAttribute('transform', `translate(${s.x + s.width / 2 - r.x - r.width / 2} ${s.y + s.height / 2 - r.y - r.height / 2})`);
+    }""",
+    "label/wire": """() => {
+      const svg = document.querySelector('svg.diagram');
+      svg.querySelectorAll('.label-plate').forEach((n) => n.remove());
+      const w = [...svg.querySelectorAll('.wires g.wire path.hit')][0], l = svg.querySelector('text.wire-label');
+      const p = w.getPointAtLength(w.getTotalLength() / 2), r = l.getBBox();
+      l.setAttribute('transform', `translate(${p.x - r.x - r.width / 2} ${p.y - r.y - r.height / 2})`);
+    }""",
+    "leader": """() => {
+      const svg = document.querySelector('svg.diagram');
+      const g = [...svg.querySelectorAll('g.wire-value')].find((t) => getComputedStyle(t).display !== 'none' && !t.querySelector('.leader'));
+      const r = g.querySelector('rect').getBBox(), l = svg.querySelector('text.wire-label').getBBox();
+      const n = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      n.setAttribute('class', 'leader');
+      for (const [k, v] of Object.entries({ x1: r.x, y1: r.y, x2: l.x + l.width / 2, y2: l.y + l.height / 2 })) n.setAttribute(k, v);
+      g.append(n);
+    }""",
+    "leader: a value away from its wire": """() => {
+      const svg = document.querySelector('svg.diagram');
+      const g = [...svg.querySelectorAll('g.wire-value')].find((t) => getComputedStyle(t).display !== 'none' && !t.querySelector('.leader'));
+      const r = g.querySelector('rect').getBBox(), v = svg.viewBox.baseVal;
+      g.setAttribute('transform', `translate(${v.x - 40 - r.x - r.width} ${v.y - 40 - r.y})`);
     }""",
     "wire end": r"""() => {
       // Move the source end of the first wire 8 units off its outline. When
@@ -442,13 +493,14 @@ class Tally:
         self.samples = {}
 
     def add(self, where, key, g):
-        p = self.pages.setdefault(key, {"viewer": {}, "authored": {}, "hidden": 0})
+        p = self.pages.setdefault(key, {"viewer": {}, "authored": {}, "hidden": 0, "leaders": 0})
         for side in ("viewer", "authored"):
             for cat, msgs in g[side].items():
                 p[side][cat] = max(p[side].get(cat, 0), len(msgs))
                 if side == "viewer":
                     self.samples.setdefault((key, cat), f"{where}: {msgs[0]}")
         p["hidden"] = max(p["hidden"], g["hidden"])
+        p["leaders"] = max(p["leaders"], g["leaders"])
         for cat, msgs in g["viewer"].items():
             self.failures.append(f"{where}: {cat}: {len(msgs)}: " + "; ".join(msgs[:4]))
         for cat in AUTHORED_FAIL:
@@ -616,7 +668,7 @@ def main():
     for key, p in sorted(tally.pages.items()):
         v = ", ".join(f"{c} {p['viewer'].get(c, 0)}" for c in VIEWER)
         a = ", ".join(f"{c} {p['authored'].get(c, 0)}" for c in AUTHORED)
-        print(f"{example} {key}\n  viewer-created: {v}; values only in the inspector: {p['hidden']}\n  authored: {a}")
+        print(f"{example} {key}\n  viewer-created: {v}; values only in the inspector: {p['hidden']}; values on a leader: {p['leaders']}\n  authored: {a}")
     for (key, cat), sample in sorted(tally.samples.items()):
         print(f"  e.g. {key} {cat}: {sample}")
     if tally.failures and not report:

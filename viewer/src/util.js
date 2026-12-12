@@ -134,25 +134,40 @@ export function valueChip(value, width, prov, extra) {
 }
 
 // One shared popover shows the provenance of the focused or clicked chip.
-let pop = null;
+// It always shows its anchor's current text: refreshProvenance() follows the
+// anchor when a new frame rewrites it, and closes it when the anchor is gone.
+let pop = null, anchor = null;
+export function refreshProvenance() {
+  if (!anchor) return;
+  if (anchor.isConnected && anchor.dataset.prov && anchor.getClientRects().length) showProvenance(anchor);
+  else hideProvenance();
+}
+function hideProvenance() {
+  if (anchor) anchor.removeAttribute('aria-describedby');
+  anchor = null;
+  pop.hidden = true;
+}
+function showProvenance(el) {
+  if (!el.dataset.prov) { hideProvenance(); return; }
+  if (anchor && anchor !== el) anchor.removeAttribute('aria-describedby');
+  anchor = el;
+  pop.textContent = el.dataset.prov;
+  pop.hidden = false;
+  const r = el.getBoundingClientRect();
+  const w = Math.min(420, window.innerWidth - 16);
+  pop.style.maxWidth = w + 'px';
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+  pop.style.left = left + 'px';
+  const below = r.bottom + 6;
+  pop.style.top = below + 'px';
+  const h = pop.getBoundingClientRect().height;
+  if (below + h > window.innerHeight - 8) pop.style.top = Math.max(8, r.top - h - 6) + 'px';
+  el.setAttribute('aria-describedby', 'prov-pop');
+}
 export function installProvenance(root) {
   pop = html('div', { class: 'prov-pop', role: 'tooltip', id: 'prov-pop', hidden: true });
   document.body.appendChild(pop);
-  const show = (el) => {
-    pop.textContent = el.dataset.prov;
-    pop.hidden = false;
-    const r = el.getBoundingClientRect();
-    const w = Math.min(420, window.innerWidth - 16);
-    pop.style.maxWidth = w + 'px';
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
-    pop.style.left = left + 'px';
-    const below = r.bottom + 6;
-    pop.style.top = below + 'px';
-    const h = pop.getBoundingClientRect().height;
-    if (below + h > window.innerHeight - 8) pop.style.top = Math.max(8, r.top - h - 6) + 'px';
-    el.setAttribute('aria-describedby', 'prov-pop');
-  };
-  const hide = () => { pop.hidden = true; };
+  const show = showProvenance, hide = hideProvenance;
   root.addEventListener('focusin', (e) => { const el = e.target.closest && e.target.closest('[data-prov]'); if (el) show(el); else hide(); });
   root.addEventListener('focusout', (e) => { if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest('[data-prov]')) hide(); });
   root.addEventListener('mouseover', (e) => { const el = e.target.closest && e.target.closest('[data-prov]'); if (el) show(el); });
