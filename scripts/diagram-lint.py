@@ -24,7 +24,8 @@ three value rows a block shows above or below itself. Side by side, 40 units
 hold two wire lanes; whether a value also fits there is tagroom's question,
 which an 84-unit gap (a whole 32-bit tag on every wire) answered by spreading
 the page until no value could be read. Wires of one signal from one block show
-the same value, so one spot shows it; the view places the others by a leader.
+the same value, so one spot is enough; the view shows the value once for wires
+that leave the block at the same point.
 viewer/test/layout.py checks the placement itself: no value may be left
 without a place.
 

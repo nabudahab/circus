@@ -69,7 +69,7 @@ fn clean_example_has_no_findings() {
         .filter(|n| n["rule"] == "crossing")
         .flat_map(|n| n["elements"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()))
         .collect();
-    assert_eq!(not_applicable, ["e_dmem_wait", "e_ex_addr", "e_rdata", "e_gpio_in", "e_gpio_out"], "{v:#}");
+    assert_eq!(not_applicable, ["e_dmem_wait", "e_ex_addr", "e_ex_store", "e_ex_wdata", "e_rdata", "e_gpio_in", "e_gpio_out"], "{v:#}");
 }
 
 #[test]

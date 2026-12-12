@@ -144,7 +144,15 @@ the bars, in the stage that uses the output: IMEM in ID, just after the IF/ID
 bar, and the ALU in EX, just after the ID/EX bar. Circus finds the register in
 the RTL, inside the instance that drives the output, so an edge into the block
 may cross the bar (the operands from ID) or stay within the stage (`mem_wait`,
-which holds the ALU's result register, comes from EX).
+which holds the ALU's result register, comes from EX). A note beside each of
+the two blocks says so on the page.
+
+The memory request leaves EX: `ex_valid`, `ex_load`, `ex_store` and
+`ex_store_data` come from the ID/EX register, the address from the ALU. The
+request block drives `mem_wait` with `dmem_valid` and `dmem_ready`. At the end
+of WB, `wb_load` selects the result, and `wb_valid` with `wb_wen` enables the
+register file's write. A wire that crosses an unrelated one hops over it; a
+dot marks a branch.
 
 ### Bundle naming
 
