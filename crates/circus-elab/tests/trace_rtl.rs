@@ -329,3 +329,54 @@ endmodule
     let s = step(&g, &mut w, "q", 2);
     assert_eq!((s.unresolved, s.assignment.is_some()), (None, true));
 }
+
+/// A nested `?:` on elements of a packed array (the forwarding mux of
+/// `examples/spectrum-soc`): the step names the arm the select picks, and is
+/// ambiguous only while the select is x.
+#[test]
+fn nested_mux_on_packed_elements_names_the_taken_arm() {
+    let g = elaborate(
+        "packed_mux",
+        "module t (input logic [1:0][2:0] g, input logic [3:0] a, b, c, output logic [3:0] y);
+  assign y = g[0][0] ? a : g[0][1] ? b : c;
+endmodule
+",
+    );
+    let mut w = vcd(
+        &[("g", 6), ("a", 4), ("b", 4), ("c", 4), ("y", 4)],
+        &[
+            (0, "g", "010001"),
+            (0, "a", "0001"),
+            (0, "b", "0010"),
+            (0, "c", "0011"),
+            (0, "y", "0001"),
+            (10, "g", "001010"),
+            (10, "y", "0010"),
+            (20, "g", "011100"),
+            (20, "y", "0011"),
+            (30, "g", "00000x"),
+            (30, "y", "00xx"),
+            (40, "g", "0000x1"),
+            (40, "y", "0001"),
+        ],
+    );
+    let guards = |s: &TraceStep| s.branch.iter().map(|b| (b.expr.clone(), b.value.clone(), b.taken)).collect::<Vec<_>>();
+    let arms = |s: &TraceStep| input_names(s).into_iter().filter(|n| *n != "g").map(String::from).collect::<Vec<_>>();
+    for (t, arm, want) in [
+        (5, "a", vec![("g[0][0]", "0x1", true)]),
+        (15, "b", vec![("g[0][0]", "0x0", false), ("g[0][1]", "0x1", true)]),
+        (25, "c", vec![("g[0][0]", "0x0", false), ("g[0][1]", "0x0", false)]),
+        // g[0][1] is x but g[0][0] decides.
+        (45, "a", vec![("g[0][0]", "0x1", true)]),
+    ] {
+        let s = step(&g, &mut w, "y", t);
+        assert_eq!((s.unresolved, arms(&s)), (None, vec![arm.to_string()]), "{t}: {s:#?}");
+        let want: Vec<_> = want.into_iter().map(|(e, v, k)| (e.to_string(), v.to_string(), k)).collect();
+        assert_eq!(guards(&s), want, "{t}");
+        assert!(s.notes.is_empty(), "{t}: {:?}", s.notes);
+    }
+    let s = step(&g, &mut w, "y", 35);
+    assert_eq!(s.unresolved, Some(Unresolved::Ambiguous), "{s:#?}");
+    assert_eq!(s.assignment, None);
+    assert!(s.notes.iter().any(|n| n.contains("condition `g[0][0]` is x")), "{:?}", s.notes);
+}

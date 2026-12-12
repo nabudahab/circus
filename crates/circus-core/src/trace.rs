@@ -21,10 +21,12 @@
 //! note; the tracer still follows its drivers.
 
 use crate::eval::{self, Bit, Env, Value};
-use crate::graph::{AssignKind, Assignment, Condition, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Register, ResetKind};
+use crate::graph::{
+    AssignKind, Assignment, Condition, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Op, Register, ResetKind, Source,
+};
 use crate::waves::{ScopeChoice, Waves};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How many clock edges a register trace scans back for its load.
 pub const EDGE_SCAN_LIMIT: usize = 100_000;
@@ -296,6 +298,8 @@ struct ModEnv<'a, 'g> {
     /// Waveform name of the instance.
     prefix: String,
     module: &'g Module,
+    /// Source text by file, for the text of guards.
+    files: &'g BTreeMap<String, String>,
     /// `None` means "before time 0": nothing is recorded.
     time: Option<u64>,
 }
@@ -327,6 +331,37 @@ enum Choice<'g> {
     NoneApplies,
 }
 
+/// The text of a guard: as written in the RTL (`fwd_grant[0][1]`), or its
+/// expression where the RTL has no such text, as for a `case` item
+/// (`sel === 2'd0`), a guard the elaborator rewrote, or a graph without
+/// guard sources.
+fn guard_text(c: &Condition, files: &BTreeMap<String, String>) -> String {
+    fn generated(e: &Expr) -> bool {
+        match e {
+            Expr::Opaque { .. } | Expr::Op { op: Op::Ceq, .. } => true,
+            Expr::Op { op: Op::Or, args } => args.iter().any(generated),
+            _ => false,
+        }
+    }
+    let written = c.source.as_ref().filter(|_| !generated(&c.expr)).and_then(|s| source_text(s, files));
+    written.filter(|t| !t.is_empty()).unwrap_or_else(|| eval::expr_text(&c.expr))
+}
+
+/// The text of a source range with columns, its white space collapsed.
+fn source_text(s: &Source, files: &BTreeMap<String, String>) -> Option<String> {
+    let first = s.line.checked_sub(1)? as usize;
+    let rows = s.end_line?.checked_sub(s.line)? as usize + 1;
+    let (from, to) = (s.column?.checked_sub(1)? as usize, s.end_column?.checked_sub(1)? as usize);
+    let mut out = String::new();
+    for (i, l) in files.get(&s.file)?.lines().skip(first).take(rows).enumerate() {
+        let start = if i == 0 { from } else { 0 };
+        let end = if i + 1 == rows { to } else { l.len() };
+        out.push_str(l.get(start..end)?);
+        out.push(' ');
+    }
+    Some(out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// `Ok(true)` when every condition holds, `Ok(false)` when one fails,
 /// `Err(reason)` when none fails but one is undecided.
 fn applies(a: &Assignment, env: &mut ModEnv) -> Result<bool, String> {
@@ -337,10 +372,10 @@ fn applies(a: &Assignment, env: &mut ModEnv) -> Result<bool, String> {
             Ok(Bit::Zero) if c.taken => return Ok(false),
             Ok(Bit::One | Bit::Zero) => {}
             Ok(_) => {
-                undecided.get_or_insert_with(|| format!("condition `{}` is x", eval::expr_text(&c.expr)));
+                undecided.get_or_insert_with(|| format!("condition `{}` is x", guard_text(c, env.files)));
             }
             Err(e) => {
-                undecided.get_or_insert_with(|| format!("condition `{}` not evaluated: {e}", eval::expr_text(&c.expr)));
+                undecided.get_or_insert_with(|| format!("condition `{}` not evaluated: {e}", guard_text(c, env.files)));
             }
         }
     }
@@ -496,9 +531,9 @@ fn choose_parts<'g>(groups: &[Vec<&'g Assignment>], env: &mut ModEnv, notes: &mu
 /// The drivers of one signal in one module.
 struct Drivers<'g> {
     /// Combinational assignments by process.
-    comb: std::collections::BTreeMap<Option<u32>, Vec<&'g Assignment>>,
+    comb: BTreeMap<Option<u32>, Vec<&'g Assignment>>,
     /// Clocked assignments by process.
-    seq: std::collections::BTreeMap<Option<u32>, Vec<&'g Assignment>>,
+    seq: BTreeMap<Option<u32>, Vec<&'g Assignment>>,
     /// Child instances whose output ports drive the signal, with the connection.
     children: Vec<(&'g Instance, &'g crate::graph::Connection)>,
 }
@@ -513,7 +548,7 @@ fn branch(a: &Assignment, env: &mut ModEnv) -> Vec<BranchStep> {
     a.conditions
         .iter()
         .map(|c| BranchStep {
-            expr: eval::expr_text(&c.expr),
+            expr: guard_text(c, env.files),
             value: match eval::eval(&c.expr, env) {
                 Ok(v) => v.display(),
                 Err(e) if e.starts_with("no data") => NO_DATA.into(),
@@ -540,7 +575,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
 
     fn env<'b>(&'b mut self, frame: &Frame<'g>, time: Option<u64>) -> ModEnv<'b, 'g> {
         let prefix = waveform_name(self.scope, &self.graph.top, &frame.path);
-        ModEnv { waves: &mut *self.waves, prefix, module: frame.module, time }
+        ModEnv { waves: &mut *self.waves, prefix, module: frame.module, files: &self.graph.files, time }
     }
 
     /// Values of design paths at `time` (`None`: before time 0).
@@ -1029,7 +1064,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
                     Ok(v) => (v.display(), v.truth() == Bit::One),
                     Err(_) => (NO_DATA.to_string(), false),
                 };
-                BranchStep { expr: eval::expr_text(&c.expr), value, taken, source: source_ref(&c.source) }
+                BranchStep { expr: guard_text(c, env.files), value, taken, source: source_ref(&c.source) }
             })
             .collect();
         let inputs = self.local_inputs(frame, &src, at);

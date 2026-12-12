@@ -19,7 +19,7 @@ CIRCUS_WRITE_SCHEMAS=1 cargo test -p circus-wasm schemas
 and commit them with the version bump, the fixtures and this file.
 
 Version 2 of every contract (this file) adds, to version 1: source columns,
-processes, `?:` arms, connection ranges and `ceq`/`cne` in the graph; block
+processes, `?:` arms, guard and connection ranges and `ceq`/`cne` in the graph; block
 outlines, edge styles and label positions in the diagram model;
 `not_applicable` in the check report; and in the WebAssembly API the value
 provenance fields, `changes`, and the trace step's `span`, `unresolved` and
@@ -60,7 +60,7 @@ Written by `circus-elab` (native only). Read by everything else.
           "kind": "seq",
           "reset": false,
           "sources": ["pc_plus4"],
-          "conditions": [ { "expr": <Expr>, "taken": true } ],
+          "conditions": [ { "expr": <Expr>, "taken": true, "source": {...} } ],
           "rhs": <Expr>,
           "source": { "file": "rtl/core.sv", "line": 40, "end_line": 40, "column": 7, "end_column": 24 },
           "text": "pc_q <= pc_plus4;",
@@ -97,7 +97,10 @@ Written by `circus-elab` (native only). Read by everything else.
   A `case` item becomes a `ceq` (`===`) condition between the case
   expression and the item (several items → `or`, nested two at a time),
   preceded by a `taken: false` condition on the `or` of every earlier item:
-  the first matching item wins. `reset: true` marks the reset branch of a
+  the first matching item wins. A condition's `source` (left out when
+  unknown) is the range of the guard's text: the `if` or `?:` condition, the
+  matching `case` item's expressions, or the `case` selector when no earlier
+  item matched; a loop's is its line, without columns. `reset: true` marks the reset branch of a
   register: the side of the block's top `if` that loads only constants, or,
   when both or neither do, the side the test selects at the reset's active
   level. An async reset's `active` level comes from its sensitivity edge
@@ -460,7 +463,8 @@ width, then by how many of the top's ports, signals and instances it holds.
   "element": "comb",            // comb | register | input | port | constant | unknown
   "module": "core", "instance": "soc.u_core",
   "assignment": "core#7",
-  "branch": [ { "expr": "stall", "value": "0x0", "taken": false } ],
+  "branch": [ { "expr": "stall", "value": "0x0", "taken": false,
+                "source": { "file": "rtl/core.sv", "line": 30, "end_line": 30, "column": 9, "end_column": 14 } } ],
   "source": { "file": "rtl/core.sv", "line": 31 },
   "inputs": [ { "path": "soc.u_core.pc_q", "time": 1200, "value": "0x14" } ],
   "load": { "edge_time": 1100, "enable": "0x1", "reset": false },
@@ -478,6 +482,10 @@ width, then by how many of the top's ports, signals and instances it holds.
   the graph. `span` (left out when absent) is the exact range the step
   stands for when narrower than `source`: the selected side of a `?:`, or a
   port connection.
+- `branch[].expr` is the guard as the RTL writes it, or `selector === item`
+  for a `case` item, which the RTL writes as the item alone. `source` (left
+  out when the graph has none) is the condition's `source` in the graph.
+  `held.branch` entries carry both the same way.
 - The tracer never invents a single cause. `unresolved` (left out when the
   step names one assignment) says why it names none, and `candidates` lists
   every candidate, sorted, each with `assignment` or `driver` (a child

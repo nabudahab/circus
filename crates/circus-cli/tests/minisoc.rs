@@ -111,6 +111,12 @@ fn alu_op_trace_reaches_the_alu_line() {
     // The patched line in the bug's copy sits where the clean SUB line is.
     let src = last.source.as_ref().unwrap();
     assert_eq!((src.file.as_str(), src.line), ("rtl/core.sv", line_of("minisoc", "rtl/core.sv", "OP_SUB:  alu_y")));
+    // Both guards name their text: the selector, where no earlier item
+    // matched, and the `OP_SUB` item itself.
+    let case = line_of("minisoc", "rtl/core.sv", "OP_ADD:  alu_y") - 1;
+    let at: Vec<_> = last.branch.iter().map(|b| (b.taken, b.source.as_ref().unwrap())).collect();
+    assert_eq!(at.iter().map(|(t, s)| (*t, s.line)).collect::<Vec<_>>(), [(false, case), (true, src.line)], "{last:#?}");
+    assert_eq!(at[1].1.end_column.unwrap() - at[1].1.column.unwrap(), "OP_SUB".len() as u32);
 }
 
 #[test]

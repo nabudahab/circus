@@ -105,6 +105,18 @@ fn structural_bugs_are_findings() {
 fn forward_ex_trace_reaches_the_forwarding_mux() {
     let steps = trace_bug("forward-ex-disconnected", "soc.gpio_out");
     ends_at(&steps, "soc.u_core.fwd_a", Element::Comb, "rtl/core.sv", "fwd_a =");
+    // The select `fwd_grant[0][1]` is known, so the step names the arm it
+    // picks (the register file value) and marks the select in the text.
+    let last = steps.last().unwrap();
+    assert_eq!((last.unresolved, last.candidates.len()), (None, 0), "{last:#?}");
+    assert!(last.assignment.is_some(), "{last:#?}");
+    assert_eq!(last.inputs.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["soc.u_core.fwd_grant", "soc.u_core.rs1_val"]);
+    let guards: Vec<_> = last.branch.iter().map(|b| (b.expr.as_str(), b.value.as_str(), b.taken)).collect();
+    assert_eq!(guards, [("fwd_grant[0][1]", "0x0", false)]);
+    let line = "    assign fwd_a = fwd_grant[0][1] ? wb_result : rs1_val;";
+    let (at, span) = (last.branch[0].source.as_ref().unwrap(), last.span.as_ref().unwrap());
+    let cut = |s: &circus_core::trace::SourceRef| &line[s.column.unwrap() as usize - 1..s.end_column.unwrap() as usize - 1];
+    assert_eq!((at.line, cut(at), cut(span)), (last.source.as_ref().unwrap().line, "fwd_grant[0][1]", "rs1_val"));
 }
 
 #[test]
