@@ -526,6 +526,15 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                             inst.source.as_ref(),
                         );
                     }
+                } else {
+                    sink.not_checked(
+                        &b.id,
+                        Rule::Module,
+                        format!(
+                            "{} has no module data, so nothing says which module {name} should be; the RTL has {declared}",
+                            sink.name(&b.id)
+                        ),
+                    );
                 }
                 cov.drawn.entry(name.clone()).or_insert((pi, b.id.clone()));
                 sink.bindings.blocks.insert(
@@ -570,24 +579,30 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
     for o in &page.omissions {
         let mut names = Vec::new();
         for name in &o.rtl {
-            let res: Result<(), String> = if let Some((i, rest)) = name.split_once('.') {
-                match sc.m.instance(i) {
-                    None => Err(format!("{} has no instance {i}", sc.module)),
-                    Some(inst) => sc.unit(&Owner::Inst(i.into(), inst.module.clone()), rest).map(|u| {
-                        for p in &u.ports {
-                            cov.omitted_ports.insert((i.to_string(), p.port.clone()));
-                        }
-                    }),
-                }
-            } else if sc.m.instance(name).is_some() {
+            // An instance name may hold dots itself (`g.u`, in a generate
+            // block): the whole name first, then the longest instance in front.
+            let inst = name.match_indices('.').rev().find_map(|(at, _)| Some((sc.m.instance(&name[..at])?, &name[at + 1..])));
+            let res: Result<(), String> = if sc.m.instance(name).is_some() {
                 cov.omitted_instances.insert(name.clone());
                 Ok(())
+            } else if let Some((inst, rest)) = inst {
+                sc.unit(&Owner::Inst(inst.name.clone(), inst.module.clone()), rest).map(|u| {
+                    for p in &u.ports {
+                        cov.omitted_ports.insert((inst.name.clone(), p.port.clone()));
+                    }
+                })
             } else {
-                sc.unit(&Owner::Page, name).map(|u| {
+                // A port or bundle of the page module; an interface port's
+                // members hold a dot too (`bus.valid`).
+                let found = sc.unit(&Owner::Page, name).map(|u| {
                     for p in &u.ports {
                         cov.omitted_nets.extend(p.nets.iter().cloned());
                     }
-                })
+                });
+                match name.split_once('.') {
+                    Some((i, _)) => found.map_err(|_| format!("{} has no instance {i}", sc.module)),
+                    None => found,
+                }
             };
             match res {
                 Ok(()) => names.push(name.clone()),

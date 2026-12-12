@@ -85,7 +85,8 @@ The page has four blocks:
 
 An edge is a connector glued at both ends to blocks. Its `rtl` names the
 source signal and the destination signal; leave it out when each block binds
-one signal, as on `e_next` below. At register level an edge holds when the
+one signal, as on `e_next` below. Such an edge always means that pair: if
+the RTL does not connect it, `check` reports `unconnected`. At register level an edge holds when the
 source reaches the destination within one clock cycle.
 
 | Edge | From | To | `rtl` |

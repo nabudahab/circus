@@ -349,7 +349,7 @@ fn register_model(ctx: &Ctx, module: &str, m: &Module) -> Model {
             module: None,
             side: None,
         };
-        let bound = Bound { signals: outs, inputs: ins, instances: [inst.name.clone()].into_iter().collect() };
+        let bound = Bound { signals: outs, inputs: ins, instances: [inst.name.clone()].into_iter().collect(), port: false };
         push(b, bound, &mut blocks, &mut st);
     }
     st.assign_owners();

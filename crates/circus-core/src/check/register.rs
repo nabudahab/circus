@@ -17,6 +17,8 @@ pub(crate) struct Bound {
     /// Nets feeding bound instances' inputs.
     pub inputs: BTreeSet<String>,
     pub instances: BTreeSet<String>,
+    /// A block of kind `port`.
+    pub port: bool,
 }
 
 /// Resolves one `rtl` name. Ports only for `port` blocks.
@@ -89,6 +91,8 @@ pub(crate) struct PageState {
     pub input_owner: BTreeMap<String, String>,
     pub omitted: BTreeSet<String>,
     pub omitted_patterns: Vec<String>,
+    /// Omitted instances, by name or by pattern.
+    pub omitted_instances: BTreeSet<String>,
 }
 
 impl PageState {
@@ -128,7 +132,7 @@ fn bind_blocks(ctx: &Ctx, m: &Module, net: &ModNet, module: &str, sink: &mut Sin
             continue;
         }
         let ports_only = b.kind == Kind::Port;
-        let mut bound = Bound::default();
+        let mut bound = Bound { port: ports_only, ..Default::default() };
         let mut ok = true;
         for name in &b.rtl {
             match resolve(m, net, module, name, ports_only) {
@@ -173,6 +177,7 @@ fn bind_blocks(ctx: &Ctx, m: &Module, net: &ModNet, module: &str, sink: &mut Sin
                     for i in insts {
                         let (outs, _) = instance_nets(ctx, m, &i);
                         st.omitted.extend(outs);
+                        st.omitted_instances.insert(i.clone());
                         names.push(i);
                     }
                 }
@@ -288,50 +293,104 @@ fn bind_edges<'p>(net: &ModNet, page: &'p Page, st: &PageState, sink: &mut Sink)
     out
 }
 
+/// The drawn signals `s` reaches within one cycle through signals that are
+/// neither drawn nor omitted.
+fn reached(net: &ModNet, s: &str, drawn: &dyn Fn(&str) -> bool, omitted: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if omitted(s) {
+        return out;
+    }
+    let mut seen: BTreeSet<&str> = [s].into_iter().collect();
+    let mut queue: VecDeque<&str> = [s].into_iter().collect();
+    while let Some(v) = queue.pop_front() {
+        let loads = net.seq.get(v).into_iter().flatten();
+        out.extend(loads.filter(|r| !omitted(r) && drawn(r)).cloned());
+        for t in net.comb.get(v).into_iter().flatten() {
+            if !seen.insert(t) || omitted(t) {
+                continue;
+            }
+            if drawn(t) {
+                out.push(t.clone());
+            } else {
+                queue.push_back(t);
+            }
+        }
+    }
+    out
+}
+
 /// Direct paths between blocks, through unbound, unomitted signals only:
 /// (source block, target block) to the first (source signal, target signal) found.
 pub(crate) fn direct_paths(net: &ModNet, st: &PageState) -> BTreeMap<(String, String), (String, String)> {
-    let owner = |s: &str| st.owner.get(s).or_else(|| st.input_owner.get(s)).map(String::as_str);
+    let owner = |s: &str| st.owner.get(s).or_else(|| st.input_owner.get(s));
     let mut found: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
     for (a, bound) in &st.blocks {
         for s in &bound.signals {
-            if st.is_omitted(s) {
-                continue;
-            }
-            let mut seen: BTreeSet<String> = BTreeSet::new();
-            let mut queue = VecDeque::new();
-            seen.insert(s.clone());
-            queue.push_back(s.clone());
-            let record = |b: &str, t: &str, found: &mut BTreeMap<(String, String), (String, String)>| {
-                if b != a {
-                    found.entry((a.clone(), b.to_string())).or_insert_with(|| (s.clone(), t.to_string()));
-                }
-            };
-            while let Some(v) = queue.pop_front() {
-                if let Some(regs) = net.seq.get(&v) {
-                    for r in regs {
-                        if st.is_omitted(r) {
-                            continue;
-                        }
-                        if let Some(b) = owner(r) {
-                            record(b, r, &mut found);
-                        }
-                    }
-                }
-                let Some(next) = net.comb.get(&v) else { continue };
-                for t in next {
-                    if !seen.insert(t.clone()) || st.is_omitted(t) {
-                        continue;
-                    }
-                    match owner(t) {
-                        Some(b) => record(b, t, &mut found),
-                        None => queue.push_back(t.clone()),
-                    }
-                }
+            for t in reached(net, s, &|t| owner(t).is_some(), &|t| st.is_omitted(t)) {
+                let Some(b) = owner(&t).filter(|b| *b != a) else { continue };
+                found.entry((a.clone(), b.clone())).or_insert_with(|| (s.clone(), t));
             }
         }
     }
     found
+}
+
+/// Coverage over every register page of the module: each instance is drawn
+/// or omitted, and the paths between signals that no page draws together,
+/// which no page can show, are listed as not checked.
+fn undrawn_across_pages(ctx: &Ctx, module: &str, net: &ModNet, states: &[PageState], first: &mut Sink) {
+    let m = &ctx.graph.modules[module];
+    for inst in &m.instances {
+        let (outs, _) = instance_nets(ctx, m, &inst.name);
+        // Drawn by name, or by a block that stands for a value it drives; a
+        // port block stands for the port only.
+        let drawn = states.iter().any(|st| {
+            st.omitted_instances.contains(&inst.name)
+                || outs.iter().any(|s| st.is_omitted(s))
+                || st.blocks.values().any(|b| b.instances.contains(&inst.name) || (!b.port && !b.signals.is_disjoint(&outs)))
+        });
+        if !drawn {
+            first.finding(
+                "",
+                Rule::Undrawn,
+                format!(
+                    "instance {} (module {}) is neither drawn nor omitted on any register page of {module}: no block names it or a signal it drives",
+                    inst.name,
+                    ctx.graph.definition(&inst.module)
+                ),
+                vec![inst.name.clone()],
+                inst.source.as_ref(),
+            );
+        }
+    }
+    let on = |s: &str| -> BTreeSet<usize> {
+        let drawn = |st: &PageState| st.owner.contains_key(s) || st.input_owner.contains_key(s);
+        states.iter().enumerate().filter(|(_, st)| drawn(st)).map(|(i, _)| i).collect()
+    };
+    let sources: BTreeSet<&String> = states.iter().flat_map(|st| st.owner.keys()).collect();
+    let mut apart: BTreeSet<String> = BTreeSet::new();
+    for s in sources {
+        let here = on(s);
+        for t in reached(net, s, &|t| !on(t).is_empty(), &|t| states.iter().any(|st| st.is_omitted(t))) {
+            if here.is_disjoint(&on(&t)) {
+                apart.insert(format!("{s} to {t}"));
+            }
+        }
+    }
+    if !apart.is_empty() {
+        let list: Vec<&str> = apart.iter().take(8).map(String::as_str).collect();
+        first.not_checked(
+            "",
+            Rule::Undrawn,
+            format!(
+                "{} between signals that no one page of {module} draws, so no edge can show {}: {}{}",
+                if apart.len() == 1 { "1 path runs".to_string() } else { format!("{} paths run", apart.len()) },
+                if apart.len() == 1 { "it" } else { "them" },
+                list.join(", "),
+                if apart.len() > 8 { ", ..." } else { "" }
+            ),
+        );
+    }
 }
 
 fn undrawn_paths(net: &ModNet, page: &Page, st: &PageState, sink: &mut Sink) {
@@ -590,6 +649,7 @@ pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
                 );
             }
         }
+        undrawn_across_pages(ctx, module, net, &states, first);
     }
 }
 

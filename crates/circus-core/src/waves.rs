@@ -24,8 +24,11 @@ pub struct Waves {
 pub struct ScopeChoice {
     /// Scopes whose variables include every top-level port, best first.
     pub candidates: Vec<String>,
-    /// Set when exactly one candidate is best.
+    /// Set when exactly one candidate is best and records no port with
+    /// another width than the design's.
     pub scope: Option<String>,
+    /// Each port of a candidate recorded with another width, in candidate order.
+    pub conflicts: Vec<String>,
 }
 
 /// One change of a signal: its time and value.
@@ -256,11 +259,13 @@ impl Waves {
     /// many ports the scope records with the design's width, then by how many
     /// of `names` (the top's ports, signals and instances) appear among its
     /// variables and child scopes. The best is chosen only when it is the
-    /// only one with that rank. Ties leave the scope unset for the user to
-    /// choose.
+    /// only one with that rank and no port contradicts the design: a scope
+    /// that records another width is of another module or an older build.
+    /// Otherwise the scope is left unset for the user to choose.
     pub fn derive_scope(&self, top: &str, ports: &[(&str, u32)], names: &[&str]) -> ScopeChoice {
         let h = &self.hierarchy;
-        let mut ranked: Vec<((bool, usize, usize), String)> = Vec::new();
+        type Rank = (bool, usize, usize);
+        let mut ranked: Vec<(Rank, String, Vec<String>)> = Vec::new();
         for s in h.all_scopes() {
             let scope = &h[s];
             let vars: Vec<(&str, Option<u32>)> = scope.vars(h).map(|v| (h[v].name(h), h[v].length(h))).collect();
@@ -271,16 +276,28 @@ impl Waves {
             let children: Vec<&str> = scope.scopes(h).map(|c| h[c].name(h)).collect();
             let score = names.iter().filter(|n| vars.iter().any(|(v, _)| v == *n) || children.contains(n)).count();
             let typed = scope.component(h) == Some(top);
-            ranked.push(((typed, sized, score), scope.full_name(h)));
+            let full = scope.full_name(h);
+            let conflicts = ports
+                .iter()
+                .filter_map(|(p, w)| {
+                    let widths: Vec<u32> = vars.iter().filter(|(n, _)| n == p).filter_map(|(_, l)| *l).collect();
+                    let other = widths.first().filter(|_| !widths.contains(w))?;
+                    let bits = |n: u32| if n == 1 { "1 bit".to_string() } else { format!("{n} bits") };
+                    Some(format!("{full}.{p} is recorded with {}, the design declares {}", bits(*other), bits(*w)))
+                })
+                .collect();
+            ranked.push(((typed, sized, score), full, conflicts));
         }
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         ranked.dedup_by(|a, b| a.1 == b.1);
-        let scope = match ranked.as_slice() {
-            [only] => Some(only.1.clone()),
-            [first, second, ..] if first.0 != second.0 => Some(first.1.clone()),
+        let best = match ranked.as_slice() {
+            [only] => Some(only),
+            [first, second, ..] if first.0 != second.0 => Some(first),
             _ => None,
         };
-        ScopeChoice { candidates: ranked.into_iter().map(|r| r.1).collect(), scope }
+        let scope = best.filter(|b| b.2.is_empty()).map(|b| b.1.clone());
+        let conflicts = ranked.iter().flat_map(|r| r.2.iter().cloned()).collect();
+        ScopeChoice { candidates: ranked.into_iter().map(|r| r.1).collect(), scope, conflicts }
     }
 }
 

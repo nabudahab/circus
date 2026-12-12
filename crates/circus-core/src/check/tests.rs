@@ -203,6 +203,50 @@ fn register_coverage_spans_pages() {
 }
 
 #[test]
+fn register_undrawn_instance() {
+    // u passes a to y; the page draws the two ports only.
+    let child = M::new("child").input("i", 1).output("o", 1).comb("o", &["i"]);
+    let top = M::new("top").input("a", 1).output("y", 1).inst("u", "child", &[("i", &["a"]), ("o", &["y"])]);
+    let g = graph("top", vec![child, top]);
+    let run_with = |extra: Vec<Block>, om: Vec<Omission>| {
+        let mut blocks = vec![block("a", Kind::Port, "a", 0.0, 100.0), block("y", Kind::Port, "y", 400.0, 100.0)];
+        blocks.extend(extra);
+        run(&[page("top", Level::Register, blocks, &[("e", "a", "y", "a y")], om)], &g)
+    };
+    let r = run_with(vec![], vec![]);
+    assert!(
+        has(&r, "", Rule::Undrawn, "instance u (module child) is neither drawn nor omitted on any register page of top"),
+        "{}",
+        show(&r)
+    );
+    let undrawn = |r: &Report| r.findings.iter().any(|f| f.message.contains("instance u"));
+    assert!(!undrawn(&run_with(vec![], vec![omission("n", "u")])));
+    assert!(!undrawn(&run_with(vec![block("u", Kind::Logic, "u", 200.0, 100.0)], vec![])));
+    // A block for the value it drives stands for it too.
+    assert!(!undrawn(&run_with(vec![block("u", Kind::Logic, "y", 200.0, 100.0)], vec![])));
+}
+
+#[test]
+fn register_paths_between_pages_are_not_checked() {
+    let g = graph("top", vec![M::new("top").input("a", 1).output("y", 1).comb("y", &["a"])]);
+    let sheet = |name: &str, names: &[&str], edges: &[(&str, &str, &str, &str)]| {
+        let blocks = names.iter().enumerate().map(|(i, n)| block(n, Kind::Port, n, 200.0 * i as f64, 100.0)).collect();
+        let mut p = page("top", Level::Register, blocks, edges, vec![]);
+        p.page = name.into();
+        p
+    };
+    let undrawn = |r: &Report| -> Vec<String> {
+        assert!(r.findings.is_empty(), "{}", show(r));
+        r.not_checked.iter().filter(|n| n.rule == Rule::Undrawn).map(|n| n.reason.clone()).collect()
+    };
+    let apart = run(&[sheet("one", &["a"], &[]), sheet("two", &["y"], &[])], &g);
+    assert_eq!(undrawn(&apart), ["1 path runs between signals that no one page of top draws, so no edge can show it: a to y"]);
+    // One page draws both ends, and the edge.
+    let both = run(&[sheet("one", &["a", "y"], &[("e", "a", "y", "a y")]), sheet("two", &["y"], &[])], &g);
+    assert!(undrawn(&both).is_empty(), "{}", show(&both));
+}
+
+#[test]
 fn register_stage_comb_through_bar() {
     // Moving the memory port past IF/ID: pc_q -> imem_addr now crosses the bar, but is combinational.
     let mut blocks = core_blocks();
@@ -465,6 +509,35 @@ fn system_module_mismatch() {
     let r = run(&[soc_page(blocks, &SOC_EDGES, clocks())], &soc_graph(""));
     assert_eq!(rules(&r), [("mem".to_string(), Rule::Module)], "{}", show(&r));
     assert!(has(&r, "mem", Rule::Module, "has module ram, but u_mem is an instance of mem"));
+}
+
+#[test]
+fn system_block_without_module_data_is_not_checked() {
+    let mut blocks = soc_blocks();
+    let core = blocks.iter_mut().find(|b| b.rtl == ["u_core"]).unwrap();
+    core.module = None;
+    let id = core.id.clone();
+    let r = run(&[soc_page(blocks, &SOC_EDGES, clocks())], &soc_graph(""));
+    let module: Vec<_> = r.not_checked.iter().filter(|n| n.rule == Rule::Module).collect();
+    assert_eq!(module.len(), 1, "{}", show(&r));
+    assert_eq!(module[0].element, id);
+    assert!(module[0].reason.contains("nothing says which module u_core should be; the RTL has core"), "{}", show(&r));
+}
+
+/// An instance in a generate block has a dot in its name.
+#[test]
+fn system_omission_of_a_generated_instance() {
+    let child = M::new("child").input("i", 1);
+    let top = M::new("top").input("a", 1).inst("g.u", "child", &[("i", &["a"])]);
+    let g = graph("top", vec![child, top]);
+    let with = |blocks: Vec<Block>, om: &str| run(&[page("top", Level::System, blocks, &[], vec![omission("n", om)])], &g);
+    assert!(with(vec![], "g.u").findings.is_empty(), "{}", show(&with(vec![], "g.u")));
+    // One port of it.
+    let u = || vec![module_block("u", "g.u", "child", 0.0, 100.0)];
+    assert!(with(u(), "g.u.i").findings.is_empty(), "{}", show(&with(u(), "g.u.i")));
+    // Names that do not exist are still reported.
+    assert!(has(&with(vec![], "g.v"), "n", Rule::Unbound, "top has no instance g"));
+    assert!(has(&with(u(), "g.u.j"), "n", Rule::Unbound, "child has no bundle or port j"));
 }
 
 #[test]

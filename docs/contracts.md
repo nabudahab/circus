@@ -295,7 +295,9 @@ When an edge's `rtl` is left out, the binder derives it if exactly one
 candidate pair connects: at register level a signal of the source block that
 reaches a signal of the target block; at system level a bundle or port of the
 source block wired to one of the target block. Otherwise the edge is
-`unbound`, and the finding lists the candidates.
+`unbound`, and the finding lists the candidates. One exception: at register
+level, when each block binds exactly one signal, the edge names that pair
+even if the RTL does not connect it, so the finding is `unconnected`.
 
 At system level a bundle name (`dmem` in `u_core.dmem`) resolves, in order, to
 a bundle declared in an interface type file, a port of that name, the ports
@@ -377,6 +379,10 @@ or its `valid` port; without either, a bundle whose data pairs all flow
 from the edge's target to its source is drawn backwards. A clock or reset
 input on both ends is shared and drives neither.
 
+`module` compares a system block's `module` data with the module its instance
+is of. A block without `module` data states nothing to compare, so the rule
+is `not_checked` on it.
+
 `unconnected` at system level compares each port pair bit by bit: each bit
 of the narrower port must be the same net bit as the wider port's bit in
 that position, so disjoint or overlapping slices of one net and
@@ -390,7 +396,12 @@ Coverage (`undrawn`) spans every page of a module at one level: a register
 or instance drawn on any of them counts. A module-wide finding is reported on
 the first such page (by file, then page name), so `--diagram` shows each page
 exactly the findings it has in a full run. At register level a path counts
-as drawn when any edge joins its two blocks in that direction. At system
+as drawn when any edge joins its two blocks in that direction; an instance
+counts as drawn when a block names it or binds a signal it drives (a `port`
+block binds the port, not what drives it). An edge joins two blocks of one
+page, so a path between signals that no one page draws together cannot be
+shown: the first page lists these paths as one `not_checked` `undrawn` item.
+At system
 level an input port that reaches an output port through the module's own
 assignments, with no instance between, needs an edge between their `port`
 blocks or an omission of either port.
@@ -468,7 +479,7 @@ returns structured data returns a JSON string.
 | Method | Returns |
 | --- | --- |
 | `Session.new(view_json)` | A session over the embedded bundle |
-| `open_waveform(bytes, file_name)` | `{ scopes: [...candidates], scope: "TOP.tb.dut" or null, start, end, timescale }` |
+| `open_waveform(bytes, file_name)` | `{ scopes: [...candidates], scope: "TOP.tb.dut" or null, start, end, timescale, conflicts }` |
 | `set_scope(scope)` | Error text or empty |
 | `clocks()` | `[ { path: "soc.clk", waveform: "TOP.tb.dut.clk" } ]` |
 | `edges(clock_path, start, end)` | Active edge times `[u64]` for stepping |
@@ -489,6 +500,10 @@ or cut. When there is no value, `value` is `"no-data"` and `missing` says why
 `open_waveform` ranks scope candidates by a recorded module type equal to
 the top, then by how many top ports the scope records with the design's
 width, then by how many of the top's ports, signals and instances it holds.
+It chooses the best when no other ranks equal and the waveform records none
+of its ports with another width than the design's; otherwise `scope` is
+`null` and `set_scope` takes any scope the reader picks. `conflicts` (left
+out when empty) names each candidate's ports of another width.
 
 ### `TraceStep`
 

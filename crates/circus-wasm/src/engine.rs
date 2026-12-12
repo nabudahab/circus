@@ -24,6 +24,9 @@ pub(crate) struct Opened<'a> {
     start: u64,
     end: u64,
     timescale: Option<String>,
+    /// Why a candidate was not chosen: ports recorded with another width.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    conflicts: &'a [String],
 }
 
 #[derive(Serialize)]
@@ -116,6 +119,7 @@ impl Engine {
             start: w.start(),
             end: w.end(),
             timescale: w.timescale(),
+            conflicts: &choice.conflicts,
         })
     }
 
