@@ -1,147 +1,151 @@
 <mxfile host="drawio" type="device">
   <diagram id="datapath" name="datapath">
-    <mxGraphModel dx="0" dy="0" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2626" pageHeight="1110" math="0" shadow="0">
+    <mxGraphModel dx="0" dy="0" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1605" pageHeight="1260" math="0" shadow="0">
       <root>
         <object id="0" label="" module="core" level="register">
           <mxCell />
         </object>
         <mxCell id="1" parent="0" />
         <mxCell id="frame_if" value="IF fetch" style="rounded=1;arcSize=2;dashed=1;fillColor=none;strokeColor=#999999;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=14;html=1;whiteSpace=wrap;" vertex="1" parent="1">
-          <mxGeometry x="30" y="120" width="430" height="810" as="geometry" />
+          <mxGeometry x="30" y="90" width="215" height="1060" as="geometry" />
         </mxCell>
         <mxCell id="frame_id" value="ID decode" style="rounded=1;arcSize=2;dashed=1;fillColor=none;strokeColor=#999999;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=14;html=1;whiteSpace=wrap;" vertex="1" parent="1">
-          <mxGeometry x="500" y="120" width="1080" height="810" as="geometry" />
+          <mxGeometry x="295" y="90" width="760" height="1060" as="geometry" />
         </mxCell>
         <mxCell id="frame_ex" value="EX execute" style="rounded=1;arcSize=2;dashed=1;fillColor=none;strokeColor=#999999;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=14;html=1;whiteSpace=wrap;" vertex="1" parent="1">
-          <mxGeometry x="1800" y="120" width="366" height="810" as="geometry" />
+          <mxGeometry x="1105" y="90" width="270" height="1060" as="geometry" />
         </mxCell>
         <mxCell id="frame_wb" value="WB write back" style="rounded=1;arcSize=2;dashed=1;fillColor=none;strokeColor=#999999;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontStyle=1;fontSize=14;html=1;whiteSpace=wrap;" vertex="1" parent="1">
-          <mxGeometry x="2216" y="120" width="380" height="810" as="geometry" />
+          <mxGeometry x="1425" y="90" width="170" height="1060" as="geometry" />
         </mxCell>
         <mxCell id="note_imem" value="u_imem (rom) registers its read: id_instr belongs to ID." style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="574" y="630" width="150" height="70" as="geometry" />
+          <mxGeometry x="298" y="165" width="125" height="90" as="geometry" />
         </mxCell>
         <mxCell id="note_alu" value="u_alu registers its result (PIPELINE_STAGES=1): ex_result belongs to EX." style="text;html=1;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="1800" y="730" width="150" height="90" as="geometry" />
+          <mxGeometry x="1115" y="1000" width="235" height="50" as="geometry" />
         </mxCell>
         <object id="pc_mux" label="PC next" kind="mux" rtl="pc_next">
           <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
-            <mxGeometry x="150" y="480" width="60" height="160" as="geometry" />
+            <mxGeometry x="80" y="130" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="pc" label="PC" kind="reg" rtl="pc_q">
           <mxCell vertex="1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;">
-            <mxGeometry x="294" y="520" width="80" height="80" as="geometry" />
+            <mxGeometry x="130" y="310" width="80" height="80" as="geometry" />
           </mxCell>
         </object>
         <object id="pc_plus4" label="+4" kind="add" rtl="pc_plus4">
           <mxCell vertex="1" parent="1" style="ellipse;whiteSpace=wrap;html=1;">
-            <mxGeometry x="294" y="660" width="80" height="40" as="geometry" />
+            <mxGeometry x="130" y="470" width="80" height="40" as="geometry" />
           </mxCell>
         </object>
         <object id="imem" label="IMEM&lt;br&gt;u_imem" kind="mem" rtl="id_instr">
           <mxCell vertex="1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;">
-            <mxGeometry x="574" y="520" width="120" height="80" as="geometry" />
+            <mxGeometry x="375" y="310" width="120" height="80" as="geometry" />
           </mxCell>
         </object>
         <object id="ifid" label="IF/ID u_ifid" kind="bar" rtl="id_pc id_valid">
           <mxCell vertex="1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;horizontal=0;">
-            <mxGeometry x="470" y="150" width="20" height="770" as="geometry" />
+            <mxGeometry x="260" y="110" width="20" height="1020" as="geometry" />
           </mxCell>
         </object>
         <object id="decode" label="Decode" kind="logic" rtl="id_opcode id_rd id_rs1 id_rs2 id_imm alu_op use_imm id_wen id_load id_store id_branch id_used">
           <mxCell vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;">
-            <mxGeometry x="778" y="460" width="140" height="300" as="geometry" />
+            <mxGeometry x="350" y="470" width="140" height="300" as="geometry" />
           </mxCell>
         </object>
         <object id="hazard" label="Hazard&lt;br&gt;u_haz" kind="logic" rtl="interlock">
           <mxCell vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;">
-            <mxGeometry x="1040" y="190" width="120" height="60" as="geometry" />
+            <mxGeometry x="600" y="150" width="120" height="60" as="geometry" />
           </mxCell>
         </object>
         <object id="fwd" label="Forwarding&lt;br&gt;u_fwd" kind="logic" rtl="fwd_grant">
           <mxCell vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;">
-            <mxGeometry x="1040" y="310" width="120" height="60" as="geometry" />
+            <mxGeometry x="600" y="290" width="120" height="60" as="geometry" />
           </mxCell>
         </object>
         <object id="rf" label="Register file&lt;br&gt;u_rf" kind="mem" rtl="u_rf rs1_val rs2_val">
           <mxCell vertex="1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;">
-            <mxGeometry x="1040" y="460" width="120" height="320" as="geometry" />
+            <mxGeometry x="600" y="470" width="120" height="340" as="geometry" />
           </mxCell>
         </object>
         <object id="control" label="Stall / issue" kind="logic" rtl="stall issue">
           <mxCell vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;">
-            <mxGeometry x="1300" y="190" width="120" height="60" as="geometry" />
+            <mxGeometry x="830" y="150" width="120" height="60" as="geometry" />
           </mxCell>
         </object>
         <object id="mux_a" label="A fwd" kind="mux" rtl="fwd_a">
           <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
-            <mxGeometry x="1300" y="460" width="60" height="120" as="geometry" />
+            <mxGeometry x="850" y="500" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="mux_b" label="B fwd" kind="mux" rtl="fwd_b">
           <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
-            <mxGeometry x="1300" y="640" width="60" height="120" as="geometry" />
+            <mxGeometry x="850" y="680" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="imm_mux" label="imm sel" kind="mux" rtl="alu_b">
           <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
-            <mxGeometry x="1470" y="640" width="60" height="120" as="geometry" />
+            <mxGeometry x="950" y="840" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="br_cmp" label="taken&lt;br&gt;a != b" kind="logic" rtl="br_taken">
           <mxCell vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;">
-            <mxGeometry x="1470" y="820" width="100" height="80" as="geometry" />
+            <mxGeometry x="850" y="1030" width="100" height="80" as="geometry" />
           </mxCell>
         </object>
         <object id="br_target" label="+" kind="add" rtl="br_target">
           <mxCell vertex="1" parent="1" style="ellipse;whiteSpace=wrap;html=1;">
-            <mxGeometry x="574" y="790" width="80" height="40" as="geometry" />
+            <mxGeometry x="405" y="1000" width="80" height="40" as="geometry" />
           </mxCell>
         </object>
         <object id="alu" label="ALU&lt;br&gt;u_alu" kind="alu" rtl="ex_result">
           <mxCell vertex="1" parent="1" style="shape=hexagon;perimeter=hexagonPerimeter2;whiteSpace=wrap;html=1;size=0.25;">
-            <mxGeometry x="1660" y="480" width="120" height="240" as="geometry" />
+            <mxGeometry x="1180" y="500" width="120" height="200" as="geometry" />
           </mxCell>
         </object>
         <object id="idex" label="ID/EX u_ex" kind="bar" rtl="ex_q ex_valid ex_rd ex_wen ex_load ex_store ex_store_data">
           <mxCell vertex="1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;horizontal=0;">
-            <mxGeometry x="1710" y="150" width="20" height="770" as="geometry" />
+            <mxGeometry x="1070" y="110" width="20" height="1020" as="geometry" />
           </mxCell>
         </object>
         <object id="mem_wait" label="mem_wait" kind="logic" rtl="mem_wait">
           <mxCell vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;">
-            <mxGeometry x="1972" y="190" width="120" height="60" as="geometry" />
+            <mxGeometry x="1180" y="150" width="120" height="60" as="geometry" />
           </mxCell>
         </object>
         <object id="dmem" label="dmem request" kind="port" rtl="dmem_valid dmem_write dmem_addr dmem_wdata dmem_ready">
           <mxCell vertex="1" parent="1" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;">
-            <mxGeometry x="1962" y="460" width="140" height="100" as="geometry" />
+            <mxGeometry x="1170" y="790" width="140" height="90" as="geometry" />
           </mxCell>
         </object>
         <object id="exwb" label="EX/WB u_wb" kind="bar" rtl="wb_q wb_valid wb_rd wb_wen wb_load wb_alu">
           <mxCell vertex="1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;horizontal=0;">
-            <mxGeometry x="2186" y="150" width="20" height="770" as="geometry" />
+            <mxGeometry x="1390" y="110" width="20" height="1020" as="geometry" />
           </mxCell>
         </object>
         <object id="rdata" label="dmem_rdata" kind="port" rtl="dmem_rdata">
           <mxCell vertex="1" parent="1" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;">
-            <mxGeometry x="2290" y="670" width="120" height="40" as="geometry" />
+            <mxGeometry x="1450" y="780" width="110" height="40" as="geometry" />
           </mxCell>
         </object>
         <object id="wb_mux" label="WB" kind="mux" rtl="wb_result">
           <mxCell vertex="1" parent="1" style="shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;direction=south;anchorPointDirection=0;size=0.25;">
-            <mxGeometry x="2494" y="500" width="60" height="120" as="geometry" />
+            <mxGeometry x="1500" y="560" width="60" height="120" as="geometry" />
           </mxCell>
         </object>
         <object id="n_invalid" label="Register file range flags" kind="omit" rtl="rf_if.read_invalid rf_if.write_invalid" reason="Sixteen registers fill the 4-bit index, so u_rf ties both flags low and core never reads them.">
           <mxCell vertex="1" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;spacingLeft=6;verticalAlign=top;">
-            <mxGeometry x="1962" y="790" width="140" height="100" as="geometry" />
+            <mxGeometry x="1440" y="920" width="130" height="80" as="geometry" />
           </mxCell>
         </object>
         <object id="e_pc_next" label="" rtl="pc_next pc_q">
-          <mxCell edge="1" parent="1" source="pc_mux" target="pc" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry" />
+          <mxCell edge="1" parent="1" source="pc_mux" target="pc" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="170" y="190" />
+              </Array>
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_pc_inc" label="" rtl="pc_q pc_plus4">
@@ -150,22 +154,21 @@
           </mxCell>
         </object>
         <object id="e_pc_plus4" label="" rtl="pc_plus4 pc_next">
-          <mxCell edge="1" parent="1" source="pc_plus4" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.8125;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="pc_plus4" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="110" y="680" />
-                <mxPoint x="110" y="610" />
+                <mxPoint x="40" y="490" />
+                <mxPoint x="40" y="160" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_pc_hold" label="" rtl="pc_q pc_next">
-          <mxCell edge="1" parent="1" source="pc" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.25;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.1875;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="pc" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="314" y="420" />
-                <mxPoint x="130" y="420" />
-                <mxPoint x="130" y="510" />
+                <mxPoint x="60" y="350" />
+                <mxPoint x="60" y="220" />
               </Array>
             </mxGeometry>
           </mxCell>
@@ -176,173 +179,169 @@
           </mxCell>
         </object>
         <object id="e_pc_ifid" label="" rtl="pc_q id_pc">
-          <mxCell edge="1" parent="1" source="pc" target="ifid" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.6493506493506493;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="pc" target="ifid" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.30392156862745096;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="420" y="560" />
-                <mxPoint x="420" y="650" />
+                <mxPoint x="240" y="350" />
+                <mxPoint x="240" y="420" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_br_target" label="br_target" rtl="br_target pc_next">
           <mxCell edge="1" parent="1" source="br_target" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry">
+            <mxGeometry x="-0.6" relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="614" y="1080" />
-                <mxPoint x="80" y="1080" />
-                <mxPoint x="80" y="560" />
+                <mxPoint x="445" y="1190" />
+                <mxPoint x="20" y="1190" />
+                <mxPoint x="20" y="190" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_br_taken" label="br_taken" rtl="br_taken pc_next">
-          <mxCell edge="1" parent="1" source="br_cmp" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.3;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="br_cmp" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1500" y="1050" />
-                <mxPoint x="180" y="1050" />
+                <mxPoint x="900" y="1165" />
+                <mxPoint x="224" y="1165" />
+                <mxPoint x="224" y="272" />
+                <mxPoint x="110" y="272" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_stall_pc" label="stall" rtl="stall pc_next">
-          <mxCell edge="1" parent="1" source="control" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.125;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.16666666666666666;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="control" target="pc_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.3333333333333333;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1315" y="90" />
-                <mxPoint x="160" y="90" />
+                <mxPoint x="870" y="60" />
+                <mxPoint x="125" y="60" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_stall_imem" label="" rtl="stall id_instr">
-          <mxCell edge="1" parent="1" source="control" target="imem" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.125;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="control" target="imem" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.3333333333333333;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1315" y="90" />
-                <mxPoint x="634" y="90" />
+                <mxPoint x="870" y="60" />
+                <mxPoint x="435" y="60" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_stall_ifid" label="" rtl="stall id_pc">
-          <mxCell edge="1" parent="1" source="control" target="ifid" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.125;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="control" target="ifid" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.3333333333333333;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1315" y="90" />
-                <mxPoint x="480" y="90" />
+                <mxPoint x="870" y="60" />
+                <mxPoint x="270" y="60" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_flush_ifid" label="" rtl="br_taken id_valid">
-          <mxCell edge="1" parent="1" source="br_cmp" target="ifid" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.3;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="br_cmp" target="ifid" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1500" y="1050" />
-                <mxPoint x="480" y="1050" />
+                <mxPoint x="900" y="1165" />
+                <mxPoint x="270" y="1165" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_instr" label="" rtl="id_instr id_opcode">
-          <mxCell edge="1" parent="1" source="imem" target="decode" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.3333333333333333;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="imem" target="decode" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.6071428571428571;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_id_pc" label="" rtl="id_pc br_target">
-          <mxCell edge="1" parent="1" source="ifid" target="br_target" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.8571428571428571;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="ifid" target="br_target" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.8921568627450981;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_id_valid_cmp" label="" rtl="id_valid br_taken">
-          <mxCell edge="1" parent="1" source="ifid" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.961038961038961;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.875;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry">
-              </mxGeometry>
+          <mxCell edge="1" parent="1" source="ifid" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.9607843137254902;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_id_valid_ctl" label="" rtl="id_valid stall">
-          <mxCell edge="1" parent="1" source="ifid" target="control" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.012987012987012988;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.375;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="ifid" target="control" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.0196078431372549;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.125;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1345" y="160" />
+                <mxPoint x="845" y="130" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_rs_addr" label="" rtl="id_rs1 rs1_val">
-          <mxCell edge="1" parent="1" source="decode" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.13333333333333333;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.125;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="decode" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.08823529411764706;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_dec_haz" label="" rtl="id_rs1 interlock">
-          <mxCell edge="1" parent="1" source="decode" target="hazard" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.13333333333333333;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="decode" target="hazard" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="960" y="500" />
-                <mxPoint x="960" y="220" />
+                <mxPoint x="520" y="500" />
+                <mxPoint x="520" y="180" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_dec_fwd" label="" rtl="id_rs1 fwd_grant">
-          <mxCell edge="1" parent="1" source="decode" target="fwd" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.13333333333333333;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="decode" target="fwd" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="960" y="500" />
-                <mxPoint x="960" y="340" />
+                <mxPoint x="520" y="500" />
+                <mxPoint x="520" y="305" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_dec_ex" label="" rtl="id_rd ex_q">
-          <mxCell edge="1" parent="1" source="decode" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.7142857142857143;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.3051948051948052;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="decode" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.8214285714285714;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.30392156862745096;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="878" y="385" />
+                <mxPoint x="465" y="420" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_dec_op" label="" rtl="alu_op ex_result">
-          <mxCell edge="1" parent="1" source="decode" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.8571428571428571;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.125;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="decode" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.9285714285714286;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.15;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="898" y="445" />
-                <mxPoint x="1590" y="445" />
-                <mxPoint x="1590" y="510" />
+                <mxPoint x="480" y="440" />
+                <mxPoint x="1120" y="440" />
+                <mxPoint x="1120" y="530" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_dec_imm" label="" rtl="id_imm alu_b">
-          <mxCell edge="1" parent="1" source="decode" target="imm_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.2857142857142857;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.8333333333333334;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="decode" target="imm_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.6785714285714286;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.6666666666666666;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="818" y="800" />
-                <mxPoint x="1440" y="800" />
-                <mxPoint x="1440" y="740" />
+                <mxPoint x="445" y="920" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_dec_br" label="" rtl="id_branch br_taken">
-          <mxCell edge="1" parent="1" source="decode" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5714285714285714;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.625;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="decode" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.9333333333333333;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.375;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="858" y="870" />
+                <mxPoint x="510" y="750" />
+                <mxPoint x="510" y="1060" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_dec_target" label="" rtl="id_imm br_target">
-          <mxCell edge="1" parent="1" source="decode" target="br_target" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.2857142857142857;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry">
-              <Array as="points">
-                <mxPoint x="818" y="810" />
-              </Array>
-            </mxGeometry>
+          <mxCell edge="1" parent="1" source="decode" target="br_target" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.6785714285714286;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_haz" label="" rtl="interlock stall">
@@ -351,231 +350,238 @@
           </mxCell>
         </object>
         <object id="e_grant_a" label="" rtl="fwd_grant fwd_a">
-          <mxCell edge="1" parent="1" source="fwd" target="mux_a" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.8333333333333334;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="fwd" target="mux_a" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1140" y="415" />
-                <mxPoint x="1330" y="415" />
+                <mxPoint x="880" y="320" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_grant_b" label="" rtl="fwd_grant fwd_b">
-          <mxCell edge="1" parent="1" source="fwd" target="mux_b" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.8333333333333334;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="fwd" target="mux_b" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1140" y="415" />
-                <mxPoint x="1384" y="415" />
-                <mxPoint x="1384" y="610" />
-                <mxPoint x="1330" y="610" />
+                <mxPoint x="745" y="320" />
+                <mxPoint x="745" y="650" />
+                <mxPoint x="880" y="650" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_rs1" label="" rtl="rs1_val fwd_a">
-          <mxCell edge="1" parent="1" source="rf" target="mux_a" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.09375;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="rf" target="mux_a" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.14705882352941177;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.16666666666666666;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_rs2" label="" rtl="rs2_val fwd_b">
-          <mxCell edge="1" parent="1" source="rf" target="mux_b" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.65625;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="rf" target="mux_b" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.6764705882352942;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.16666666666666666;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_fwd_a" label="" rtl="fwd_a ex_result">
-          <mxCell edge="1" parent="1" source="mux_a" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.375;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="mux_a" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.3;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_fwd_a_cmp" label="" rtl="fwd_a br_taken">
-          <mxCell edge="1" parent="1" source="mux_a" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.125;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="mux_a" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.375;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1450" y="520" />
-                <mxPoint x="1450" y="830" />
+                <mxPoint x="1030" y="560" />
+                <mxPoint x="1030" y="1060" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_fwd_b" label="" rtl="fwd_b alu_b">
-          <mxCell edge="1" parent="1" source="mux_b" target="imm_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry" />
+          <mxCell edge="1" parent="1" source="mux_b" target="imm_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.16666666666666666;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="930" y="740" />
+                <mxPoint x="930" y="860" />
+              </Array>
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_fwd_b_cmp" label="" rtl="fwd_b br_taken">
-          <mxCell edge="1" parent="1" source="mux_b" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.375;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="mux_b" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.8;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1394" y="700" />
-                <mxPoint x="1394" y="850" />
+                <mxPoint x="930" y="740" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_fwd_b_ex" label="" rtl="fwd_b ex_q">
-          <mxCell edge="1" parent="1" source="mux_b" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.8181818181818182;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="mux_b" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.6911764705882353;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1394" y="700" />
-                <mxPoint x="1394" y="780" />
+                <mxPoint x="930" y="740" />
+                <mxPoint x="930" y="815" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_alu_b" label="" rtl="alu_b ex_result">
-          <mxCell edge="1" parent="1" source="imm_mux" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.9166666666666666;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry" />
+          <mxCell edge="1" parent="1" source="imm_mux" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="1120" y="900" />
+                <mxPoint x="1120" y="650" />
+              </Array>
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_issue_alu" label="" rtl="issue ex_result">
-          <mxCell edge="1" parent="1" source="control" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.875;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="control" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.25;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.05;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1405" y="60" />
-                <mxPoint x="1600" y="60" />
-                <mxPoint x="1600" y="540" />
+                <mxPoint x="1010" y="165" />
+                <mxPoint x="1010" y="400" />
+                <mxPoint x="1145" y="400" />
+                <mxPoint x="1145" y="510" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_issue_ex" label="" rtl="issue ex_valid">
-          <mxCell edge="1" parent="1" source="control" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.875;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.07792207792207792;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry">
-              <Array as="points">
-                <mxPoint x="1405" y="60" />
-                <mxPoint x="1600" y="60" />
-                <mxPoint x="1600" y="210" />
-              </Array>
-            </mxGeometry>
+          <mxCell edge="1" parent="1" source="control" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.25;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.05392156862745098;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_stall_cmp" label="" rtl="stall br_taken">
-          <mxCell edge="1" parent="1" source="control" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.8333333333333334;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.8;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="control" target="br_cmp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.75;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1550" y="240" />
+                <mxPoint x="1050" y="195" />
+                <mxPoint x="1050" y="1090" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_ex_fwd_a" label="ex_result" rtl="ex_result fwd_a">
-          <mxCell edge="1" parent="1" source="alu" target="mux_a" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.25;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="alu" target="mux_a" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1690" y="960" />
-                <mxPoint x="1270" y="960" />
-                <mxPoint x="1270" y="550" />
+                <mxPoint x="1360" y="600" />
+                <mxPoint x="1360" y="1190" />
+                <mxPoint x="830" y="1190" />
+                <mxPoint x="830" y="590" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_ex_fwd_b" label="" rtl="ex_result fwd_b">
-          <mxCell edge="1" parent="1" source="alu" target="mux_b" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.25;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="alu" target="mux_b" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1690" y="960" />
-                <mxPoint x="1270" y="960" />
-                <mxPoint x="1270" y="730" />
+                <mxPoint x="1360" y="600" />
+                <mxPoint x="1360" y="1190" />
+                <mxPoint x="830" y="1190" />
+                <mxPoint x="830" y="770" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_ex_addr" label="" rtl="ex_result dmem_addr">
-          <mxCell edge="1" parent="1" source="alu" target="dmem" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.20833333333333334;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry">
-              </mxGeometry>
+          <mxCell edge="1" parent="1" source="alu" target="dmem" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_ex_wb" label="" rtl="ex_result wb_q">
-          <mxCell edge="1" parent="1" source="alu" target="exwb" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5584415584415584;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="alu" target="exwb" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.4803921568627451;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_ex_dmem" label="" rtl="ex_valid dmem_valid">
-          <mxCell edge="1" parent="1" source="idex" target="dmem" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.3246753246753247;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.21428571428571427;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="idex" target="dmem" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.8333333333333334;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.11428571428571428;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1992" y="400" />
+                <mxPoint x="1186" y="960" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_ex_rd_fwd" label="" rtl="ex_rd fwd_grant">
-          <mxCell edge="1" parent="1" source="idex" target="fwd" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.24675324675324675;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry" />
+          <mxCell edge="1" parent="1" source="idex" target="fwd" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.15098039215686274;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.6666666666666666;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="680" y="264" />
+              </Array>
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_ex_rd_haz" label="" rtl="ex_rd interlock">
-          <mxCell edge="1" parent="1" source="idex" target="hazard" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.24675324675324675;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.75;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="idex" target="hazard" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.15098039215686274;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.6666666666666666;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1190" y="340" />
-                <mxPoint x="1190" y="280" />
-                <mxPoint x="1130" y="280" />
+                <mxPoint x="680" y="264" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_ex_rd_wb" label="" rtl="ex_rd wb_q">
-          <mxCell edge="1" parent="1" source="idex" target="exwb" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.24675324675324675;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.24675324675324675;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="idex" target="exwb" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.18627450980392157;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.18627450980392157;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_dmem_wait" label="" rtl="dmem_ready mem_wait">
-          <mxCell edge="1" parent="1" source="dmem" target="mem_wait" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry" />
+          <mxCell edge="1" parent="1" source="dmem" target="mem_wait" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="1335" y="835" />
+                <mxPoint x="1335" y="195" />
+              </Array>
+            </mxGeometry>
           </mxCell>
         </object>
         <object id="e_wait_ctl" label="" rtl="mem_wait stall">
-          <mxCell edge="1" parent="1" source="mem_wait" target="control" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.16666666666666666;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.625;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="mem_wait" target="control" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5833333333333334;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="1992" y="30" />
-                <mxPoint x="1375" y="30" />
+                <mxPoint x="1240" y="30" />
+                <mxPoint x="900" y="30" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_wait_alu" label="" rtl="mem_wait ex_result">
-          <mxCell edge="1" parent="1" source="mem_wait" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.75;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
-            <mxGeometry relative="1" as="geometry">
-              <Array as="points">
-                <mxPoint x="1750" y="220" />
-              </Array>
-            </mxGeometry>
+          <mxCell edge="1" parent="1" source="mem_wait" target="alu" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;">
+            <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_wait_ex" label="" rtl="mem_wait ex_valid">
-          <mxCell edge="1" parent="1" source="mem_wait" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.09090909090909091;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="mem_wait" target="idex" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.06862745098039216;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_wait_wb" label="" rtl="mem_wait wb_valid">
-          <mxCell edge="1" parent="1" source="mem_wait" target="exwb" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.09090909090909091;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="mem_wait" target="exwb" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.25;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.05392156862745098;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_wb_alu" label="" rtl="wb_alu wb_result">
-          <mxCell edge="1" parent="1" source="exwb" target="wb_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5324675324675324;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="exwb" target="wb_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.4803921568627451;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.3333333333333333;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </object>
         <object id="e_rdata" label="" rtl="dmem_rdata wb_result">
-          <mxCell edge="1" parent="1" source="rdata" target="wb_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.8333333333333334;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="rdata" target="wb_mux" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.18181818181818182;exitY=0;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="2446" y="690" />
-                <mxPoint x="2446" y="600" />
+                <mxPoint x="1470" y="650" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_wb_rf_addr" label="" rtl="wb_rd rf_if.write_address">
-          <mxCell edge="1" parent="1" source="exwb" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.25;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="exwb" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.9117647058823529;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="2196" y="1020" />
-                <mxPoint x="1070" y="1020" />
+                <mxPoint x="1400" y="1240" />
+                <mxPoint x="545" y="1240" />
+                <mxPoint x="545" y="780" />
               </Array>
             </mxGeometry>
           </mxCell>
@@ -584,20 +590,21 @@
           <mxCell edge="1" parent="1" source="exwb" target="fwd" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="2196" y="1020" />
-                <mxPoint x="1010" y="1020" />
-                <mxPoint x="1010" y="355" />
+                <mxPoint x="1400" y="1240" />
+                <mxPoint x="545" y="1240" />
+                <mxPoint x="545" y="335" />
               </Array>
             </mxGeometry>
           </mxCell>
         </object>
         <object id="e_wb_rf_data" label="wb_result" rtl="wb_result rf_if.write_data">
-          <mxCell edge="1" parent="1" source="wb_mux" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.75;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;">
+          <mxCell edge="1" parent="1" source="wb_mux" target="rf" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=1;entryY=0.9411764705882353;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="2594" y="560" />
-                <mxPoint x="2594" y="990" />
-                <mxPoint x="1130" y="990" />
+                <mxPoint x="1585" y="620" />
+                <mxPoint x="1585" y="1215" />
+                <mxPoint x="812" y="1215" />
+                <mxPoint x="812" y="790" />
               </Array>
             </mxGeometry>
           </mxCell>
@@ -606,10 +613,10 @@
           <mxCell edge="1" parent="1" source="wb_mux" target="mux_a" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="2594" y="560" />
-                <mxPoint x="2594" y="990" />
-                <mxPoint x="1250" y="990" />
-                <mxPoint x="1250" y="520" />
+                <mxPoint x="1585" y="620" />
+                <mxPoint x="1585" y="1215" />
+                <mxPoint x="812" y="1215" />
+                <mxPoint x="812" y="560" />
               </Array>
             </mxGeometry>
           </mxCell>
@@ -618,10 +625,10 @@
           <mxCell edge="1" parent="1" source="wb_mux" target="mux_b" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endSize=6;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;">
             <mxGeometry relative="1" as="geometry">
               <Array as="points">
-                <mxPoint x="2594" y="560" />
-                <mxPoint x="2594" y="990" />
-                <mxPoint x="1250" y="990" />
-                <mxPoint x="1250" y="700" />
+                <mxPoint x="1585" y="620" />
+                <mxPoint x="1585" y="1215" />
+                <mxPoint x="812" y="1215" />
+                <mxPoint x="812" y="740" />
               </Array>
             </mxGeometry>
           </mxCell>

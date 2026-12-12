@@ -139,12 +139,12 @@ diagram files. Both diagrams are plain draw.io XML.
   register file's range flags, which `core` never reads.
 
 `u_imem` and `u_alu` register their outputs inside the Spectrum components.
-Their blocks bind those outputs (`id_instr`, `ex_result`). The ALU block is
-drawn on the ID/EX bar, which its internal register implements: a block on a
-bar stands for a component that registers its output, so its operands come
-from ID and `mem_wait`, which holds that register, comes from EX. IMEM is a
-block of kind `mem`, which may hold its own register, drawn just after the
-IF/ID bar.
+Their blocks bind those outputs (`id_instr`, `ex_result`) and stand clear of
+the bars, in the stage that uses the output: IMEM in ID, just after the IF/ID
+bar, and the ALU in EX, just after the ID/EX bar. Circus finds the register in
+the RTL, inside the instance that drives the output, so an edge into the block
+may cross the bar (the operands from ID) or stay within the stage (`mem_wait`,
+which holds the ALU's result register, comes from EX).
 
 ### Bundle naming
 

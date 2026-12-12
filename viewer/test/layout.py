@@ -19,11 +19,12 @@ places:
   placement        overlays sit at the same place at every cycle, after
                    stepping back and after a reload
 
-Overlaps already in the authored draw.io geometry are reported per page as
-diagnostics and never fail the test: blocks that overlap, wires through
-blocks that are not their ends, wire ends the author fixed off the outline
-(exitPerimeter=0 / entryPerimeter=0), and edge labels on other wires or
-blocks.
+Every value must have a place: the test fails when one is left only in the
+inspector. The example pages are drawn without overlaps, so it also fails when
+the authored draw.io geometry has blocks that overlap (a pipeline bar is a
+block) or wires through blocks that are not their ends. Wire ends the author
+fixed off the outline (exitPerimeter=0 / entryPerimeter=0) and edge labels on
+other wires or blocks are reported per page and never fail the test.
 
 Before any page check the test proves each check fires: it moves a drawn
 overlay, wire end or label into each mistake and expects the check to report
@@ -49,6 +50,8 @@ CYCLES = (0, 3, 8, 21)
 
 VIEWER = ("overlay/overlay", "overlay/shape", "overlay/wire", "overlay/label", "wire end", "extent", "click")
 AUTHORED = ("block/block", "wire through block", "authored wire end", "label")
+# Authored problems the example pages must not have.
+AUTHORED_FAIL = ("block/block", "wire through block")
 
 # Reads the drawn page and returns every problem found, by category, plus
 # the placement signature (each overlay's box) for the identity check.
@@ -381,6 +384,12 @@ class Tally:
         p["hidden"] = max(p["hidden"], g["hidden"])
         for cat, msgs in g["viewer"].items():
             self.failures.append(f"{where}: {cat}: {len(msgs)}: " + "; ".join(msgs[:4]))
+        for cat in AUTHORED_FAIL:
+            msgs = g["authored"].get(cat, [])
+            if msgs:
+                self.failures.append(f"{where}: authored {cat}: {len(msgs)}: " + "; ".join(msgs[:4]))
+        if g["hidden"]:
+            self.failures.append(f"{where}: {g['hidden']} value(s) have no place on the diagram")
 
     def fail(self, msg):
         self.failures.append(msg)

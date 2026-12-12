@@ -13,10 +13,20 @@ Routes every connector the way the Circus loader does
              the direction of flow (left to right, or top to bottom for a
              horizontal bar), which is how a page shows a register boundary
   collinear  two wires of different source signals share a stretch of line
-  gap        two blocks closer than 60 units vertically or 84 horizontally
-  tagroom    a wire has no spot beside it for an 84x18 value tag that is
-             clear of blocks, notes and wires of other signals
+  gap        two blocks closer than 60 units vertically or 40 horizontally
+  tagroom    none of the wires that carry one signal out of one block has a
+             spot beside it for an 84x18 value tag that is clear of blocks,
+             notes and wires of other signals
   font       a labelled cell uses a font smaller than 12
+
+The clearances are what the view needs to place its values. 60 units hold the
+three value rows a block shows above or below itself. Side by side, 40 units
+hold two wire lanes; whether a value also fits there is tagroom's question,
+which an 84-unit gap (a whole 32-bit tag on every wire) answered by spreading
+the page until no value could be read. Wires of one signal from one block show
+the same value, so one spot shows it; the view places the others by a leader.
+viewer/test/layout.py checks the placement itself: no value may be left
+without a place.
 
 A wire's source signal is the first name of its rtl data. Wires of the same
 signal may share a trunk. Crossings are counted (once per point and pair
@@ -33,8 +43,8 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zlib
 
-VGAP = 60.0  # vertical clearance between stacked blocks
-HGAP = 84.0  # horizontal clearance between side-by-side blocks
+VGAP = 60.0  # vertical clearance between stacked blocks: three value rows
+HGAP = 40.0  # horizontal clearance between side-by-side blocks: two wire lanes
 TAG_W, TAG_H, TAG_OFF = 84.0, 18.0, 4.0
 MIN_FONT = 12.0
 STUB = 20.0
@@ -501,9 +511,13 @@ def lint(page):
                 if g < HGAP:
                     add_p("gap", f"{a} and {b} are {g:g} apart horizontally (want {HGAP:g})")
     # tagroom
+    fans = {}
     for e in page.edges:
-        if not tag_room(e, page, allr):
-            add_p("tagroom", f"{e['id']} has no clear {TAG_W:g}x{TAG_H:g} spot for its value tag")
+        fans.setdefault((e["src"] or e["id"], e["signal"]), []).append(e)
+    for fan in fans.values():
+        if not any(tag_room(e, page, allr) for e in fan):
+            who = ", ".join(sorted(e["id"] for e in fan))
+            add_p("tagroom", f"{who}: no clear {TAG_W:g}x{TAG_H:g} spot for the value tag of {fan[0]['signal']}")
     # font
     for c in page.cells:
         if c.vertex or c.edge:
