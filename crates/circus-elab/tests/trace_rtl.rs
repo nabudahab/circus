@@ -142,6 +142,42 @@ endmodule
     assert_eq!((s.unresolved, s.load.as_ref().map(|l| l.edge_time)), (None, Some(5)));
 }
 
+/// An index outside a packed array reads x; it does not wrap round to an
+/// element that exists.
+#[test]
+fn an_out_of_range_packed_index_selects_nothing() {
+    let g = elaborate(
+        "packed_wrap",
+        "module t (input logic [1:0][1:0] g, input logic [31:0] i, input logic a, b, output logic y,
+          input logic [7:0] h, input logic signed [2:0] j, output logic z);
+  always_comb begin
+    if (g[i] == 2'b11) y = a;
+    else y = b;
+  end
+  assign z = h[j] ? a : b;
+endmodule
+",
+    );
+    let vars = [("g", 4), ("i", 32), ("a", 1), ("b", 1), ("y", 1), ("h", 8), ("j", 3), ("z", 1)];
+    let trace = |q: &str, i: &str, j: &str| {
+        let mut changes = vec![(0, "g", "0011"), (0, "i", i), (0, "a", "1"), (0, "b", "1"), (0, "y", "1")];
+        changes.extend([(0, "h", "10000100"), (0, "j", j), (0, "z", "1")]);
+        step(&g, &mut vcd(&vars, &changes), q, 5)
+    };
+    let at = |i: &str| trace("y", i, "000");
+    let s = at("0");
+    assert_eq!((s.unresolved, input_names(&s)), (None, vec!["a", "g", "i"]), "{s:#?}");
+    let s = at("1");
+    assert_eq!((s.unresolved, input_names(&s)), (None, vec!["b", "g", "i"]), "{s:#?}");
+    let s = at("10000000000000000000000000000000");
+    assert_eq!((s.unresolved, s.assignment.is_none()), (Some(Unresolved::Ambiguous), true), "{s:#?}");
+    // A signed 3-bit -1 is not bit 7.
+    let s = trace("z", "0", "010");
+    assert_eq!((s.unresolved, input_names(&s)), (None, vec!["a", "h", "j"]), "{s:#?}");
+    let s = trace("z", "0", "111");
+    assert_eq!(s.unresolved, Some(Unresolved::Ambiguous), "{s:#?}");
+}
+
 /// The events that may have loaded a register: text and latest time.
 fn events(s: &TraceStep) -> Vec<(&str, Option<u64>)> {
     s.load_candidates.iter().map(|c| (c.event.as_str(), c.edge_time)).collect()

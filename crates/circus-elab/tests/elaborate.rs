@@ -285,7 +285,8 @@ fn ternary_continuous_assign_and_part_selects() {
     assert_eq!(assigns(m, "g_row")[0].rhs, bits("grid", 5, 3));
     assert_eq!(assigns(m, "g_bit")[0].rhs, bits("grid", 5, 5));
     assert_eq!(assigns(m, "g_var")[0].rhs, op(Op::Index, vec![bits("grid", 2, 0), sig("sel")]));
-    let row = |k: &str| op(Op::Index, vec![sig("grid"), op(Op::Add, vec![op(Op::Mul, vec![bits("sel", 0, 0), c("3")]), c(k)])]);
+    let wide = op(Op::Concat, vec![c("32'd0"), bits("sel", 0, 0)]);
+    let row = |k: &str| op(Op::Index, vec![sig("grid"), op(Op::Add, vec![op(Op::Mul, vec![wide.clone(), c("3")]), c(k)])]);
     assert_eq!(assigns(m, "g_rowvar")[0].rhs, op(Op::Concat, vec![row("2"), row("1"), row("0")]));
     // `[7:4] off`, `[0:3] asc` and a slice of two elements of `[2:0][1:0] pairs`.
     assert_eq!(assigns(m, "off_bit")[0].rhs, bits("off", 1, 1));

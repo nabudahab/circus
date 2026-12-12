@@ -1825,6 +1825,10 @@ impl<'a> Cx<'a> {
         let base = Expr::Sig { sig: sig.to_string(), bits: base_bits };
         // Position of the element counted from the least significant one.
         let pos = match (a >= b, b) {
+            // A narrow signed index is widened first: -1 selects nothing.
+            (true, 0) if n.get("selector").and_then(|x| s(x, "type")).is_some_and(|t| self.signed_type(t)) => {
+                bin(Op::Sub, idx.clone(), konst("0"))
+            }
             (true, 0) => idx.clone(),
             (true, b) => bin(Op::Sub, idx.clone(), konst(b.to_string())),
             (false, b) => bin(Op::Sub, konst(b.to_string()), idx.clone()),
@@ -1832,8 +1836,11 @@ impl<'a> Cx<'a> {
         if w == 1 {
             return Some(bin(Op::Index, base, pos));
         }
-        // Bit k of the element is bit pos * w + k of the base, most significant first.
-        let scaled = bin(Op::Mul, pos, konst(w.to_string()));
+        // Bit k of the element is bit pos * w + k of the base, most significant
+        // first. Widened first: an index out of range must stay out of range
+        // (it reads x), not wrap round to another element.
+        let wide = Expr::Op { op: Op::Concat, args: vec![konst("32'd0"), pos] };
+        let scaled = bin(Op::Mul, wide, konst(w.to_string()));
         let bits = (0..w).rev().map(|k| bin(Op::Index, base.clone(), bin(Op::Add, scaled.clone(), konst(k.to_string())))).collect();
         Some(Expr::Op { op: Op::Concat, args: bits })
     }
