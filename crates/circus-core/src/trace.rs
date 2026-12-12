@@ -22,7 +22,8 @@
 
 use crate::eval::{self, Bit, Env, Value};
 use crate::graph::{
-    AssignKind, Assignment, Condition, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Op, Register, ResetKind, Source,
+    AssignKind, Assignment, ClockEvent, Condition, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Op, Register, ResetKind,
+    Source,
 };
 use crate::waves::{ScopeChoice, Waves};
 use serde::Serialize;
@@ -60,7 +61,12 @@ pub struct TraceStep {
     pub branch: Vec<BranchStep>,
     pub source: Option<SourceRef>,
     pub inputs: Vec<InputValue>,
+    /// The event that loaded the whole value; none unless it is certain.
     pub load: Option<Load>,
+    /// A register only, when no event is certain to have loaded the whole
+    /// value: the events that may have.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub load_candidates: Vec<LoadCandidate>,
     /// A register only: the latest active edge after `load` at which no
     /// assignment applied, so the register held its value.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,14 +90,15 @@ pub struct TraceStep {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Unresolved {
-    /// A condition is `x` or could not be evaluated, so which assignment
-    /// applied is unknown.
+    /// A condition is `x` or could not be evaluated, or the bits written
+    /// depend on an index, so which assignment applied is unknown.
     Ambiguous,
     /// The value comes from several assignments, each to its own bits, each
     /// certain.
     Parts,
-    /// Several drivers or processes write the signal; Circus does not
-    /// resolve them and did not trace this step.
+    /// Circus did not trace this step: several drivers or processes write
+    /// the signal, no single clock edge loads it, or the waveform lacks the
+    /// clock.
     NotRun,
 }
 
@@ -166,6 +173,25 @@ pub struct Load {
     pub edge_time: u64,
     pub enable: Option<String>,
     pub reset: bool,
+}
+
+/// An event that may have loaded a register, or loaded some of its bits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LoadCandidate {
+    /// The event as the RTL writes it: `posedge clk`.
+    pub event: String,
+    /// The path of the signal the event watches, when it watches one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    /// When the event last occurred at or before the step's time; left out
+    /// when the waveform does not show it or Circus does not evaluate it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_time: Option<u64>,
+    /// The bits certainly loaded then, each `[msb, lsb]`; left out when
+    /// whether the event loaded anything is not certain.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bits: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -324,11 +350,22 @@ impl Env for ModEnv<'_, '_> {
     }
 }
 
-enum Choice<'g> {
-    Taken(&'g Assignment),
-    /// No assignment is certain: a condition was `x` or not evaluated.
+/// What the assignments to one signal do at one time, resolved bit by bit:
+/// a later assignment overrides an earlier one only in the bits it writes.
+enum Outcome<'g> {
+    /// Certain assignments, in source order, each with the bits no later one
+    /// overrides; and the bits none of them writes.
+    Taken(Vec<Write<'g>>, Vec<[u32; 2]>),
+    /// Some bits are undecided: a condition was `x` or not evaluated, or an
+    /// index selects the bits. Every candidate, in source order.
     Ambiguous(Vec<&'g Assignment>),
     NoneApplies,
+}
+
+/// An assignment and the bits whose value it decides, most significant first.
+struct Write<'g> {
+    a: &'g Assignment,
+    bits: Vec<[u32; 2]>,
 }
 
 /// The text of a guard: as written in the RTL (`fwd_grant[0][1]`), or its
@@ -385,15 +422,23 @@ fn applies(a: &Assignment, env: &mut ModEnv) -> Result<bool, String> {
     }
 }
 
-/// Picks the last applicable assignment (later assignments override earlier ones).
-fn choose<'g>(assigns: &[&'g Assignment], env: &mut ModEnv, notes: &mut Notes) -> Choice<'g> {
-    let mut unsure: Vec<&'g Assignment> = Vec::new();
+/// Resolves `assigns` (in source order) to a signal of `width` bits.
+fn choose<'g>(assigns: &[&'g Assignment], width: u32, env: &mut ModEnv, notes: &mut Notes) -> Outcome<'g> {
+    let mut open = vec![interval(None, width)];
+    let (mut taken, mut unsure): (Vec<Write>, Vec<&Assignment>) = (Vec::new(), Vec::new());
     for a in assigns.iter().rev() {
+        let (bits, rest) = split(&open, interval(a.bits, width));
+        if bits.is_empty() {
+            continue; // Later assignments write every bit it does.
+        }
         match applies(a, env) {
-            Ok(true) if unsure.is_empty() => return Choice::Taken(a),
-            Ok(true) => {
+            Ok(true) if a.indexed => {
+                notes.push(format!("{}: which bits of `{}` it writes depends on an index, which is not evaluated", a.id, a.target));
                 unsure.push(a);
-                break;
+            }
+            Ok(true) => {
+                taken.push(Write { a, bits });
+                open = rest;
             }
             Ok(false) => {}
             Err(reason) => {
@@ -402,15 +447,33 @@ fn choose<'g>(assigns: &[&'g Assignment], env: &mut ModEnv, notes: &mut Notes) -
             }
         }
     }
+    taken.reverse();
     if unsure.is_empty() {
-        return Choice::NoneApplies;
+        return if taken.is_empty() { Outcome::NoneApplies } else { Outcome::Taken(taken, open) };
     }
-    unsure.reverse();
-    notes.push(format!(
-        "no single assignment is certain; candidates: {}",
-        unsure.iter().map(|a| describe(a)).collect::<Vec<_>>().join(", ")
-    ));
-    Choice::Ambiguous(unsure)
+    let all: Vec<&'g Assignment> =
+        assigns.iter().copied().filter(|a| unsure.iter().chain(taken.iter().map(|w| &w.a)).any(|b| std::ptr::eq(*a, *b))).collect();
+    notes.push(format!("no single assignment is certain; candidates: {}", all.iter().map(|a| describe(a)).collect::<Vec<_>>().join(", ")));
+    Outcome::Ambiguous(all)
+}
+
+/// The parts of `open` inside `by`, and the parts outside it.
+fn split(open: &[[u32; 2]], by: [u32; 2]) -> (Vec<[u32; 2]>, Vec<[u32; 2]>) {
+    let (mut inside, mut outside) = (Vec::new(), Vec::new());
+    for &o in open {
+        if !overlap(o, by) {
+            outside.push(o);
+            continue;
+        }
+        inside.push([o[0].min(by[0]), o[1].max(by[1])]);
+        if o[0] > by[0] {
+            outside.push([o[0], by[0] + 1]);
+        }
+        if by[1] > o[1] {
+            outside.push([by[1] - 1, o[1]]);
+        }
+    }
+    (inside, outside)
 }
 
 fn describe(a: &Assignment) -> String {
@@ -462,19 +525,6 @@ fn candidate(a: &Assignment) -> Candidate {
     Candidate { assignment: Some(a.id.clone()), driver: None, bits: a.bits, source: source_ref(&a.arm).or_else(|| source_ref(&a.source)) }
 }
 
-/// Assignments grouped by the bits they write, in first-seen order; each
-/// group keeps source order.
-fn by_bits<'g>(assigns: &[&'g Assignment]) -> Vec<Vec<&'g Assignment>> {
-    let mut groups: Vec<Vec<&'g Assignment>> = Vec::new();
-    for a in assigns {
-        match groups.iter_mut().find(|g| g[0].bits == a.bits) {
-            Some(g) => g.push(a),
-            None => groups.push(vec![a]),
-        }
-    }
-    groups
-}
-
 /// Bit intervals `[msb, lsb]` (msb >= lsb) overlap.
 fn overlap(a: [u32; 2], b: [u32; 2]) -> bool {
     a[1] <= b[0] && b[1] <= a[0]
@@ -483,8 +533,14 @@ fn overlap(a: [u32; 2], b: [u32; 2]) -> bool {
 fn interval(bits: Option<[u32; 2]>, width: u32) -> [u32; 2] {
     match bits {
         Some([m, l]) => [m.max(l), m.min(l)],
-        None => [width.saturating_sub(1), 0],
+        // A width of 0 is unknown.
+        None => [width.checked_sub(1).unwrap_or(u32::MAX), 0],
     }
+}
+
+/// `[7:4], [0]`.
+fn ranges_text(bits: &[[u32; 2]]) -> String {
+    bits.iter().map(|b| bits_text(Some(*b))).collect::<Vec<_>>().join(", ")
 }
 
 /// Whether every pair of bit sets (one per driver) is disjoint.
@@ -497,35 +553,6 @@ fn pairwise_disjoint(sets: &[Vec<[u32; 2]>]) -> bool {
         }
     }
     true
-}
-
-/// What every group of assignments (one per written bit range) does at one time.
-enum Parts<'g> {
-    /// Each listed assignment applies; the other groups do not.
-    Taken(Vec<&'g Assignment>),
-    /// Some group is undecided: every candidate of every group.
-    Ambiguous(Vec<&'g Assignment>),
-    NoneApplies,
-}
-
-fn choose_parts<'g>(groups: &[Vec<&'g Assignment>], env: &mut ModEnv, notes: &mut Notes) -> Parts<'g> {
-    let mut taken = Vec::new();
-    let mut unsure = Vec::new();
-    for g in groups {
-        match choose(g, env, notes) {
-            Choice::Taken(a) => taken.push(a),
-            Choice::Ambiguous(c) => unsure.extend(c),
-            Choice::NoneApplies => {}
-        }
-    }
-    if !unsure.is_empty() {
-        unsure.extend(taken);
-        Parts::Ambiguous(unsure)
-    } else if taken.is_empty() {
-        Parts::NoneApplies
-    } else {
-        Parts::Taken(taken)
-    }
 }
 
 /// The drivers of one signal in one module.
@@ -613,26 +640,24 @@ impl<'a, 'g> Tracer<'a, 'g> {
     }
 
     /// Notes when the rhs, evaluated from recorded inputs, disagrees with the
-    /// recorded value, or why it could not be evaluated.
-    fn check_rhs(&mut self, frame: &Frame<'g>, a: &Assignment, at: Option<u64>, recorded: &Result<Value, String>) {
+    /// recorded value in the bits it decides, or why it could not be evaluated.
+    fn check_rhs(&mut self, frame: &Frame<'g>, w: &Write<'g>, at: Option<u64>, recorded: &Result<Value, String>) {
+        let a = w.a;
         let Some(width) = frame.module.signal_width(&a.target) else {
             return;
         };
-        let width = match a.bits {
-            Some([m, l]) => m.abs_diff(l) + 1,
-            None => width,
-        };
+        let [msb, lsb] = interval(a.bits, width);
+        let width = if a.bits.is_some() { msb - lsb + 1 } else { width };
         let mut env = self.env(frame, at);
         match eval::eval_sized(&a.rhs, &mut env, width) {
             Ok(v) => {
-                if let Ok(r) = recorded {
-                    let r = match a.bits {
-                        Some([m, l]) => r.slice(m, l),
-                        None => r.clone(),
-                    };
+                for &[m, l] in w.bits.iter().filter(|b| b[0] < lsb.saturating_add(width)) {
+                    let Ok(r) = recorded else { return };
+                    let (r, v) = (r.slice(m, l), v.slice(m - lsb, l - lsb));
                     if r != v {
+                        let part = if w.bits.len() > 1 { format!(" in bits {}", bits_text(Some([m, l]))) } else { String::new() };
                         self.notes.push(format!(
-                            "rhs of {} evaluates to {} from the recorded inputs; the waveform shows {}",
+                            "rhs of {} evaluates to {}{part} from the recorded inputs; the waveform shows {}",
                             a.id,
                             v.display(),
                             r.display()
@@ -648,42 +673,40 @@ impl<'a, 'g> Tracer<'a, 'g> {
         step.element = Element::Comb;
         let assigns: Vec<&'g Assignment> =
             frame.module.assignments.iter().filter(|a| a.target == signal && a.kind == AssignKind::Comb).collect();
-        let groups = by_bits(&assigns);
+        let width = frame.module.signal_width(signal).unwrap_or(0);
         let time = Some(step.time);
         let mut sources = BTreeSet::new();
         let mut notes = Notes::default();
         let mut env = self.env(frame, time);
-        let choice = choose_parts(&groups, &mut env, &mut notes);
+        let outcome = choose(&assigns, width, &mut env, &mut notes);
         notes.0.into_iter().for_each(|n| self.notes.push(n));
-        match choice {
-            Parts::Taken(taken) if taken.len() == 1 && groups.len() == 1 => {
-                let a = taken[0];
+        match outcome {
+            Outcome::Taken(taken, left) if taken.len() == 1 && left.is_empty() => {
+                let a = taken[0].a;
                 sources.extend(a.sources.iter().cloned());
                 step.assignment = Some(a.id.clone());
                 step.source = source_ref(&a.source);
                 step.span = source_ref(&a.arm);
                 let mut env = self.env(frame, time);
                 step.branch = branch(a, &mut env);
-                self.check_rhs(frame, a, time, recorded);
+                self.check_rhs(frame, &taken[0], time, recorded);
                 if a.sources.is_empty() && a.conditions.is_empty() && matches!(a.rhs, Expr::Const { .. }) {
                     step.element = Element::Constant;
                 }
             }
-            Parts::Taken(taken) => {
-                taken.iter().for_each(|a| sources.extend(a.sources.iter().cloned()));
-                self.parts(frame, signal, &groups, &taken, None, time, recorded, step);
+            Outcome::Taken(taken, left) => {
+                taken.iter().for_each(|w| sources.extend(w.a.sources.iter().cloned()));
+                self.parts(frame, signal, &taken, &left, None, time, recorded, step);
             }
-            Parts::Ambiguous(cands) => {
+            Outcome::Ambiguous(cands) => {
                 cands.iter().for_each(|a| sources.extend(a.sources.iter().cloned()));
                 step.unresolved = Some(Unresolved::Ambiguous);
                 step.candidates = cands.iter().map(|a| candidate(a)).collect();
                 // The statement is known even when its branch is not: name the first line.
                 step.source = source_ref(&cands[0].source);
             }
-            Parts::NoneApplies => {
-                for g in &groups {
-                    self.notes.push(format!("no assignment to `{signal}`{} applies at {}", bits_text(g[0].bits), step.time));
-                }
+            Outcome::NoneApplies => {
+                self.notes.push(format!("no assignment to `{signal}` applies at {}", step.time));
                 // The value is held, as in a latch: when it was loaded is not traced.
                 self.notes.push(format!("`{signal}` holds an earlier value; the assignment that loaded it is not traced"));
                 step.unresolved = Some(Unresolved::NotRun);
@@ -694,43 +717,69 @@ impl<'a, 'g> Tracer<'a, 'g> {
         step.inputs = self.local_inputs(frame, &sources, time);
     }
 
-    /// A value assembled from several assignments (`taken`, one per bit
-    /// range) at `edge` (a register) or at the step's time.
+    /// A value assembled from the assignments `taken`, each certain in its
+    /// own bits, at `edge` (a register) or at the step's time. Nothing writes
+    /// the bits `left`.
     #[allow(clippy::too_many_arguments)]
     fn parts(
         &mut self,
         frame: &Frame<'g>,
         signal: &str,
-        groups: &[Vec<&'g Assignment>],
-        taken: &[&'g Assignment],
+        taken: &[Write<'g>],
+        left: &[[u32; 2]],
         edge: Option<u64>,
         at: Option<u64>,
         recorded: &Result<Value, String>,
         step: &mut TraceStep,
     ) {
         step.unresolved = Some(Unresolved::Parts);
-        step.candidates = taken.iter().map(|a| candidate(a)).collect();
-        step.source = source_ref(&taken[0].source);
+        for w in taken {
+            step.candidates.extend(w.bits.iter().map(|b| Candidate { bits: Some(*b), ..candidate(w.a) }));
+        }
+        step.source = source_ref(&taken[0].a.source);
         let when = edge.map(|t| format!(" at the edge at {t}")).unwrap_or_default();
-        let list: Vec<String> = taken
-            .iter()
-            .map(|a| format!("{} writes {}", describe(a), if a.bits.is_some() { bits_text(a.bits) } else { "all bits".into() }))
-            .collect();
+        let list: Vec<String> = taken.iter().map(|w| format!("{} writes {}", describe(w.a), ranges_text(&w.bits))).collect();
         self.notes.push(format!("`{signal}` is assigned in parts{when}: {}", list.join("; ")));
-        if taken.len() < groups.len() {
+        if !left.is_empty() {
             self.notes.push(format!(
-                "bits of `{signal}` that no assignment above writes{} keep an earlier value",
-                if edge.is_some() { " at that edge" } else { "" }
+                "no assignment writes bits {} of `{signal}` {}: they hold an earlier value or have no driver",
+                ranges_text(left),
+                if edge.is_some() { "at that edge" } else { "now" }
             ));
         }
-        // Each part's right-hand side against its recorded bits, when no part overrides another.
-        let width = frame.module.signal_width(signal).unwrap_or(0);
-        let sets: Vec<Vec<[u32; 2]>> = taken.iter().map(|a| vec![interval(a.bits, width)]).collect();
-        if pairwise_disjoint(&sets) {
-            for a in taken {
-                self.check_rhs(frame, a, at, recorded);
+        for w in taken {
+            self.check_rhs(frame, w, at, recorded);
+        }
+    }
+
+    /// The events of the clocked processes that make `seq`, each with its
+    /// latest occurrence at or before `time`.
+    fn events(&mut self, frame: &Frame<'g>, seq: &[&'g Assignment], time: u64) -> Vec<LoadCandidate> {
+        let mut processes: Vec<Option<u32>> = seq.iter().map(|a| a.process).collect();
+        processes.dedup();
+        let of = |p: &crate::graph::ClockedProcess| processes.contains(&Some(p.process));
+        let mut out: Vec<LoadCandidate> = Vec::new();
+        for e in frame.module.clocked.iter().filter(|p| of(p)).flat_map(|p| &p.events) {
+            let signal = e.signal.as_ref().map(|s| format!("{}.{s}", frame.path));
+            let edge_time = match (&signal, e.bit, e.edge) {
+                (Some(path), None, Some(edge)) => {
+                    let wf = self.wf(path);
+                    match self.waves.edges_back(&wf, time, edge, 1) {
+                        Ok(v) => v.first().copied(),
+                        Err(err) => {
+                            self.notes.push(err);
+                            None
+                        }
+                    }
+                }
+                _ => None,
+            };
+            let c = LoadCandidate { event: e.text.clone(), signal, edge_time, bits: Vec::new() };
+            if !out.contains(&c) {
+                out.push(c);
             }
         }
+        out
     }
 
     /// Several drivers or processes write `signal`: list every candidate and
@@ -775,6 +824,8 @@ impl<'a, 'g> Tracer<'a, 'g> {
                 d.seq.len(),
                 list.join(", ")
             ));
+            let seq: Vec<&Assignment> = d.seq.values().flatten().copied().collect();
+            step.load_candidates = self.events(frame, &seq, step.time);
         } else {
             self.notes.push(format!(
                 "`{signal}` has {} drivers; a net with several drivers resolves by drive strength, which Circus does not trace. Candidates: {}",
@@ -839,8 +890,19 @@ impl<'a, 'g> Tracer<'a, 'g> {
         let signal = reg.signal.as_str();
         let seq: Vec<&'g Assignment> =
             frame.module.assignments.iter().filter(|a| a.target == signal && a.kind == AssignKind::Seq).collect();
-        let groups = by_bits(&seq);
+        let width = frame.module.signal_width(signal).unwrap_or(0);
         let time = step.time;
+        let events = frame.module.events_of(seq[0]);
+        if let Some(events) = events.filter(|e| !matches!(e, [ClockEvent { signal: Some(_), bit: None, edge: Some(_), .. }])) {
+            let list = events.iter().map(|e| format!("`{}`", e.text)).collect::<Vec<_>>().join(", ");
+            self.notes.push(if events.len() == 1 {
+                format!("the block that writes `{signal}` runs at {list}, which Circus does not evaluate: its load is not traced")
+            } else {
+                format!("the block that writes `{signal}` runs at each of {list}: which one loaded it is not traced")
+            });
+            self.load_not_run(frame, reg, &seq, step);
+            return;
+        }
         let clock = format!("{}.{}", frame.path, reg.clock);
         let clock_wf = self.wf(&clock);
         let reg_wf = self.wf(&step.path);
@@ -867,12 +929,19 @@ impl<'a, 'g> Tracer<'a, 'g> {
         let mut clock_ok = true;
         let mut first_fetch = true;
         let mut no_edges = false;
+        let mut gave_up = false;
 
         enum Found<'x> {
-            /// Event time, the assignments taken (one per written bit
-            /// range), the sample time, and whether the event was a reset assertion.
-            Load(u64, Vec<&'x Assignment>, Option<u64>, bool),
-            Ambiguous(u64, Vec<&'x Assignment>, Option<u64>),
+            /// The event, the assignments taken with their bits, and the bits none writes.
+            Load(LoadEvent, Vec<Write<'x>>, Vec<[u32; 2]>),
+            Ambiguous(LoadEvent, Vec<&'x Assignment>),
+        }
+        #[derive(Clone, Copy)]
+        struct LoadEvent {
+            time: u64,
+            /// When the block's reads are valued; `None` before time 0.
+            sample: Option<u64>,
+            is_reset: bool,
         }
         let mut found = None;
         // The latest clock edge at which nothing loaded, with its sample time.
@@ -896,6 +965,9 @@ impl<'a, 'g> Tracer<'a, 'g> {
                     first_fetch = false;
                 }
             }
+            if !clock_ok {
+                break; // Without the clock, any later edge may have loaded it.
+            }
             // Latest event first; at equal times the reset assertion wins.
             let (t, is_reset) = match (clock_buf.front().copied(), resets.peek().copied()) {
                 (None, None) => break,
@@ -909,17 +981,18 @@ impl<'a, 'g> Tracer<'a, 'g> {
             let sample = if is_reset { Some(t) } else { t.checked_sub(1) };
             let mut notes = Notes::default();
             let mut env = self.env(frame, sample);
-            match choose_parts(&groups, &mut env, &mut notes) {
-                Parts::Taken(a) => {
-                    found = Some(Found::Load(t, a, sample, is_reset));
+            let event = LoadEvent { time: t, sample, is_reset };
+            match choose(&seq, width, &mut env, &mut notes) {
+                Outcome::Taken(writes, left) => {
+                    found = Some(Found::Load(event, writes, left));
                     break;
                 }
-                Parts::Ambiguous(c) => {
+                Outcome::Ambiguous(c) => {
                     notes.0.into_iter().for_each(|n| self.notes.push(n));
-                    found = Some(Found::Ambiguous(t, c, sample));
+                    found = Some(Found::Ambiguous(event, c));
                     break;
                 }
-                Parts::NoneApplies => {
+                Outcome::NoneApplies => {
                     if hold.is_none() && !is_reset {
                         hold = Some((t, sample));
                     }
@@ -933,8 +1006,13 @@ impl<'a, 'g> Tracer<'a, 'g> {
             }
             if scanned >= EDGE_SCAN_LIMIT {
                 self.notes.push(format!("no load found in the last {EDGE_SCAN_LIMIT} events before {time}"));
+                gave_up = true;
                 break;
             }
+        }
+        if !clock_ok || gave_up {
+            self.load_not_run(frame, reg, &seq, step);
+            return;
         }
         if found.is_none() {
             if no_edges {
@@ -954,26 +1032,45 @@ impl<'a, 'g> Tracer<'a, 'g> {
         }
 
         let mut sample: Option<u64> = Some(time);
+        let candidate_event = |e: &LoadEvent, bits: Vec<[u32; 2]>| {
+            let (word, signal) = match (&reg.reset, e.is_reset) {
+                (Some(r), true) => (if r.active == Level::Low { "negedge" } else { "posedge" }, r.signal.as_str()),
+                _ => (if reg.edge == Edge::Neg { "negedge" } else { "posedge" }, reg.clock.as_str()),
+            };
+            LoadCandidate {
+                event: format!("{word} {signal}"),
+                signal: Some(format!("{}.{signal}", frame.path)),
+                edge_time: Some(e.time),
+                bits,
+            }
+        };
         match found {
-            Some(Found::Load(t, taken, at, is_reset)) if taken.len() > 1 || (groups.len() > 1 && taken[0].bits.is_some()) => {
-                sample = at;
-                let src: BTreeSet<String> = taken.iter().flat_map(|a| a.sources.iter().cloned()).collect();
+            Some(Found::Load(e, taken, left)) if taken.len() > 1 || !left.is_empty() => {
+                sample = e.sample;
+                let src: BTreeSet<String> = taken.iter().flat_map(|w| w.a.sources.iter().cloned()).collect();
                 step.inputs = self.local_inputs(frame, &src, sample);
-                let reset = taken.iter().all(|a| a.reset);
-                step.load = Some(Load { edge_time: t, enable: None, reset });
-                if is_reset {
-                    let rp = reset_path.as_deref().unwrap_or_default();
-                    self.notes.push(format!("asynchronous reset `{rp}` was asserted at {t}"));
+                // An edge that writes some bits did not load the whole value.
+                if left.is_empty() {
+                    step.load = Some(Load { edge_time: e.time, enable: None, reset: taken.iter().all(|w| w.a.reset) });
+                } else {
+                    let mut bits: Vec<[u32; 2]> = taken.iter().flat_map(|w| w.bits.iter().copied()).collect();
+                    bits.sort_by(|a, b| b.cmp(a));
+                    step.load_candidates = vec![candidate_event(&e, bits)];
                 }
-                self.parts(frame, signal, &groups, &taken, Some(t), sample, recorded, step);
+                if e.is_reset {
+                    let rp = reset_path.as_deref().unwrap_or_default();
+                    self.notes.push(format!("asynchronous reset `{rp}` was asserted at {}", e.time));
+                }
+                self.parts(frame, signal, &taken, &left, Some(e.time), sample, recorded, step);
                 if let Some((h, at)) = hold {
                     step.held = Some(self.held(frame, &seq, h, at));
-                    self.notes.push(format!("held at {h}: no assignment to `{signal}` applied; it last loaded at {t}"));
+                    self.notes.push(format!("held at {h}: no assignment to `{signal}` applied; it last loaded at {}", e.time));
                 }
             }
-            Some(Found::Load(t, taken, at, is_reset)) => {
-                let a = taken[0];
-                sample = at;
+            Some(Found::Load(e, taken, _)) => {
+                let a = taken[0].a;
+                let t = e.time;
+                sample = e.sample;
                 step.assignment = Some(a.id.clone());
                 step.source = source_ref(&a.source);
                 step.span = source_ref(&a.arm);
@@ -989,7 +1086,7 @@ impl<'a, 'g> Tracer<'a, 'g> {
                         reset_sig.is_none_or(|r| !s.contains(r))
                     });
                 step.load = Some(Load { edge_time: t, enable: has_enable.then(|| "0x1".into()), reset: a.reset });
-                if is_reset {
+                if e.is_reset {
                     let rp = reset_path.as_deref().unwrap_or_default();
                     self.notes.push(if a.reset {
                         format!("loaded when asynchronous reset `{rp}` was asserted at {t}")
@@ -997,22 +1094,24 @@ impl<'a, 'g> Tracer<'a, 'g> {
                         format!("asynchronous reset `{rp}` was asserted at {t}, but the block took a non-reset branch")
                     });
                 }
-                self.check_rhs(frame, a, sample, recorded);
+                self.check_rhs(frame, &taken[0], sample, recorded);
                 if let Some((h, at)) = hold {
                     step.held = Some(self.held(frame, &seq, h, at));
                     self.notes.push(format!("held at {h}: no assignment to `{signal}` applied; it last loaded at {t}"));
                 }
             }
-            Some(Found::Ambiguous(t, cands, at)) => {
-                sample = at;
+            Some(Found::Ambiguous(e, cands)) => {
+                sample = e.sample;
                 let mut src = BTreeSet::new();
                 cands.iter().for_each(|a| src.extend(a.sources.iter().cloned()));
                 step.inputs = self.local_inputs(frame, &src, sample);
                 step.source = source_ref(&reg.source);
                 step.unresolved = Some(Unresolved::Ambiguous);
                 step.candidates = cands.iter().map(|a| candidate(a)).collect();
-                step.load = Some(Load { edge_time: t, enable: None, reset: cands.iter().all(|a| a.reset) });
-                if let Some(tc) = last_change.filter(|tc| *tc < t) {
+                // The event may have loaded the register or left it as it was.
+                step.load_candidates = vec![candidate_event(&e, Vec::new())];
+                self.notes.push(format!("whether the event at {} loaded `{signal}`, and from what, is not certain", e.time));
+                if let Some(tc) = last_change.filter(|tc| *tc < e.time) {
                     self.notes.push(format!("`{}` last changed at {tc}", step.path));
                 }
             }
@@ -1043,6 +1142,26 @@ impl<'a, 'g> Tracer<'a, 'g> {
             }
             step.reset = Some(ResetInfo { signal: rp, value: display(&v), active: r.active, kind: r.kind, reset_value: r.value.clone() });
         }
+    }
+
+    /// The register's load was not traced: every event and every assignment
+    /// is a candidate.
+    fn load_not_run(&mut self, frame: &Frame<'g>, reg: &Register, seq: &[&'g Assignment], step: &mut TraceStep) {
+        step.load_candidates = self.events(frame, seq, step.time);
+        if let Some(r) = reg.reset.as_ref().filter(|r| r.kind == ResetKind::Async) {
+            let (edge, word) = if r.active == Level::Low { (Edge::Neg, "negedge") } else { (Edge::Pos, "posedge") };
+            let path = format!("{}.{}", frame.path, r.signal);
+            let at = self.waves.edges_back(&self.wf(&path), step.time, edge, 1);
+            step.load_candidates.push(LoadCandidate {
+                event: format!("{word} {}", r.signal),
+                signal: Some(path),
+                edge_time: at.ok().and_then(|v| v.first().copied()),
+                bits: Vec::new(),
+            });
+        }
+        step.unresolved = Some(Unresolved::NotRun);
+        step.candidates = seq.iter().map(|a| candidate(a)).collect();
+        step.source = source_ref(&reg.source);
     }
 
     /// The conditions of a register's assignments at an edge where none applied.
@@ -1160,6 +1279,7 @@ pub fn trace(graph: &ImplGraph, waves: &mut Waves, scope: &str, path: &str, time
         source: None,
         inputs: Vec::new(),
         load: None,
+        load_candidates: Vec::new(),
         held: None,
         reset: None,
         notes: Vec::new(),
@@ -1253,13 +1373,19 @@ pub fn clocks(graph: &ImplGraph) -> Result<Vec<Clock>, String> {
             return Err(format!("instance hierarchy deeper than 64 at `{}`", frames.last().unwrap().path));
         }
         let f = frames.last().unwrap();
-        for reg in &f.module.registers {
-            let path = resolve_up(&frames, &reg.clock);
+        // Every event that watches a whole signal; the waveform is stepped by signals.
+        let mut uses: Vec<(&str, Option<Edge>)> = Vec::new();
+        if f.module.clocked.is_empty() {
+            uses.extend(f.module.registers.iter().map(|r| (r.clock.as_str(), Some(r.edge))));
+        }
+        for e in f.module.clocked.iter().flat_map(|p| &p.events).filter(|e| e.bit.is_none()) {
+            uses.extend(e.signal.as_deref().map(|s| (s, e.edge)));
+        }
+        for (clock, edge) in uses {
+            let path = resolve_up(&frames, clock);
             let c = found.entry(path.clone()).or_insert(Clock { path, pos: false, neg: false });
-            match reg.edge {
-                Edge::Pos => c.pos = true,
-                Edge::Neg => c.neg = true,
-            }
+            c.pos |= edge != Some(Edge::Neg);
+            c.neg |= edge != Some(Edge::Pos);
         }
         for inst in f.module.instances.iter().rev() {
             let mut next = frames.clone();

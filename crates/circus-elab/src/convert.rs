@@ -6,9 +6,11 @@
 //!   integer types, enums, packed structs and unions, typedefs). A width of
 //!   0 means the type could not be sized.
 //! - Registers: an `always_ff`, or an `always` whose event list has an edge.
-//!   With several edge events, a top-level `if` that tests one of them
-//!   (`rst`, `!rst_n`, `~rst_n`, `rst_n == 0`) makes it an asynchronous
-//!   reset; the remaining edge is the clock. With one edge event, a
+//!   With several events, a block whose every statement is an `if` that
+//!   tests one of them (`rst`, `!rst_n`, `~rst_n`, `rst_n == 0`) makes it an
+//!   asynchronous reset; the remaining event is the clock. When more than
+//!   one remains, or it is not an edge of a signal, `clocked` says so and no
+//!   single clock is claimed. With one edge event, a
 //!   top-level `if` testing a one-bit signal whose name contains `rst` or
 //!   `reset`, one of whose sides assigns only constants, is a synchronous
 //!   reset. The reset branch is the side that assigns only constants (when
@@ -53,8 +55,8 @@
 
 use crate::Error;
 use circus_core::graph::{
-    AssignKind, Assignment, Condition, Connection, Direction, Edge, Expr, ImplGraph, Instance, Level, Module, Op, OpaqueTag, Port,
-    Register, Reset, ResetKind, Signal, Source, SCHEMA,
+    AssignKind, Assignment, ClockEvent, ClockedProcess, Condition, Connection, Direction, Edge, Expr, ImplGraph, Instance, Level, Module,
+    Op, OpaqueTag, Port, Register, Reset, ResetKind, Signal, Source, SCHEMA,
 };
 use serde_json::Value as J;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -380,10 +382,20 @@ struct Stmt<'a> {
     blocking: bool,
 }
 
+/// One event of a procedural block.
+struct Event {
+    event: ClockEvent,
+    /// The signal the event reads, or its text.
+    name: String,
+    is_edge: bool,
+}
+
 /// A raw assignment from a statement walk.
 struct Raw<'a> {
     target: String,
     bits: Option<[u32; 2]>,
+    /// The target is selected by an index that is not resolved.
+    indexed: bool,
     rhs: Expr,
     conditions: Vec<Condition>,
     reset: bool,
@@ -955,6 +967,7 @@ impl<'a> Cx<'a> {
                     let raw = Raw {
                         target: target.clone(),
                         bits: None,
+                        indexed: false,
                         rhs: self.expr(init, scope),
                         conditions: vec![],
                         reset: false,
@@ -1031,6 +1044,7 @@ impl<'a> Cx<'a> {
             let raw = Raw {
                 target: format!("{inner}{port_name}"),
                 bits: None,
+                indexed: false,
                 rhs: self.expr(e, scope),
                 conditions: vec![],
                 reset: false,
@@ -1087,56 +1101,73 @@ impl<'a> Cx<'a> {
             return;
         }
         let Some(body) = pb.get("body") else { return };
-        let (events, stmt) = if kind(body) == "Timed" { (self.events(body.get("timing")), body.get("stmt")) } else { (vec![], Some(body)) };
+        let (timing, stmt) = if kind(body) == "Timed" { (body.get("timing"), body.get("stmt")) } else { (None, Some(body)) };
         let Some(stmt) = stmt else { return };
-        let edges: Vec<(String, Edge)> = events.into_iter().filter_map(|(e, edge)| Some((self.local_sig(e, scope)?, edge?))).collect();
-        if edges.is_empty() || matches!(pk, "AlwaysComb" | "AlwaysLatch") {
+        let events = if matches!(pk, "AlwaysComb" | "AlwaysLatch") { vec![] } else { self.events(timing, stmt, scope) };
+        // A list of levels (`@(a or b)`, `@*`) is combinational; one edge makes the block clocked.
+        if !events.iter().any(|e| e.is_edge) {
             let raws = self.walk_block(false, |out| self.walk(stmt, &[], false, scope, out));
             self.push_raws(raws, AssignKind::Comb, module);
             return;
         }
 
-        // Clocked: look for a reset branch at the top of the block. The
-        // branch that holds the reset is the one that loads only constants;
-        // when both or neither do, the one the test selects at the reset's
-        // active level. An async reset is active at the level its event
-        // reaches (`negedge rst_n`: low), whatever the branch tests, so a
-        // mis-polarized `if (rst_n) q <= 0;` stays visible.
-        let top = unwrap_single(stmt);
+        // Look for a reset: every statement of the block an `if` that tests
+        // the same one. The branch that holds the reset is the one that loads
+        // only constants; when both or neither do, the one the test selects
+        // at the reset's active level. An async reset is active at the level
+        // its event reaches (`negedge rst_n`: low), whatever the branch
+        // tests, so a mis-polarized `if (rst_n) q <= 0;` stays visible.
+        let tops = statements(stmt);
+        let tests: Vec<(String, Level, bool, bool)> = tops
+            .iter()
+            .filter(|top| kind(top) == "Conditional")
+            .filter_map(|top| {
+                let (sig, level) = self.reset_test(cond_expr(top)?, scope)?;
+                Some((sig, level, self.loads_constants(top.get("ifTrue"), scope), self.loads_constants(top.get("ifFalse"), scope)))
+            })
+            .collect();
         let mut reset: Option<(String, Level, ResetKind)> = None;
-        let mut reset_on_true = true;
-        if kind(top) == "Conditional" {
-            if let Some(cond) = cond_expr(top) {
-                if let Some((sig, level)) = self.reset_test(cond, scope) {
-                    let const_t = self.loads_constants(top.get("ifTrue"), scope);
-                    let const_f = self.loads_constants(top.get("ifFalse"), scope);
-                    if let Some((_, e)) = edges.iter().find(|(n, _)| *n == sig).filter(|_| edges.len() > 1) {
-                        let active = if *e == Edge::Neg { Level::Low } else { Level::High };
-                        reset_on_true = if const_t != const_f { const_t } else { level == active };
-                        reset = Some((sig, active, ResetKind::Async));
-                    } else if edges.len() == 1 && (const_t || const_f) && self.sync_reset_like(&sig, scope) {
-                        reset_on_true = const_t;
-                        let active = if reset_on_true { level } else { flip(level) };
-                        reset = Some((sig, active, ResetKind::Sync));
-                    }
-                }
+        // For each statement, whether its reset branch is the `if` side.
+        let mut reset_on_true: Vec<bool> = Vec::new();
+        if let Some((sig, level, const_t, const_f)) =
+            tests.first().filter(|f| tests.len() == tops.len() && tests.iter().all(|t| t.0 == f.0))
+        {
+            let event = events.iter().find(|e| e.event.signal.as_ref() == Some(sig) && e.event.bit.is_none());
+            if let Some(edge) = event.and_then(|e| e.event.edge).filter(|_| events.len() > 1) {
+                let active = if edge == Edge::Neg { Level::Low } else { Level::High };
+                reset_on_true = tests.iter().map(|(_, level, t, f)| if t != f { *t } else { *level == active }).collect();
+                reset = Some((sig.clone(), active, ResetKind::Async));
+            } else if events.len() == 1 && tops.len() == 1 && (*const_t || *const_f) && self.sync_reset_like(sig, scope) {
+                reset_on_true = vec![*const_t];
+                let active = if *const_t { *level } else { flip(*level) };
+                reset = Some((sig.clone(), active, ResetKind::Sync));
             }
         }
-        let raws = self.walk_block(true, |out| match (&reset, kind(top)) {
-            (Some(_), "Conditional") => {
-                let c = self.expr(cond_expr(top).unwrap_or(&J::Null), scope);
+        let raws = self.walk_block(true, |out| {
+            if reset.is_none() {
+                return self.walk(stmt, &[], false, scope, out);
+            }
+            for (top, on_true) in tops.iter().zip(&reset_on_true) {
+                let c = self.at_pos(self.expr(cond_expr(top).unwrap_or(&J::Null), scope), out.len());
                 let at = cond_expr(top).and_then(|x| self.range_source(x));
                 if let Some(t) = top.get("ifTrue") {
-                    self.walk(t, &[cond(c.clone(), true, at.clone())], reset_on_true, scope, out);
+                    self.walk(t, &[cond(c.clone(), true, at.clone())], *on_true, scope, out);
                 }
                 if let Some(f) = top.get("ifFalse") {
-                    self.walk(f, &[cond(c, false, at)], !reset_on_true, scope, out);
+                    self.walk(f, &[cond(c, false, at)], !*on_true, scope, out);
                 }
             }
-            _ => self.walk(stmt, &[], false, scope, out),
         });
-        let clock = edges.iter().find(|(n, _)| reset.as_ref().is_none_or(|r| r.0 != *n)).or(edges.first()).cloned();
-        let Some((clock, edge)) = clock else { return };
+        let is_reset = |e: &ClockEvent| {
+            reset.as_ref().is_some_and(|(sig, _, k)| *k == ResetKind::Async && e.signal.as_ref() == Some(sig) && e.bit.is_none())
+        };
+        let events: Vec<Event> = events.into_iter().filter(|e| !is_reset(&e.event)).collect();
+        // The clock a register names: `clocked` says when it is not the only event.
+        let Some((clock, edge)) = events.first().map(|e| (e.name.clone(), e.event.edge.unwrap_or(Edge::Pos))) else { return };
+        if raws.is_empty() {
+            return; // Assertions and messages: it writes no signal.
+        }
+        module.clocked.push(ClockedProcess { process: self.process.get(), events: events.into_iter().map(|e| e.event).collect() });
         // One register per target, in first-assignment order.
         let mut order: Vec<String> = Vec::new();
         for r in &raws {
@@ -1169,23 +1200,50 @@ impl<'a> Cx<'a> {
         self.push_raws(raws, AssignKind::Seq, module);
     }
 
-    fn events(&self, timing: Option<&'a J>) -> Vec<(&'a J, Option<Edge>)> {
-        let Some(t) = timing else { return vec![] };
-        let one = |ev: &'a J| -> Option<(&'a J, Option<Edge>)> {
-            if kind(ev) != "SignalEvent" {
-                return None;
+    /// The events that run a procedural block: its event list, and any edge
+    /// its statements wait for.
+    fn events(&self, timing: Option<&'a J>, stmt: &'a J, scope: &Scope) -> Vec<Event> {
+        fn list(t: &J) -> &[J] {
+            if kind(t) == "EventList" {
+                arr(t, "events")
+            } else {
+                std::slice::from_ref(t)
             }
-            let edge = match s(ev, "edge") {
-                Some("PosEdge") => Some(Edge::Pos),
-                Some("NegEdge") => Some(Edge::Neg),
-                _ => None,
-            };
-            Some((ev.get("expr")?, edge))
-        };
-        match kind(t) {
-            "EventList" => arr(t, "events").iter().filter_map(one).collect(),
-            _ => one(t).into_iter().collect(),
         }
+        // Only statements wait: an assertion's clocking does not run the block.
+        let waits = nodes(stmt).filter(|n| kind(n) == "Timed").filter_map(|n| n.get("timing")).flat_map(list);
+        let inner = waits.filter(|e| s(e, "edge").is_some_and(|e| e != "None"));
+        timing
+            .into_iter()
+            .flat_map(list)
+            .map(|ev| (ev, true))
+            .chain(inner.map(|ev| (ev, false)))
+            .filter(|(ev, _)| kind(ev) == "SignalEvent")
+            .filter_map(|(ev, in_list)| {
+                let e = ev.get("expr")?;
+                let (edge, word, is_edge) = match s(ev, "edge") {
+                    Some("PosEdge") => (Some(Edge::Pos), "posedge ", true),
+                    Some("NegEdge") => (Some(Edge::Neg), "negedge ", true),
+                    Some("BothEdges") => (None, "edge ", true),
+                    _ => (None, "", false),
+                };
+                let watched = match self.expr(e, scope) {
+                    Expr::Sig { sig, bits: None } => Some((sig, None)),
+                    Expr::Sig { sig, bits: Some([m, l]) } if m == l => Some((sig, Some(m))),
+                    _ => None,
+                };
+                let iff = ev.get("iff");
+                let mut text = format!("{word}{}", self.text(e).unwrap_or_default());
+                if let Some(c) = iff {
+                    text.push_str(&format!(" iff {}", self.text(c).unwrap_or_default()));
+                }
+                let name = watched.as_ref().map(|(sig, _)| sig.clone()).or_else(|| self.base_signal(e, scope));
+                let (signal, bit) = watched.filter(|_| in_list && iff.is_none()).unzip();
+                let source = self.range_source(e);
+                let name = name.unwrap_or_else(|| text.clone());
+                Some(Event { event: ClockEvent { text, signal, bit: bit.flatten(), edge, source }, name, is_edge })
+            })
+            .collect()
     }
 
     fn local_sig(&self, e: &J, scope: &Scope) -> Option<String> {
@@ -1423,9 +1481,10 @@ impl<'a> Cx<'a> {
             }
         }
         let rhs_e = self.at_pos(self.expr(rhs_n, scope), pos);
-        let raw = |target: String, bits: Option<[u32; 2]>, rhs: Expr| Raw {
+        let raw = |target: String, bits: Option<[u32; 2]>, indexed: bool, rhs: Expr| Raw {
             target,
             bits,
+            indexed,
             rhs,
             conditions: conds.clone(),
             reset: stmt.reset,
@@ -1440,15 +1499,17 @@ impl<'a> Cx<'a> {
             for op in arr(lhs_s, "operands") {
                 if let Some((target, bits, extra)) = self.target(op, scope) {
                     let mut srcs = sources_of([&rhs_e]);
+                    let indexed = extra.is_some();
                     srcs.extend(extra.unwrap_or_default());
                     srcs.sort();
                     srcs.dedup();
-                    out.push(raw(target, bits, opaque(whole.clone(), srcs)));
+                    out.push(raw(target, bits, indexed, opaque(whole.clone(), srcs)));
                 }
             }
             return;
         }
         let Some((target, bits, extra)) = self.target(lhs_s, scope) else { return };
+        let indexed = extra.is_some();
         let rhs_e = match extra {
             None => rhs_e,
             Some(extra) => {
@@ -1459,7 +1520,7 @@ impl<'a> Cx<'a> {
                 opaque(text.clone().unwrap_or_default(), srcs)
             }
         };
-        out.push(raw(target, bits, rhs_e));
+        out.push(raw(target, bits, indexed, rhs_e));
     }
 
     /// The written signal, its bits and, for a target selected by a variable
@@ -1496,6 +1557,7 @@ impl<'a> Cx<'a> {
             id: String::new(),
             target: r.target,
             bits: r.bits,
+            indexed: r.indexed,
             kind,
             reset: r.reset,
             sources,
@@ -1815,7 +1877,16 @@ fn packed_bits((a, b, w): (i64, i64, u32), base_bits: Option<[u32; 2]>, i: i64, 
 }
 
 fn empty_module(source: Option<Source>) -> Module {
-    Module { definition: None, source, ports: vec![], signals: vec![], registers: vec![], assignments: vec![], instances: vec![] }
+    Module {
+        definition: None,
+        source,
+        ports: vec![],
+        signals: vec![],
+        registers: vec![],
+        clocked: vec![],
+        assignments: vec![],
+        instances: vec![],
+    }
 }
 
 fn direction(d: Option<&str>) -> Direction {
@@ -1881,23 +1952,22 @@ fn strip_conv(mut n: &J) -> &J {
     n
 }
 
-/// A block holding one statement is that statement.
-fn unwrap_single(mut n: &J) -> &J {
+/// The statements of a block, without `begin`/`end` around them.
+fn statements(mut n: &J) -> Vec<&J> {
     loop {
         match kind(n) {
             "Block" | "Timed" => match n.get("body").or_else(|| n.get("stmt")) {
                 Some(b) => n = b,
-                None => return n,
+                None => return vec![n],
             },
             "List" => {
-                let real: Vec<&J> = arr(n, "list").iter().filter(|x| kind(x) != "Empty").collect();
-                if real.len() == 1 {
-                    n = real[0];
-                } else {
-                    return n;
+                let real: Vec<&J> = arr(n, "list").iter().filter(|x| !matches!(kind(x), "Empty" | "VariableDeclaration")).collect();
+                match real.as_slice() {
+                    [one] => n = one,
+                    _ => return real,
                 }
             }
-            _ => return n,
+            _ => return vec![n],
         }
     }
 }

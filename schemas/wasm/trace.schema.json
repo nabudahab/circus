@@ -172,6 +172,49 @@
       ],
       "type": "object"
     },
+    "LoadCandidate": {
+      "description": "An event that may have loaded a register, or loaded some of its bits.",
+      "properties": {
+        "bits": {
+          "description": "The bits certainly loaded then, each `[msb, lsb]`; left out when\nwhether the event loaded anything is not certain.",
+          "items": {
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "edge_time": {
+          "description": "When the event last occurred at or before the step's time; left out\nwhen the waveform does not show it or Circus does not evaluate it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "event": {
+          "description": "The event as the RTL writes it: `posedge clk`.",
+          "type": "string"
+        },
+        "signal": {
+          "description": "The path of the signal the event watches, when it watches one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "type": "object"
+    },
     "ResetInfo": {
       "properties": {
         "active": {
@@ -258,7 +301,7 @@
       "oneOf": [
         {
           "const": "ambiguous",
-          "description": "A condition is `x` or could not be evaluated, so which assignment\napplied is unknown.",
+          "description": "A condition is `x` or could not be evaluated, or the bits written\ndepend on an index, so which assignment applied is unknown.",
           "type": "string"
         },
         {
@@ -268,7 +311,7 @@
         },
         {
           "const": "not-run",
-          "description": "Several drivers or processes write the signal; Circus does not\nresolve them and did not trace this step.",
+          "description": "Circus did not trace this step: several drivers or processes write\nthe signal, no single clock edge loads it, or the waveform lacks the\nclock.",
           "type": "string"
         }
       ]
@@ -327,7 +370,15 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "The event that loaded the whole value; none unless it is certain."
+    },
+    "load_candidates": {
+      "description": "A register only, when no event is certain to have loaded the whole\nvalue: the events that may have.",
+      "items": {
+        "$ref": "#/$defs/LoadCandidate"
+      },
+      "type": "array"
     },
     "module": {
       "type": "string"

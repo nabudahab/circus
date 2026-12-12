@@ -46,6 +46,10 @@
           "description": "Unique within the graph: `<module>#<n>`.",
           "type": "string"
         },
+        "indexed": {
+          "description": "The target is selected by an index the graph does not resolve\n(`mem[addr] <= d`): the assignment writes some part of `target`.",
+          "type": "boolean"
+        },
         "kind": {
           "$ref": "#/$defs/AssignKind"
         },
@@ -103,6 +107,79 @@
         "rhs",
         "source",
         "text"
+      ],
+      "type": "object"
+    },
+    "ClockEvent": {
+      "description": "One entry of an `always` block's event list.",
+      "properties": {
+        "bit": {
+          "description": "The watched bit, counted from the least significant, when the event\nselects one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "edge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Edge"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Left out for both edges or any change."
+        },
+        "signal": {
+          "description": "The signal the event watches. Left out when the event is more than an\nedge of a signal or of one of its bits (an expression, an `iff`, an\nevent inside the block): Circus does not evaluate it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "description": "The event as the RTL writes it: `posedge clk[0]`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "ClockedProcess": {
+      "description": "One `always` block run by clock events.",
+      "properties": {
+        "events": {
+          "description": "The events that run the block, except the asynchronous reset its\nregisters name. With more than one, no single clock loads them.",
+          "items": {
+            "$ref": "#/$defs/ClockEvent"
+          },
+          "type": "array"
+        },
+        "process": {
+          "description": "The `process` number of its assignments.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "process",
+        "events"
       ],
       "type": "object"
     },
@@ -319,6 +396,13 @@
           },
           "type": "array"
         },
+        "clocked": {
+          "description": "Every clocked process with the events that run it. Left out by older\ngraphs, whose registers then name their one clock.",
+          "items": {
+            "$ref": "#/$defs/ClockedProcess"
+          },
+          "type": "array"
+        },
         "definition": {
           "description": "The module's declared name, when its key in `modules` differs: a\nparameterization other than the first one elaborated gets its own key\n(`pipeline_register(DATA_WIDTH=39)`).",
           "type": [
@@ -467,6 +551,7 @@
     "Register": {
       "properties": {
         "clock": {
+          "description": "The clock of the first process that writes it. `Module::clocked` says\nwhether that process, or the signal, has others.",
           "type": "string"
         },
         "edge": {

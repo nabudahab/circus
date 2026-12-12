@@ -228,8 +228,10 @@ fn x_condition_lists_candidates() {
     // The edge at 55 samples en=x: whether it loaded q is unknown.
     let s = step("q", 58);
     assert_eq!(s.assignment, None);
-    let load = s.load.as_ref().unwrap();
-    assert_eq!(load.edge_time, 55);
+    // An edge that may not have loaded it is a candidate, never `load`.
+    assert!(s.load.is_none());
+    let events: Vec<_> = s.load_candidates.iter().map(|c| (c.event.as_str(), c.signal.as_deref(), c.edge_time)).collect();
+    assert_eq!(events, [("posedge clk", Some("trace_top.clk"), Some(55))]);
     assert!(has_note(&s, "condition `en` is x"), "{:?}", s.notes);
     assert!(has_note(&s, "`trace_top.q` last changed at 45"), "{:?}", s.notes);
 }

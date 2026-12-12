@@ -59,6 +59,10 @@ pub struct Module {
     pub signals: Vec<Signal>,
     #[serde(default)]
     pub registers: Vec<Register>,
+    /// Every clocked process with the events that run it. Left out by older
+    /// graphs, whose registers then name their one clock.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clocked: Vec<ClockedProcess>,
     #[serde(default)]
     pub assignments: Vec<Assignment>,
     #[serde(default)]
@@ -136,10 +140,45 @@ pub struct Reset {
     pub value: Option<String>,
 }
 
+/// One `always` block run by clock events.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ClockedProcess {
+    /// The `process` number of its assignments.
+    pub process: u32,
+    /// The events that run the block, except the asynchronous reset its
+    /// registers name. With more than one, no single clock loads them.
+    pub events: Vec<ClockEvent>,
+}
+
+/// One entry of an `always` block's event list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ClockEvent {
+    /// The event as the RTL writes it: `posedge clk[0]`.
+    pub text: String,
+    /// The signal the event watches. Left out when the event is more than an
+    /// edge of a signal or of one of its bits (an expression, an `iff`, an
+    /// event inside the block): Circus does not evaluate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    /// The watched bit, counted from the least significant, when the event
+    /// selects one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit: Option<u32>,
+    /// Left out for both edges or any change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Register {
     pub signal: String,
+    /// The clock of the first process that writes it. `Module::clocked` says
+    /// whether that process, or the signal, has others.
     pub clock: String,
     pub edge: Edge,
     pub reset: Option<Reset>,
@@ -174,6 +213,10 @@ pub struct Assignment {
     pub target: String,
     /// `[msb, lsb]` of the target written, or `None` for the whole signal.
     pub bits: Option<[u32; 2]>,
+    /// The target is selected by an index the graph does not resolve
+    /// (`mem[addr] <= d`): the assignment writes some part of `target`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub indexed: bool,
     pub kind: AssignKind,
     /// True for the reset branch of a register.
     #[serde(default)]
@@ -316,6 +359,12 @@ impl Module {
 
     pub fn register(&self, name: &str) -> Option<&Register> {
         self.registers.iter().find(|r| r.signal == name)
+    }
+
+    /// The events that run the clocked process of `a`. `None` for a graph
+    /// without `clocked` (its registers name the clock).
+    pub fn events_of(&self, a: &Assignment) -> Option<&[ClockEvent]> {
+        self.clocked.iter().find(|p| Some(p.process) == a.process).map(|p| p.events.as_slice())
     }
 
     pub fn assignments_to<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Assignment> + 'a {

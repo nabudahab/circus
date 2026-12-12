@@ -83,6 +83,7 @@ fn plan_graph(plan: &Plan) -> ImplGraph {
         ports,
         signals: vec![],
         registers: vec![],
+        clocked: vec![],
         assignments: vec![],
         instances: vec![],
     };
@@ -115,6 +116,7 @@ fn plan_graph(plan: &Plan) -> ImplGraph {
             id: format!("top#{k}"),
             target: l.clone(),
             bits: None,
+            indexed: false,
             kind: AssignKind::Comb,
             reset: false,
             sources: vec![r.clone()],

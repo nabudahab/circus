@@ -110,6 +110,7 @@ fn connections_through_logic_are_omitted() {
         id: "soc#1".into(),
         target: "btn_s".into(),
         bits: None,
+        indexed: false,
         kind: AssignKind::Comb,
         reset: false,
         sources: vec!["btn".into(), "led".into()],

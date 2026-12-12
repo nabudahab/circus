@@ -142,6 +142,181 @@ endmodule
     assert_eq!((s.unresolved, s.load.as_ref().map(|l| l.edge_time)), (None, Some(5)));
 }
 
+/// The events that may have loaded a register: text and latest time.
+fn events(s: &TraceStep) -> Vec<(&str, Option<u64>)> {
+    s.load_candidates.iter().map(|c| (c.event.as_str(), c.edge_time)).collect()
+}
+
+/// One block run by two clocks: the latest load is not the first clock's, so
+/// the step claims no load and names each event.
+#[test]
+fn one_process_on_two_clocks_is_not_run() {
+    let g = elaborate(
+        "two_events",
+        "module t (input logic c1, c2, a, b, en, input logic [1:0] ck, output logic y, s, w, z);
+  always @(posedge c1 or posedge c2)
+    if (en) y <= a;
+    else y <= b;
+  always @(posedge ck[0] or posedge ck[1])
+    if (en) s <= a;
+    else s <= b;
+  always @(posedge c1 iff en) w <= a;
+  always @(posedge c1)
+    if (en) z <= a;
+    else z <= b;
+endmodule
+",
+    );
+    let vars = [("c1", 1), ("c2", 1), ("a", 1), ("b", 1), ("en", 1), ("ck", 2), ("y", 1), ("s", 1), ("w", 1), ("z", 1)];
+    // en rises between the edge of c1 at 5 and the edge of c2 at 15; a and b are equal.
+    let mut changes: Vec<(u64, &str, &str)> =
+        vec![(0, "c1", "0"), (0, "c2", "0"), (0, "a", "1"), (0, "b", "1"), (0, "en", "0"), (0, "ck", "00")];
+    changes.extend(["y", "s", "w", "z"].map(|q| (0, q, "x")));
+    changes.extend([(5, "c1", "1"), (5, "ck", "01"), (5, "y", "1"), (5, "s", "1"), (5, "z", "1"), (10, "en", "1")]);
+    changes.extend([(15, "c2", "1"), (15, "ck", "11")]);
+    let mut waves = vcd(&vars, &changes);
+    let s = step(&g, &mut waves, "y", 20);
+    assert_eq!((s.element, s.unresolved), (Element::Register, Some(Unresolved::NotRun)), "{s:#?}");
+    assert!(s.load.is_none() && s.assignment.is_none() && s.inputs.is_empty(), "{s:#?}");
+    assert_eq!(events(&s), [("posedge c1", Some(5)), ("posedge c2", Some(15))]);
+    assert_eq!(cand_lines(&s), [line(&g, "if (en) y <= a"), line(&g, "else y <= b")]);
+    // Bits of one clock vector: clocked, not a live mux.
+    let s = step(&g, &mut waves, "s", 20);
+    assert_eq!((s.element, s.unresolved), (Element::Register, Some(Unresolved::NotRun)), "{s:#?}");
+    assert_eq!(events(&s), [("posedge ck[0]", None), ("posedge ck[1]", None)]);
+    // A qualified event is not evaluated.
+    let s = step(&g, &mut waves, "w", 20);
+    assert_eq!((s.unresolved, s.load.is_none()), (Some(Unresolved::NotRun), true), "{s:#?}");
+    assert_eq!(events(&s), [("posedge c1 iff en", None)]);
+    // One clock: the load at 5 took the else side.
+    let s = step(&g, &mut waves, "z", 20);
+    assert_eq!((s.unresolved, s.load.as_ref().map(|l| l.edge_time)), (None, Some(5)), "{s:#?}");
+    assert!(s.load_candidates.is_empty());
+    assert_eq!(s.source.as_ref().unwrap().line, line(&g, "else z <= b"));
+    // Every clock that loads a register can be stepped.
+    let clocks: Vec<String> = trace::clocks(&g).unwrap().into_iter().map(|c| c.path).collect();
+    assert_eq!(clocks, ["t.c1", "t.c2"]);
+}
+
+/// An edge in the sensitivity list that the block does not test as its reset
+/// loads the register too; a reset tested by each statement is recognised.
+#[test]
+fn an_async_reset_is_the_one_every_statement_tests() {
+    let g = elaborate(
+        "reset_each",
+        "module t (input logic clk, rst_n, d, output logic p, q, r);
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) p <= 1'b0;
+    else p <= d;
+    if (!rst_n) q <= 1'b0;
+    else q <= p;
+  end
+  always_ff @(posedge clk or negedge rst_n) r <= d;
+endmodule
+",
+    );
+    let m = &g.modules["t"];
+    for q in ["p", "q"] {
+        assert_eq!(m.register(q).unwrap().reset.as_ref().map(|r| r.signal.as_str()), Some("rst_n"));
+        assert_eq!(m.assignments_to(q).map(|a| a.reset).collect::<Vec<_>>(), [true, false]);
+    }
+    let mut w = vcd(
+        &[("clk", 1), ("rst_n", 1), ("d", 1), ("p", 1), ("q", 1), ("r", 1)],
+        &[
+            (0, "clk", "0"),
+            (0, "rst_n", "1"),
+            (0, "d", "1"),
+            (0, "p", "x"),
+            (0, "q", "x"),
+            (0, "r", "x"),
+            (5, "clk", "1"),
+            (5, "p", "1"),
+            (5, "r", "1"),
+            (10, "rst_n", "0"),
+            (10, "p", "0"),
+            (10, "q", "0"),
+        ],
+    );
+    let s = step(&g, &mut w, "p", 12);
+    assert_eq!(s.load.as_ref().map(|l| (l.edge_time, l.reset)), Some((10, true)), "{s:#?}");
+    let s = step(&g, &mut w, "r", 12);
+    assert_eq!((s.unresolved, s.load.is_none()), (Some(Unresolved::NotRun), true), "{s:#?}");
+    assert_eq!(events(&s), [("posedge clk", Some(5)), ("negedge rst_n", Some(10))]);
+}
+
+/// Without the clock in the waveform nothing says when the register loaded.
+#[test]
+fn a_missing_clock_is_not_run() {
+    let g = elaborate("no_clock", "module t (input logic clk, d, output logic y);\n  always_ff @(posedge clk) y <= d;\nendmodule\n");
+    let mut w = vcd(&[("d", 1), ("y", 1)], &[(0, "d", "1"), (0, "y", "x"), (5, "y", "1")]);
+    let s = step(&g, &mut w, "y", 20);
+    assert_eq!((s.unresolved, s.load.is_none()), (Some(Unresolved::NotRun), true), "{s:#?}");
+    assert_eq!(events(&s), [("posedge clk", None)]);
+    assert!(s.notes.iter().any(|n| n.contains("the waveform has no signal `tb.dut.clk`")), "{:?}", s.notes);
+    assert!(!s.notes.iter().any(|n| n.contains("no active clock edge")), "{:?}", s.notes);
+}
+
+/// Each bit has the last assignment that writes it: an assignment that later
+/// ones override in every bit is no cause, and an edge that writes some bits
+/// is not the load of the whole value.
+#[test]
+fn partial_writes_name_the_bits_they_decide() {
+    let g = elaborate(
+        "partial",
+        "module t (input logic clk, i, input logic [3:0] a, input logic [1:0] b, c, output logic [3:0] y, p, s, v, m);
+  always_ff @(posedge clk) begin
+    y <= a;
+    y[1:0] <= b;
+    y[3:2] <= c;
+  end
+  always_ff @(posedge clk) begin
+    p <= a;
+    p[2:1] <= b;
+  end
+  always_ff @(posedge clk) s[0] <= i;
+  always_ff @(posedge clk) v[i] <= c[0];
+  always_comb begin
+    m = a;
+    m[0] = i;
+  end
+endmodule
+",
+    );
+    let vars = [("clk", 1), ("i", 1), ("a", 4), ("b", 2), ("c", 2), ("y", 4), ("p", 4), ("s", 4), ("v", 4), ("m", 4)];
+    let mut changes = vec![(0, "clk", "0"), (0, "i", "1"), (0, "a", "0000"), (0, "b", "11"), (0, "c", "11"), (0, "m", "0001")];
+    changes.extend(["y", "p", "s", "v"].map(|q| (0, q, "xxxx")));
+    changes.extend([(5, "clk", "1"), (5, "y", "1111"), (5, "p", "0110"), (5, "s", "xxx1"), (5, "v", "xx1x")]);
+    let mut w = vcd(&vars, &changes);
+    let parts = |s: &TraceStep| s.candidates.iter().map(|c| (c.source.as_ref().unwrap().line, c.bits.unwrap())).collect::<Vec<_>>();
+
+    let s = step(&g, &mut w, "y", 8);
+    assert_eq!(s.unresolved, Some(Unresolved::Parts), "{s:#?}");
+    assert_eq!(parts(&s), [(line(&g, "y[1:0] <= b"), [1, 0]), (line(&g, "y[3:2] <= c"), [3, 2])]);
+    assert_eq!(input_names(&s), ["b", "c"]);
+    assert_eq!(s.source.as_ref().unwrap().line, line(&g, "y[1:0] <= b"));
+    assert_eq!(s.load.as_ref().map(|l| l.edge_time), Some(5));
+    assert!(!s.notes.iter().any(|n| n.contains("evaluates to")), "{:?}", s.notes);
+
+    let s = step(&g, &mut w, "p", 8);
+    let whole = line(&g, "p <= a");
+    assert_eq!(parts(&s), [(whole, [3, 3]), (whole, [0, 0]), (line(&g, "p[2:1] <= b"), [2, 1])], "{s:#?}");
+
+    // One bit loaded: the other three were not, at this edge.
+    let s = step(&g, &mut w, "s", 8);
+    assert_eq!((s.unresolved, s.load.is_none()), (Some(Unresolved::Parts), true), "{s:#?}");
+    assert_eq!((events(&s), &s.load_candidates[0].bits), (vec![("posedge clk", Some(5))], &vec![[0, 0]]));
+    assert!(s.notes.iter().any(|n| n.contains("no assignment writes bits [3:1] of `s` at that edge")), "{:?}", s.notes);
+
+    // Which bit an index selects is not resolved.
+    let s = step(&g, &mut w, "v", 8);
+    assert_eq!((s.unresolved, s.load.is_none(), s.assignment.is_none()), (Some(Unresolved::Ambiguous), true, true), "{s:#?}");
+    assert_eq!(events(&s), [("posedge clk", Some(5))]);
+    assert!(s.notes.iter().any(|n| n.contains("depends on an index")), "{:?}", s.notes);
+
+    let s = step(&g, &mut w, "m", 8);
+    assert_eq!(parts(&s), [(line(&g, "m = a"), [3, 1]), (line(&g, "m[0] = i"), [0, 0])], "{s:#?}");
+}
+
 /// Two continuous assignments drive one net: neither is chosen. Disjoint
 /// bits of one net are parts, each certain.
 #[test]

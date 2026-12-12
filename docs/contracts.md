@@ -53,6 +53,9 @@ Written by `circus-elab` (native only). Read by everything else.
           "source": {...}
         }
       ],
+      "clocked": [
+        { "process": 3, "events": [ { "text": "posedge clk", "signal": "clk", "edge": "pos", "source": {...} } ] }
+      ],
       "assignments": [
         {
           "id": "core#12",
@@ -81,14 +84,29 @@ Written by `circus-elab` (native only). Read by everything else.
 ```
 
 - `kind` is `comb` (continuous assign or `always_comb`/`always @*`) or `seq`
-  (assigned in a clocked block). Every `seq` target appears in `registers`.
+  (assigned in a clocked block: one with an edge in its event list). Every
+  `seq` target appears in `registers`.
+- `clocked` lists, for each clocked `process`, the events that run it, as the
+  RTL writes them. `edge` is left out for both edges or any change; `bit`
+  (left out otherwise) is the selected bit of `signal`, counted from the
+  least significant; `signal` is left out for an event Circus does not
+  evaluate: an expression, an `iff`, or a wait inside the block. The
+  asynchronous reset that the registers name is not an event: it is an edge
+  in the list that the `if` of every statement of the block tests. A block
+  with more than one event has no single clock, and `registers[].clock` names
+  only the first. A graph without `clocked` names each register's one clock
+  there.
+- `bits` is the constant range an assignment writes (`null`: all of
+  `target`). `indexed: true` (left out otherwise) says the target is selected
+  by an index the graph does not resolve (`mem[addr] <= d`).
 - `process` numbers, from 1 within the module, the statement that makes the
   assignment: one `always` block, one continuous `assign`, one net
   initialiser or one interface port connection. Assignments of one process
   run in source order; different processes are independent drivers. A graph
   without `process` counts as one process per module.
 - A `source` of a statement or expression carries `column` and `end_column`
-  (1-based; `end_column` is just past the end on `end_line`); a declaration's
+  (1-based, counted in UTF-8 bytes; `end_column` is just past the end on
+  `end_line`); a declaration's
   `source` is its line. `arm` (left out when absent) is the range of the
   selected side of a `?:` the assignment was split from. A connection's
   `source` is the range of its expression.
@@ -492,19 +510,36 @@ width, then by how many of the top's ports, signals and instances it holds.
   step names one assignment) says why it names none, and `candidates` lists
   every candidate, sorted, each with `assignment` or `driver` (a child
   output port's path), `bits` when it writes part of the signal, and
-  `source`: `ambiguous` — a condition is x or not evaluated; `parts` — the
-  value comes from several assignments, each to its own bits and each
-  certain; `not-run` — several drivers (continuous assignments, child
-  outputs) or several clocked processes write the signal, which Circus does
-  not resolve, or no combinational assignment applies now, so the value is
-  held as in a latch and its load is not traced. A `not-run` register step
-  has no `load` and no `inputs`.
+  `source`:
+  - `ambiguous`: a condition is x or not evaluated, or an index selects the
+    bits written.
+  - `parts`: the value comes from several assignments, or from one that
+    writes only some bits. Each candidate is certain, and `bits` are those no
+    later assignment overrides; an assignment overridden in every bit is not
+    listed, and one left with two ranges is listed once for each. A note
+    names the bits nothing writes.
+  - `not-run`: Circus does not trace the step. Several drivers (continuous
+    assignments, child outputs) or several clocked processes write the
+    signal; the block that writes it runs on several events, or on one
+    Circus does not evaluate; the waveform has no data for the clock; or no
+    combinational assignment applies now, so the value is held as in a
+    latch. A `not-run` register step has no `load` and no `inputs`.
 
 - `comb`: `inputs` are the taken assignment's sources at the same time. When
   no single assignment is certain, `assignment` is left out, `inputs` are the
   sources of every candidate and `source` is the first candidate's line;
   `unresolved` and `candidates` say why and list them.
-- `register`: `load.edge_time` is the active clock edge that last changed or
+- `register`: `load` is the one event that certainly loaded the whole value;
+  it is `null` in every other case, so a reader may call it "the load".
+  `load_candidates` (left out when empty, and whenever `load` is present)
+  then lists the events that may have loaded it:
+  `{ "event": "posedge clk", "signal": "soc.clk", "edge_time": 1100, "bits": [[3, 0]] }`.
+  `edge_time` is the latest occurrence at or before `time`, left out when the
+  waveform does not show it or Circus does not evaluate the event. `bits` are
+  the bits certainly loaded then, left out when nothing is certain. One
+  candidate with an `ambiguous` step is an edge that may or may not have
+  loaded the register; its `inputs` are valued just before that edge.
+- `load.edge_time` is the active clock edge that last changed or
   loaded the value at or before `time`; `inputs` are the sources of the
   assignment taken at that edge, valued just before the edge; `load.reset` is
   true when the reset branch applied. `held` (left out when absent) names the
