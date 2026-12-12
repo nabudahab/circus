@@ -198,9 +198,10 @@ export class DiagramView {
     this.gWire = layer('wires');
     this.gLit = layer('lit-wires');
     this.gTrace = layer('trace-layer');
+    // Highlights lie under labels, values and finding marks, so they hide none.
+    this.gSel = layer('focus');
     this.gLabel = layer('labels');
     this.gTag = layer('tags');
-    this.gSel = layer('focus');
 
     for (const d of page.decorations || []) this.drawDecoration(d);
 

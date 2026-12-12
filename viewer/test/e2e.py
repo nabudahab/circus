@@ -271,6 +271,12 @@ def test_findings(br):
         # The highlight follows the edge's route; its last point stops short for the arrowhead.
         route = lambda d: d.split(" L")[:-1]
         check(route(picked[0]) == route(wire), f"swapped-bundle: highlighted edge is not {edge}")
+        over = page.evaluate("""(id) => {
+          const hl = document.querySelector('svg.diagram g.focus.picked');
+          return [...document.querySelectorAll(`svg.diagram g.finding-mark[data-element="${id}"], svg.diagram text.wire-label[data-edge="${id}"]`)]
+            .map((n) => Boolean(hl.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING));
+        }""", edge)
+        check(len(over) == 2 and all(over), f"swapped-bundle: the highlight of {edge} paints over its label or finding mark")
         check(page.locator("svg.diagram g.finding-mark").count() == 2, "swapped-bundle: finding marks missing on the diagram")
         check(item.locator("details.evidence[open]").count() == 1, f"swapped-bundle: {edge} evidence not expanded")
     # A mark on the canvas selects its finding.
