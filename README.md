@@ -124,8 +124,8 @@ the contract types (`docs/contracts.md` says how to rewrite them).
 (empty) it uses Playwright's Chromium.
 
 `diagram-lint.py` reports overlapping blocks, wires through blocks, wires of
-different signals on one line, blocks closer than 60 units vertically or 84
-horizontally, wires with no room for a value tag, and fonts below 12. It
+different signals on one line, blocks closer than 60 units vertically or 40
+horizontally, signals with no room for a value tag, and fonts below 12. It
 exits 1 on any of them and works on drafts too. It reads geometry only;
 `circus check` does not run it.
 

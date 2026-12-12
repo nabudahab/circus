@@ -22,9 +22,14 @@ places:
 Every value must have a place: the test fails when one is left only in the
 inspector. The example pages are drawn without overlaps, so it also fails when
 the authored draw.io geometry has blocks that overlap (a pipeline bar is a
-block) or wires through blocks that are not their ends. Wire ends the author
-fixed off the outline (exitPerimeter=0 / entryPerimeter=0) and edge labels on
-other wires or blocks are reported per page and never fail the test.
+block), wires through blocks that are not their ends, or wire ends fixed off
+the outline (exitPerimeter=0 / entryPerimeter=0). One crossing is a register
+boundary and not a mistake, by the same rule as scripts/diagram-lint.py: a
+wire that crosses a pipeline bar straight from one long side to the other,
+with the flow. Those are counted on their own as "bar crossing". A wire that
+turns inside a bar, runs along it or crosses it backwards is a wire through a
+block. Edge labels on other wires or blocks are reported per page and never
+fail the test.
 
 Before any page check the test proves each check fires: it moves a drawn
 overlay, wire end or label into each mistake and expects the check to report
@@ -49,9 +54,9 @@ RUNS = {
 CYCLES = (0, 3, 8, 21)
 
 VIEWER = ("overlay/overlay", "overlay/shape", "overlay/wire", "overlay/label", "wire end", "extent", "click")
-AUTHORED = ("block/block", "wire through block", "authored wire end", "label")
+AUTHORED = ("block/block", "wire through block", "bar crossing", "authored wire end", "label")
 # Authored problems the example pages must not have.
-AUTHORED_FAIL = ("block/block", "wire through block")
+AUTHORED_FAIL = ("block/block", "wire through block", "authored wire end")
 
 # Reads the drawn page and returns every problem found, by category, plus
 # the placement signature (each overlay's box) for the identity check.
@@ -103,6 +108,10 @@ GEOMETRY = r"""() => {
     const u = ((r[0] - p[0]) * (q[1] - p[1]) - (r[1] - p[1]) * (q[0] - p[0])) / d;
     return t > 0 && t < 1 && u > 0 && u < 1;
   };
+  // Whether a segment meets a polygon, also when it passes exactly through
+  // corners (a wire at mid height enters a hexagon by its tip).
+  const segMeets = (p, q, poly) => inside(poly, p) || inside(poly, q) || edgesOf(poly).some(([r, s]) => cross(p, q, r, s) || (segDist(r, p, q) < 1e-6 && !same(r, p) && !same(r, q)));
+  const same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
   const edgesOf = (poly) => poly.map((p, i) => [p, poly[(i + 1) % poly.length]]);
   const polysMeet = (a, b) => a.some((p) => inside(b, p)) || b.some((p) => inside(a, p)) || edgesOf(a).some(([p, q]) => edgesOf(b).some(([r, s]) => cross(p, q, r, s)));
   const segDist = (p, a, b) => {
@@ -232,13 +241,22 @@ GEOMETRY = r"""() => {
       if (overlap(shrink(a.r, 0.5), shrink(b.r, 0.5)) && polysMeet(a.poly, b.poly)) add(authored, 'block/block', `${ids[i]} overlaps ${ids[j]}`);
     }
   }
+  // A segment that crosses a bar from one long side to the other, with the
+  // flow (left to right, or top to bottom for a horizontal bar).
+  const crossesForward = (p, q, r) => r.h >= r.w
+    ? Math.abs(p[1] - q[1]) < 0.01 && p[1] > r.y && p[1] < r.y + r.h && p[0] <= r.x && q[0] >= r.x + r.w
+    : Math.abs(p[0] - q[0]) < 0.01 && p[0] > r.x && p[0] < r.x + r.w && p[1] <= r.y && q[1] >= r.y + r.h;
   for (const e of page.edges || []) {
     const w = wires.get(e.id);
     if (!w) continue;
     for (const [id, b] of blocks) {
       if (id === e.source || id === e.target || b.omit) continue;
       const inner = shrink(b.r, 1.5);
-      if (w.pts.some((p, k) => k && segBox(w.pts[k - 1], p, inner) === 0) && w.pts.some((p, k) => k && polysMeet([w.pts[k - 1], p, w.pts[k - 1]], b.poly))) add(authored, 'wire through block', `${e.id} runs through ${id}`);
+      const inside = w.pts.map((p, k) => k && segBox(w.pts[k - 1], p, inner) === 0 ? k : 0).filter(Boolean);
+      if (!inside.length || !w.pts.some((p, k) => k && segMeets(w.pts[k - 1], p, b.poly))) continue;
+      const bar = (model.get(id) || {}).kind === 'bar';
+      if (bar && inside.every((k) => crossesForward(w.pts[k - 1], w.pts[k], b.r))) add(authored, 'bar crossing', `${e.id} crosses ${id}`);
+      else add(authored, 'wire through block', `${e.id} runs through ${id}`);
     }
   }
   for (let i = 0; i < labels.length; i++) {
@@ -298,6 +316,55 @@ MUTATIONS = {
       const pts = hit.getAttribute('d').match(/-?[\d.]+/g).map(Number);
       pts[0] -= 8; pts[1] -= 8;
       hit.setAttribute('d', pts.reduce((d, v, i) => d + (i % 2 ? ' ' + v : (i ? ' L' : 'M') + v), ''));
+    }""",
+    "authored wire end": r"""() => {
+      // The same gap at an end the author pinned (exitPerimeter=0).
+      const svg = document.querySelector('svg.diagram');
+      const page = window.circus.currentPage();
+      const e = (page.edges || []).find((e) => svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`));
+      e.style = { ...e.style, exitX: '0', exitY: '0', exitPerimeter: '0' };
+      const hit = svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`);
+      const pts = hit.getAttribute('d').match(/-?[\d.]+/g).map(Number);
+      pts[0] -= 8; pts[1] -= 8;
+      hit.setAttribute('d', pts.reduce((d, v, i) => d + (i % 2 ? ' ' + v : (i ? ' L' : 'M') + v), ''));
+    }""",
+    "block/block": """() => {
+      const svg = document.querySelector('svg.diagram');
+      const [a, b] = [...svg.querySelectorAll('g.node:not(.k-omit)')].map((g) => g.querySelector('.shape'));
+      const ra = a.getBBox(), rb = b.getBBox();
+      a.setAttribute('transform', `translate(${rb.x - ra.x + 5} ${rb.y - ra.y + 5})`);
+    }""",
+    "wire through block": """() => {
+      const svg = document.querySelector('svg.diagram');
+      const page = window.circus.currentPage();
+      const b = page.blocks.find((b) => b.kind !== 'bar' && b.kind !== 'omit');
+      const e = (page.edges || []).find((e) => e.source !== b.id && e.target !== b.id && svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`) && (e.points.every((p) => p[0] < b.x) || e.points.every((p) => p[0] > b.x + b.w)));
+      const s = [...svg.querySelectorAll('g.node')].find((g) => g.dataset.id === b.id).querySelector('.shape').getBBox();
+      svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`).setAttribute('d', `M${s.x - 20} ${s.y + s.height / 2} L${s.x + s.width + 20} ${s.y + s.height / 2}`);
+    }""",
+    "wire through block: turns inside a bar": """() => {
+      const svg = document.querySelector('svg.diagram');
+      const page = window.circus.currentPage();
+      const b = page.blocks.find((b) => b.kind === 'bar' && b.h > b.w);
+      const e = (page.edges || []).find((e) => e.source !== b.id && e.target !== b.id && svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`) && (e.points.every((p) => p[0] < b.x) || e.points.every((p) => p[0] > b.x + b.w)));
+      const s = [...svg.querySelectorAll('g.node')].find((g) => g.dataset.id === b.id).querySelector('.shape').getBBox();
+      svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`).setAttribute('d', `M${s.x - 20} ${s.y + 40} L${s.x + s.width / 2} ${s.y + 40} L${s.x + s.width / 2} ${s.y + 80} L${s.x + s.width + 20} ${s.y + 80}`);
+    }""",
+    "wire through block: crosses a bar backwards": """() => {
+      const svg = document.querySelector('svg.diagram');
+      const page = window.circus.currentPage();
+      const b = page.blocks.find((b) => b.kind === 'bar' && b.h > b.w);
+      const e = (page.edges || []).find((e) => e.source !== b.id && e.target !== b.id && svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`) && (e.points.every((p) => p[0] < b.x) || e.points.every((p) => p[0] > b.x + b.w)));
+      const s = [...svg.querySelectorAll('g.node')].find((g) => g.dataset.id === b.id).querySelector('.shape').getBBox();
+      svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`).setAttribute('d', `M${s.x + s.width + 20} ${s.y + 40} L${s.x - 20} ${s.y + 40}`);
+    }""",
+    "bar crossing": """() => {
+      const svg = document.querySelector('svg.diagram');
+      const page = window.circus.currentPage();
+      const b = page.blocks.find((b) => b.kind === 'bar' && b.h > b.w);
+      const e = (page.edges || []).find((e) => e.source !== b.id && e.target !== b.id && svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`) && (e.points.every((p) => p[0] < b.x) || e.points.every((p) => p[0] > b.x + b.w)));
+      const s = [...svg.querySelectorAll('g.node')].find((g) => g.dataset.id === b.id).querySelector('.shape').getBBox();
+      svg.querySelector(`.wires g.wire[data-id="${e.id}"] path.hit`).setAttribute('d', `M${s.x - 20} ${s.y + 40} L${s.x + s.width + 20} ${s.y + 40}`);
     }""",
     "extent": """() => {
       const svg = document.querySelector('svg.diagram');
@@ -396,6 +463,12 @@ class Tally:
         print(f"FAIL {msg}")
 
 
+def problems(g, cat):
+    """Problems of a category; a mutation may name a variant after a colon."""
+    cat = cat.split(":")[0]
+    return g["viewer"].get(cat, []) + g["authored"].get(cat, [])
+
+
 def prove_checks(run, tally, name, order):
     """Each check reports its mistake when the mistake is drawn: on the first
     page of `order` that has something to draw it with."""
@@ -407,17 +480,18 @@ def prove_checks(run, tally, name, order):
             page.wait_for_function("window.circus && window.circus.times.length > 0", timeout=30000)
             show(page, key)
             goto(page, 8)
-            before = len(geometry(page)["viewer"].get(cat, []))
+            before = problems(geometry(page), cat)
             try:
                 page.evaluate(script)
             except Exception as e:  # nothing on this page to draw the mistake with
                 errors.append(f"{key}: {str(e).splitlines()[0]}")
                 continue
-            after = len(geometry(page)["viewer"].get(cat, []))
-            if after <= before:
+            after = problems(geometry(page), cat)
+            new = len(set(after) - set(before))
+            if not new:
                 tally.fail(f"self-test {cat}: the check did not report the mistake on {name} {key}")
             else:
-                print(f"ok   self-test {cat}: reported when drawn on {key} ({before} -> {after})")
+                print(f"ok   self-test {cat}: reported when drawn on {key} ({new} new)")
             break
         else:
             tally.fail(f"self-test {cat}: could not draw the mistake on any page of {name}: " + "; ".join(errors))

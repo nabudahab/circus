@@ -77,13 +77,16 @@ everything drawn lies inside the page's extent; that a click on each value
 traces that value (a value that stands for a bundle opens its member list,
 whose Trace button traces it); and that values stay at the same place. It first draws
 each of these mistakes into a page and expects its check to report it.
-Overlaps already in the authored draw.io geometry are listed per page and do
-not fail the test:
+A value with no place on the diagram fails the test, and so does authored
+draw.io geometry with blocks that overlap, wires through blocks that are not
+their ends, or wire ends off the outline. A wire that crosses a pipeline bar
+straight, with the flow, shows a register boundary: it is counted as a bar
+crossing and is not a mistake. Labels on other wires or blocks are only listed:
 
 ```text
 spectrum-soc diagrams/core.drawio#datapath
   viewer-created: overlay/overlay 0, overlay/shape 0, overlay/wire 0, overlay/label 0, wire end 0, extent 0, click 0; values only in the inspector: 0
-  authored: block/block 2, wire through block 9, authored wire end 10, label 4
+  authored: block/block 0, wire through block 0, bar crossing 5, authored wire end 0, label 0
 ```
 
 Set `PYTHON` to an interpreter with Playwright for Python. The tests use
