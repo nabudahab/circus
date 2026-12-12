@@ -160,6 +160,10 @@ pub struct Condition {
     pub expr: Expr,
     /// True when the assignment sits on the side where `expr` holds.
     pub taken: bool,
+    /// The guard's text: an `if` or `?:` condition, a `case` item's
+    /// expressions, or the `case` selector when no earlier item matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

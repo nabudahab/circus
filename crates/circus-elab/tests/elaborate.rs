@@ -4,10 +4,26 @@
 use circus_core::graph::{AssignKind, Assignment, Condition, Direction, Edge, Expr, ImplGraph, Level, Module, Op, ResetKind};
 use std::path::Path;
 
-fn graph(name: &str) -> ImplGraph {
+fn graph_with_guard_sources(name: &str) -> ImplGraph {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name).join("circus.toml");
     let m = circus_elab::load_manifest(&path).unwrap();
     circus_elab::elaborate(&m).unwrap_or_else(|e| panic!("elaborating {name}: {e}"))
+}
+
+/// The graph with each condition's source left out, so tests compare
+/// guards by expression (`guard_sources` checks the sources).
+fn graph(name: &str) -> ImplGraph {
+    let mut g = graph_with_guard_sources(name);
+    strip_guard_sources(&mut g);
+    g
+}
+
+fn strip_guard_sources(g: &mut ImplGraph) {
+    for m in g.modules.values_mut() {
+        for a in &mut m.assignments {
+            a.conditions.iter_mut().for_each(|c| c.source = None);
+        }
+    }
 }
 
 fn sig(name: &str) -> Expr {
@@ -27,11 +43,11 @@ fn op(op: Op, args: Vec<Expr>) -> Expr {
 }
 
 fn taken(expr: Expr) -> Condition {
-    Condition { expr, taken: true }
+    Condition { expr, taken: true, source: None }
 }
 
 fn not_taken(expr: Expr) -> Condition {
-    Condition { expr, taken: false }
+    Condition { expr, taken: false, source: None }
 }
 
 fn assigns<'a>(m: &'a Module, target: &'a str) -> Vec<&'a Assignment> {
@@ -206,6 +222,33 @@ fn case_items_and_default() {
     // Later assignments override earlier ones: source order is kept.
     let lines: Vec<u32> = a.iter().map(|x| x.source.as_ref().unwrap().line).collect();
     assert!(lines.windows(2).all(|w| w[0] < w[1]), "{lines:?}");
+}
+
+/// Each guard names its text: the `if` condition, the `case` item's
+/// expressions, or the selector when no earlier item matched.
+#[test]
+fn guard_sources() {
+    let g = graph_with_guard_sources("basic");
+    let m = &g.modules["basic"];
+    let text = &g.files["rtl/basic.sv"];
+    let at = |c: &Condition| {
+        let s = c.source.as_ref().expect("guard source");
+        let line = text.lines().nth(s.line as usize - 1).unwrap();
+        let (from, to) = (s.column.unwrap() as usize - 1, s.end_column.unwrap() as usize - 1);
+        assert_eq!(s.end_line, Some(s.line));
+        line[from..to].to_string()
+    };
+    let y_if = assigns(m, "y_if");
+    assert_eq!(at(&y_if[0].conditions[0]), "sel == 2'd0");
+    let y_case = assigns(m, "y_case");
+    assert_eq!(at(&y_case[1].conditions[0]), "2'd0");
+    assert_eq!(at(&y_case[2].conditions[0]), "sel");
+    assert_eq!(at(&y_case[2].conditions[1]), "2'd1, 2'd2");
+    // The default: no item matched.
+    assert_eq!(y_case[3].conditions.len(), 1);
+    assert_eq!(at(&y_case[3].conditions[0]), "sel");
+    let y_tern = assigns(m, "y_tern");
+    assert_eq!(at(&y_tern[1].conditions[0]), "en");
 }
 
 #[test]
@@ -528,7 +571,9 @@ fn trace_fixture_graph_matches_elaboration() {
     let (got, want) = (&g.modules["trace_top"], &fixture.modules["trace_top"]);
     let reg = |r: &circus_core::graph::Register| (r.signal.clone(), r.clock.clone(), r.edge, r.reset.clone());
     assert_eq!(got.registers.iter().map(reg).collect::<Vec<_>>(), want.registers.iter().map(reg).collect::<Vec<_>>());
-    let key = |a: &Assignment| (a.target.clone(), a.reset, a.conditions.clone(), a.rhs.clone());
+    // Guard sources are compared by `guard_sources`; the fixture leaves them out.
+    let guards = |a: &Assignment| a.conditions.iter().map(|c| (c.expr.clone(), c.taken)).collect::<Vec<_>>();
+    let key = |a: &Assignment| (a.target.clone(), a.reset, guards(a), a.rhs.clone());
     assert_eq!(got.assignments.iter().map(key).collect::<Vec<_>>(), want.assignments.iter().map(key).collect::<Vec<_>>());
 }
 

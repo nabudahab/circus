@@ -496,6 +496,15 @@ impl<'a> Cx<'a> {
         })
     }
 
+    /// The range from the start of `a` to the end of `b`, in one file.
+    fn range_between(&self, a: &J, b: &J) -> Option<Source> {
+        let (a, b) = (self.range_source(a)?, self.range_source(b)?);
+        if a.file != b.file {
+            return Some(a);
+        }
+        Some(Source { end_line: b.end_line, end_column: b.end_column, ..a })
+    }
+
     fn symbol_source(&self, n: &J) -> Option<Source> {
         Some(Source {
             file: s(n, "source_file")?.to_string(),
@@ -1065,11 +1074,12 @@ impl<'a> Cx<'a> {
         let raws = self.walk_block(true, |out| match (&reset, kind(top)) {
             (Some(_), "Conditional") => {
                 let c = self.expr(cond_expr(top).unwrap_or(&J::Null), scope);
+                let at = cond_expr(top).and_then(|x| self.range_source(x));
                 if let Some(t) = top.get("ifTrue") {
-                    self.walk(t, &[cond(c.clone(), true)], reset_on_true, scope, out);
+                    self.walk(t, &[cond(c.clone(), true, at.clone())], reset_on_true, scope, out);
                 }
                 if let Some(f) = top.get("ifFalse") {
-                    self.walk(f, &[cond(c, false)], !reset_on_true, scope, out);
+                    self.walk(f, &[cond(c, false, at)], !reset_on_true, scope, out);
                 }
             }
             _ => self.walk(stmt, &[], false, scope, out),
@@ -1206,11 +1216,12 @@ impl<'a> Cx<'a> {
             }
             "Conditional" => {
                 let c = self.at_pos(self.expr(cond_expr(st).unwrap_or(&J::Null), scope), out.len());
+                let at = cond_expr(st).and_then(|x| self.range_source(x));
                 if let Some(t) = st.get("ifTrue") {
-                    self.walk(t, &with(conds, cond(c.clone(), true)), reset, scope, out);
+                    self.walk(t, &with(conds, cond(c.clone(), true, at.clone())), reset, scope, out);
                 }
                 if let Some(f) = st.get("ifFalse") {
-                    self.walk(f, &with(conds, cond(c, false)), reset, scope, out);
+                    self.walk(f, &with(conds, cond(c, false, at)), reset, scope, out);
                 }
             }
             "Case" => {
@@ -1221,8 +1232,14 @@ impl<'a> Cx<'a> {
                 let pos = out.len();
                 let sel = st.get("expr").unwrap_or(&J::Null);
                 let sel_e = self.at_pos(self.expr(sel, scope), pos);
+                let sel_at = self.range_source(sel);
                 let mut all = Vec::new();
                 for item in arr(st, "items") {
+                    let exprs = arr(item, "expressions");
+                    let item_at = match (exprs.first(), exprs.last()) {
+                        (Some(a), Some(b)) => self.range_between(a, b),
+                        _ => None,
+                    };
                     let matches: Vec<Expr> = arr(item, "expressions")
                         .iter()
                         .map(|x| {
@@ -1240,9 +1257,9 @@ impl<'a> Cx<'a> {
                     }
                     let mut guard = conds.to_vec();
                     if !all.is_empty() {
-                        guard.push(cond(any_of(all.clone()), false));
+                        guard.push(cond(any_of(all.clone()), false, sel_at.clone()));
                     }
-                    guard.push(cond(any_of(matches.clone()), true));
+                    guard.push(cond(any_of(matches.clone()), true, item_at));
                     all.extend(matches);
                     if let Some(b) = item.get("stmt") {
                         self.walk(b, &guard, reset, scope, out);
@@ -1252,7 +1269,7 @@ impl<'a> Cx<'a> {
                     if all.is_empty() {
                         self.walk(d, conds, reset, scope, out);
                     } else {
-                        self.walk(d, &with(conds, cond(any_of(all), false)), reset, scope, out);
+                        self.walk(d, &with(conds, cond(any_of(all), false, sel_at)), reset, scope, out);
                     }
                 }
             }
@@ -1271,7 +1288,8 @@ impl<'a> Cx<'a> {
                         expr_sources(&self.expr(x, scope), &mut reads);
                     }
                 }
-                let c = cond(opaque(head, reads.into_iter().collect()), true);
+                let at = self.range_source(st).map(|r| Source { end_line: None, column: None, end_column: None, ..r });
+                let c = cond(opaque(head, reads.into_iter().collect()), true, at);
                 let inner = with(conds, c);
                 if let Some(b) = st.get("body") {
                     self.walk(b, &inner, reset, scope, out);
@@ -1333,9 +1351,10 @@ impl<'a> Cx<'a> {
         let r = strip_conv(rhs);
         if kind(r) == "ConditionalOp" && r.get("constant").is_none() && arr(r, "conditions").len() == 1 {
             if let (Some(c), Some(t), Some(f)) = (cond_expr(r), r.get("left"), r.get("right")) {
+                let at = self.range_source(c);
                 let c = self.at_pos(self.expr(c, scope), pos);
-                self.emit_split(lhs, t, Some(t), stmt, with(&conds, cond(c.clone(), true)), scope, out);
-                self.emit_split(lhs, f, Some(f), stmt, with(&conds, cond(c, false)), scope, out);
+                self.emit_split(lhs, t, Some(t), stmt, with(&conds, cond(c.clone(), true, at.clone())), scope, out);
+                self.emit_split(lhs, f, Some(f), stmt, with(&conds, cond(c, false, at)), scope, out);
                 return;
             }
         }
@@ -1761,8 +1780,8 @@ fn flip(l: Level) -> Level {
     }
 }
 
-fn cond(expr: Expr, taken: bool) -> Condition {
-    Condition { expr, taken }
+fn cond(expr: Expr, taken: bool, source: Option<Source>) -> Condition {
+    Condition { expr, taken, source }
 }
 
 fn with(conds: &[Condition], c: Condition) -> Vec<Condition> {
