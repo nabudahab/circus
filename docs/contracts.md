@@ -479,7 +479,7 @@ returns structured data returns a JSON string.
 | Method | Returns |
 | --- | --- |
 | `Session.new(view_json)` | A session over the embedded bundle |
-| `open_waveform(bytes, file_name)` | `{ scopes: [...candidates], scope: "TOP.tb.dut" or null, start, end, timescale, conflicts }` |
+| `open_waveform(bytes, file_name)` | `{ scopes: [...candidates], scope: "TOP.tb.dut" or null, start, end, timescale }` |
 | `set_scope(scope)` | Error text or empty |
 | `clocks()` | `[ { path: "soc.clk", waveform: "TOP.tb.dut.clk" } ]` |
 | `edges(clock_path, start, end)` | Active edge times `[u64]` for stepping |
@@ -500,10 +500,10 @@ or cut. When there is no value, `value` is `"no-data"` and `missing` says why
 `open_waveform` ranks scope candidates by a recorded module type equal to
 the top, then by how many top ports the scope records with the design's
 width, then by how many of the top's ports, signals and instances it holds.
-It chooses the best when no other ranks equal and the waveform records none
-of its ports with another width than the design's; otherwise `scope` is
-`null` and `set_scope` takes any scope the reader picks. `conflicts` (left
-out when empty) names each candidate's ports of another width.
+It chooses the best when no other ranks equal, also when a port is recorded
+with another width than the design's: `values` gives both widths, and the
+view names those ports when it opens the waveform. Otherwise `scope` is
+`null` and the reader picks one for `set_scope`.
 
 ### `TraceStep`
 

@@ -1,13 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
-    "conflicts": {
-      "description": "Why a candidate was not chosen: ports recorded with another width.",
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
     "end": {
       "format": "uint64",
       "minimum": 0,

@@ -80,23 +80,6 @@ fn ambiguous_scope_lists_candidates() {
     assert_eq!(choice.candidates, vec!["tb.dut0".to_string(), "tb.dut1".to_string()]);
 }
 
-/// The only scope with the top's port names records one of them with another
-/// width: it is offered, never chosen.
-#[test]
-fn a_scope_of_another_width_is_not_chosen() {
-    let vcd = |w: u32| {
-        format!(
-            "$scope module other $end\n$var wire {w} ! a $end\n$var wire 1 # y $end\n$upscope $end\n$enddefinitions $end\n#0\nb0 !\n0#\n"
-        )
-    };
-    let ports = [("a", 8), ("y", 1)];
-    let choice = Waves::open(vcd(1).into_bytes()).unwrap().derive_scope("top", &ports, &["a", "y"]);
-    assert_eq!((choice.scope, choice.candidates), (None, vec!["other".to_string()]));
-    assert_eq!(choice.conflicts, ["other.a is recorded with 1 bit, the design declares 8 bits"]);
-    let choice = Waves::open(vcd(8).into_bytes()).unwrap().derive_scope("top", &ports, &["a", "y"]);
-    assert_eq!((choice.scope.as_deref(), choice.conflicts.len()), (Some("other"), 0));
-}
-
 #[test]
 fn comb_chain() {
     let s = step("dbl", 30);
