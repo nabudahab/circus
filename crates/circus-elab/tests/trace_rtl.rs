@@ -292,6 +292,32 @@ fn a_missing_clock_is_not_run() {
     assert!(!s.notes.iter().any(|n| n.contains("no active clock edge")), "{:?}", s.notes);
 }
 
+/// The one element of an unpacked array is all of it: its load is certain.
+#[test]
+fn the_only_element_of_an_array_is_loaded_whole() {
+    let g = elaborate(
+        "one_element",
+        "module t #(parameter N = 1) (input logic clk, input logic [1:0] d, output logic [1:0] y);
+  logic [1:0] one [N];
+  logic [1:0] two [2];
+  for (genvar i = 0; i < N; i++) begin : g
+    always_ff @(posedge clk) one[i] <= d;
+  end
+  always_ff @(posedge clk) two[0] <= d;
+  assign y = one[N-1];
+endmodule
+",
+    );
+    let indexed = |q: &str| g.modules["t"].assignments_to(q).map(|a| a.indexed).collect::<Vec<_>>();
+    assert_eq!((indexed("one"), indexed("two")), (vec![false], vec![true]));
+    let mut w = vcd(
+        &[("clk", 1), ("d", 2), ("one[0]", 2), ("y", 2)],
+        &[(0, "clk", "0"), (0, "d", "11"), (0, "one[0]", "xx"), (0, "y", "xx"), (5, "clk", "1"), (5, "one[0]", "11"), (5, "y", "11")],
+    );
+    let s = step(&g, &mut w, "one", 8);
+    assert_eq!((s.unresolved, s.load.as_ref().map(|l| l.edge_time)), (None, Some(5)), "{s:#?}");
+}
+
 /// Each bit has the last assignment that writes it: an assignment that later
 /// ones override in every bit is no cause, and an edge that writes some bits
 /// is not the load of the whole value.

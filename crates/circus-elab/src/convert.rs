@@ -1531,8 +1531,25 @@ impl<'a> Cx<'a> {
         if let Expr::Sig { sig, bits } = self.expr(lhs, scope) {
             return Some((sig, bits, None));
         }
+        if let Some(sig) = self.only_element(lhs, scope) {
+            return Some((sig, None, None));
+        }
         let by: Vec<Expr> = selectors(lhs).into_iter().map(|x| self.expr(x, scope)).collect();
         Some((self.base_signal(lhs, scope)?, None, Some(sources_of(&by))))
+    }
+
+    /// The array `e` selects the one element of (`stages[0]` of
+    /// `work_t stages [1]`): the element is all of it.
+    fn only_element(&self, e: &J, scope: &Scope) -> Option<String> {
+        let e = strip_conv(e);
+        let (v, sel) = (strip_conv(e.get("value")?), e.get("selector")?);
+        if kind(e) != "ElementSelect" || !matches!(kind(v), "NamedValue" | "HierarchicalValue") {
+            return None;
+        }
+        let ty = self.resolve_type(s(v, "type")?);
+        let dim = ty.split_once('$')?.1;
+        let only = first_dim(dim).filter(|(a, b)| a == b && dims_product(dim) == Some(1))?.0;
+        (self.const_text(sel).and_then(|c| parse_int(&c)) == Some(only)).then(|| self.local_sig(v, scope)).flatten()
     }
 
     fn base_signal(&self, e: &J, scope: &Scope) -> Option<String> {
