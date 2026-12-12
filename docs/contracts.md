@@ -115,9 +115,11 @@ Written by `circus-elab` (native only). Read by everything else.
 - Later assignments to the same target in one block override earlier ones
   (SystemVerilog semantics); order in the array is source order.
 - `modules` is keyed by module name. A module elaborated with parameter
-  values other than its first instance's gets its own key, the name with the
-  differing values (`pipeline_register(DATA_WIDTH=39)`), and `definition`
-  holds the declared name. `instances[].module` is the key; diagrams, the
+  values or types other than its first instance's gets its own key, the name
+  with the differing ones (`pipeline_register(DATA_WIDTH=39)`,
+  `fifo(T=logic[1:0])`), and `definition` holds the declared name. An
+  interface port counts as a parameter: its members have the widths of the
+  connected interface instance (`child(b=bus(W=16))`). `instances[].module` is the key; diagrams, the
   `module` rule and block bindings use the declared name.
 - `files` holds every source file's text so the view can show lines.
 
@@ -348,7 +350,7 @@ by file, page, element, rule, then message.
 A page's module is checked in every parameterization the elaboration holds
 (each `modules` key whose `definition` is the page module). The one keyed by
 the module's name binds the page; each other parameterization adds the
-findings and unrun checks the first lacks, with ` (in parameterization
+findings, unrun checks and inapplicable elements the first lacks, with ` (in parameterization
 KEY)` at the end of the message. Interface declarations name the declared
 module, so a parameterization's ports use its module's bundles.
 

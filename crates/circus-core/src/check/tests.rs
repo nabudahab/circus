@@ -897,6 +897,33 @@ fn every_parameterization_is_checked() {
     assert!(f[0].message.ends_with("(in parameterization child(N=1))"), "{}", show(&r));
 }
 
+/// A rule that compares an edge in one parameterization and has nothing to
+/// compare in another says so, whichever parameterization comes first.
+#[test]
+fn a_rule_inapplicable_to_one_parameterization_is_reported() {
+    let with_p = |name: &str, registered: bool| {
+        let m = M::new(name).input("clk", 1).input("rst_n", 1).input("a", 1).output("y", 1).signal("p", 1);
+        let m = if registered { m.reg("p", &["a"], "clk") } else { m.comb("p", &["a"]) };
+        m.reg("y", &["p"], "clk")
+    };
+    let blocks = vec![block("p", Kind::Logic, "p", 0.0, 100.0), block("y", Kind::Reg, "y", 200.0, 100.0)];
+    let p = page("child", Level::Register, blocks, &[("e_py", "p", "y", "")], vec![omission("n", "clk rst_n a")]);
+    let reasons = |first: bool, second: bool| -> Vec<String> {
+        let mut other = with_p("child(N=1)", second);
+        other.m.definition = Some("child".into());
+        let top = M::new("top").inst("u0", "child", &[]).inst("u1", "child(N=1)", &[]);
+        let r = run(std::slice::from_ref(&p), &graph("top", vec![with_p("child", first), other, top]));
+        assert!(r.findings.is_empty(), "{}", show(&r));
+        r.not_applicable.iter().filter(|n| n.rule == Rule::Crossing && n.elements == ["e_py"]).map(|n| n.reason.clone()).collect()
+    };
+    assert!(reasons(true, true).is_empty());
+    assert_eq!(reasons(false, true).len(), 1);
+    let only_second = reasons(true, false);
+    assert!(only_second.len() == 1 && only_second[0].ends_with("(in parameterization child(N=1))"), "{only_second:?}");
+    // Inapplicable in both: one entry.
+    assert_eq!(reasons(false, false).len(), 1);
+}
+
 #[test]
 fn system_declared_bundles_of_a_parameterization() {
     // u_mem's module is a parameterization of mem: its bundle is declared for mem.

@@ -334,9 +334,21 @@ impl Blk {
     }
 }
 
-/// One parameterization of a module: its port parameters (name, value) and
-/// the key its body got in `modules`.
-type Spec = (Vec<(String, String)>, String);
+/// One parameterization of a module: its parameters and the key its body got
+/// in `modules`.
+type Spec = (Vec<Param>, String);
+
+/// A parameter of an instance body, or an interface port, whose interface
+/// instance shapes the body as a parameter does.
+#[derive(PartialEq)]
+struct Param {
+    name: String,
+    /// Decides whether two bodies are one parameterization: a value, or a
+    /// type with its typedefs followed. May hold slang's symbol addresses.
+    value: String,
+    /// The value or type as a key shows it.
+    shown: String,
+}
 
 /// The interface instance and modport a parent connects to an interface port.
 #[derive(Clone, Copy)]
@@ -423,16 +435,26 @@ impl<'a> Cx<'a> {
             || inst.get("addr").and_then(J::as_u64).is_some_and(|a| self.iface_targets.contains(&a))
     }
 
-    /// The key of an instance body in `modules`: its definition name for the
-    /// first parameterization, else the name with the parameters that differ
-    /// from the first (`r(W=39)`).
-    fn module_key(&self, body: &J) -> String {
+    /// The key of an instance's body in `modules`: its definition name for
+    /// the first parameterization, else the name with the parameters that
+    /// differ from the first (`r(W=39)`, `r(T=logic[1:0])`).
+    fn module_key(&self, inst: &J, body: &J) -> String {
         let def = self.definition_name(body).to_string();
-        let params: Vec<(String, String)> = arr(body, "members")
-            .iter()
-            .filter(|m| kind(m) == "Parameter" && m.get("isPort").and_then(J::as_bool).unwrap_or(false))
-            .map(|m| (name(m).to_string(), s(m, "value").unwrap_or("").to_string()))
-            .collect();
+        let mut params = self.params(body);
+        // An interface port's members have the widths of the connected
+        // interface instance's parameters.
+        for c in arr(inst, "connections") {
+            let (Some((port, _)), Some(iface)) = (self.port_of(c), s(c, "ifaceInstance").and_then(|r| self.lookup(r))) else { continue };
+            let Some(iface_body) = self.body_of(iface) else { continue };
+            let inner = self.params(iface_body);
+            let name = self.definition_name(iface_body);
+            let list = |f: fn(&Param) -> &str| inner.iter().map(|p| format!("{}={}", p.name, f(p))).collect::<Vec<_>>().join(",");
+            params.push(Param {
+                name: port.to_string(),
+                value: format!("{name}({})", list(|p| &p.value)),
+                shown: format!("{name}({})", list(|p| &p.shown)),
+            });
+        }
         let mut specs = self.specs.borrow_mut();
         let seen = specs.entry(def.clone()).or_default();
         if let Some((_, key)) = seen.iter().find(|(p, _)| *p == params) {
@@ -441,7 +463,7 @@ impl<'a> Cx<'a> {
         let key = match seen.first() {
             None => def.clone(),
             Some((first, _)) => {
-                let diff: Vec<String> = params.iter().filter(|p| !first.contains(p)).map(|(n, v)| format!("{n}={v}")).collect();
+                let diff: Vec<String> = params.iter().filter(|p| !first.contains(p)).map(|p| format!("{}={}", p.name, p.shown)).collect();
                 let mut key = format!("{def}({})", diff.join(","));
                 let mut n = 2;
                 while seen.iter().any(|(_, k)| *k == key) {
@@ -453,6 +475,35 @@ impl<'a> Cx<'a> {
         };
         seen.push((params, key.clone()));
         key
+    }
+
+    /// The value and type parameters of an instance body that an instance
+    /// can set, as elaborated.
+    fn params(&self, body: &J) -> Vec<Param> {
+        arr(body, "members")
+            .iter()
+            .filter(|m| matches!(kind(m), "Parameter" | "TypeParameter"))
+            .filter(|m| m.get("isLocal").and_then(J::as_bool) != Some(true))
+            .map(|m| {
+                let name = name(m).to_string();
+                if kind(m) == "Parameter" {
+                    let value = s(m, "value").unwrap_or("").to_string();
+                    return Param { name, shown: value.clone(), value };
+                }
+                // A typedef is its target. An enum stays itself: two enums
+                // of one base type differ in their values.
+                let written = s(m, "type").or_else(|| s(m, "target")).unwrap_or("");
+                let mut t = written;
+                while let Some(sym) = self.lookup(t).filter(|x| kind(x) == "TypeAlias") {
+                    match s(sym, "target") {
+                        Some(next) if next != t => t = next,
+                        _ => break,
+                    }
+                }
+                let shown = sym_ref(written).map_or(written, |(_, n)| n);
+                Param { name, value: t.trim().to_string(), shown: shown.trim().to_string() }
+            })
+            .collect()
     }
 
     fn definition_name<'b>(&self, body: &'b J) -> &'b str {
@@ -668,7 +719,7 @@ impl<'a> Cx<'a> {
     /// Converts the body of a module instance, once per definition.
     fn instance_body(&mut self, inst: &'a J, iface_conns: &HashMap<String, IfaceConn>) -> Result<(), Error> {
         let body = self.body_of(inst).ok_or_else(|| Error::Ast(format!("instance `{}` has no body", name(inst))))?;
-        let def = self.module_key(body);
+        let def = self.module_key(inst, body);
         if self.modules.contains_key(&def) {
             return Ok(());
         }
@@ -1024,7 +1075,7 @@ impl<'a> Cx<'a> {
             connections.push(Connection { port: port_name.to_string(), expr, sources, source: node.and_then(|e| self.range_source(e)) });
         }
         let inst =
-            Instance { name: format!("{prefix}{}", name(m)), module: self.module_key(body), connections, source: self.symbol_source(m) };
+            Instance { name: format!("{prefix}{}", name(m)), module: self.module_key(m, body), connections, source: self.symbol_source(m) };
         (inst, conns)
     }
 

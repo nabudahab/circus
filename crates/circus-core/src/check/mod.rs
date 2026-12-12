@@ -238,8 +238,9 @@ impl<'p> Sink<'p> {
         Sink { page, bindings: PageBindings::default(), findings: Vec::new(), not_checked: Vec::new(), not_applicable: BTreeMap::new() }
     }
 
-    /// Adds the findings and unrun checks of the same pages checked against
-    /// parameterization `key` that this sink lacks, naming `key`.
+    /// Adds the findings, unrun checks and inapplicable elements of the same
+    /// page checked against parameterization `key` that this sink lacks,
+    /// naming `key`.
     fn add_variant(&mut self, key: &str, v: Sink) {
         let note = format!(" (in parameterization {key})");
         for mut f in v.findings {
@@ -252,6 +253,13 @@ impl<'p> Sink<'p> {
             if !self.not_checked.iter().any(|b| (&b.element, b.rule, &b.reason) == (&n.element, n.rule, &n.reason)) {
                 n.reason.push_str(&note);
                 self.not_checked.push(n);
+            }
+        }
+        for ((rule, reason), elements) in v.not_applicable {
+            let base = self.not_applicable.get(&(rule, reason.clone()));
+            let new: Vec<String> = elements.into_iter().filter(|e| base.is_none_or(|b| !b.contains(e))).collect();
+            if !new.is_empty() {
+                self.not_applicable.insert((rule, reason + &note), new);
             }
         }
     }
@@ -323,7 +331,7 @@ pub fn check(pages: &[Page], graph: &ImplGraph, ifaces: &InterfaceSet) -> Report
         let mut sinks: Vec<Sink> = group.iter().map(|p| Sink::new(p)).collect();
         // Every parameterization of the declared module: the one keyed by
         // its name (its first instance's) binds the page, then each other
-        // adds the findings and unrun checks the first lacks.
+        // adds what the first lacks.
         let mut keys: Vec<&String> = ctx.graph.modules.keys().filter(|k| ctx.graph.definition(k) == module).collect();
         keys.sort_by_key(|k| (**k != module, *k));
         let run = |key: &str, sinks: &mut [Sink]| match level {

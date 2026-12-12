@@ -576,6 +576,79 @@ fn each_parameterization_is_its_own_module() {
     assert_eq!(ids, ["stage(W=39)#1"]);
 }
 
+/// Elaborates one file, `t.sv`, whose top module is `top`.
+fn elaborate_text(name: &str, sv: &str) -> ImplGraph {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("elaborate_{name}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.sv"), sv).unwrap();
+    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"t.sv\"]\ntop = \"top\"\n").unwrap();
+    circus_elab::elaborate(&circus_elab::load_manifest(dir.join("circus.toml")).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The key of each instance of `top`.
+fn instance_keys(g: &ImplGraph) -> Vec<(&str, &str)> {
+    g.modules["top"].instances.iter().map(|i| (i.name.as_str(), i.module.as_str())).collect()
+}
+
+/// Bodies that differ only by a type parameter are separate modules; a
+/// typedef of the same type is the same parameterization.
+#[test]
+fn each_type_parameterization_is_its_own_module() {
+    let g = elaborate_text(
+        "type_params",
+        "package p; typedef enum logic [1:0] {A, B} e_t; typedef enum logic [1:0] {C, D} f_t; endpackage
+module child #(parameter type T = logic) (input logic a, output logic y);
+  if ($bits(T) == 1) assign y = a; else assign y = 1'b0;
+endmodule
+module top (input logic a, output logic [5:0] y);
+  typedef logic [1:0] two_t;
+  child #(.T(logic)) u0 (a, y[0]);
+  child #(.T(logic [1:0])) u1 (a, y[1]);
+  child #(.T(two_t)) u2 (a, y[2]);
+  child #(.T(p::e_t)) u3 (a, y[3]);
+  child #(.T(p::f_t)) u4 (a, y[4]);
+  child u5 (a, y[5]);
+endmodule
+",
+    );
+    assert_eq!(
+        instance_keys(&g),
+        [
+            ("u0", "child"),
+            ("u1", "child(T=logic[1:0])"),
+            ("u2", "child(T=logic[1:0])"),
+            ("u3", "child(T=p::e_t)"),
+            ("u4", "child(T=p::f_t)"),
+            ("u5", "child")
+        ]
+    );
+    let reads = |key: &str| assigns(&g.modules[key], "y")[0].sources.clone();
+    assert_eq!(reads("child"), ["a"]);
+    assert_eq!(reads("child(T=logic[1:0])"), [""; 0]);
+    assert_eq!(g.definition("child(T=logic[1:0])"), "child");
+}
+
+/// A module with an interface port has the widths of the interface it is
+/// connected to, and a parameter declared in the body counts too.
+#[test]
+fn interface_widths_and_body_parameters_separate_modules() {
+    let g = elaborate_text(
+        "iface_params",
+        "interface bus #(parameter W = 8) (); logic [W-1:0] d; modport m (output d); endinterface
+module child (bus.m b); assign b.d = '1; endmodule
+module old (output logic [7:0] y); parameter V = 1; assign y = V; endmodule
+module top (output logic [7:0] y, z);
+  bus #(8) b0 (); bus #(16) b1 (); bus #(8) b2 ();
+  child u0 (b0); child u1 (b1); child u2 (b2);
+  old u3 (y); old #(.V(2)) u4 (z);
+endmodule
+",
+    );
+    assert_eq!(instance_keys(&g), [("u0", "child"), ("u1", "child(b=bus(W=16))"), ("u2", "child"), ("u3", "old"), ("u4", "old(V=2)")]);
+    let width = |key: &str| g.modules[key].ports.iter().find(|p| p.name == "b.d").map(|p| p.width);
+    assert_eq!((width("child"), width("child(b=bus(W=16))")), (Some(8), Some(16)));
+}
+
 /// The tracer's fixture graph (`circus-core/tests/fixtures/trace_top.json`)
 /// says what the elaborator gives for its RTL: registers and assignments.
 #[test]
