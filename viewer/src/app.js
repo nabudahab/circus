@@ -5,7 +5,7 @@
 // one sample time: the run cursor, or, while a trace step is selected, that
 // step's own time. When the two differ the canvas says so.
 
-import { html, clear, valueClass, formatValue, formatTime, recall, remember, reducedMotion, sortBy, localPath, provenanceLines, widthMismatch, installProvenance } from './util.js';
+import { html, clear, valueClass, formatValue, formatTime, recall, remember, reducedMotion, sortBy, localPath, provenanceLines, widthMismatch, installProvenance, refreshProvenance } from './util.js';
 import { Design, pageKey } from './model.js';
 import { Stage } from './stage.js';
 import { DiagramView } from './diagram.js';
@@ -91,7 +91,7 @@ class App {
       onOpenPage: (v) => this.show(v.key, v.inst),
       onClear: () => this.clearTrace(),
       onInspect: (how, value) => this.inspect(how, value),
-      onTrace: (path) => this.startTrace(path),
+      onTrace: (path, time) => this.startTrace(path, time),
       onCloseCard: () => this.setCard(null),
     });
     this.sourcePanel = new SourcePanel($('#source-body'), this.design);
@@ -546,6 +546,7 @@ class App {
       const el = cands.find((c) => (c.textContent || '').startsWith(keep.text)) || cands[0];
       if (el) el.focus({ preventScroll: true });
     }
+    refreshProvenance();
     this.applyTrace();
   }
 
@@ -730,9 +731,11 @@ class App {
     return { step, wave: rec, origin: { path, time } };
   }
 
-  // Start a new trace at the run cursor.
-  startTrace(path) {
-    const t = this.runTrace(path, this.time);
+  // Start a new trace of a shown value, at the time it was shown: the
+  // diagram's time, or the time of the member card it was picked from. The
+  // run cursor stays where it is.
+  startTrace(path, time = this.shownTime) {
+    const t = this.runTrace(path, time);
     if (!t) return;
     t.kind = 'start';
     this.history = [t];

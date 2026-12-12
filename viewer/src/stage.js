@@ -58,7 +58,8 @@ export class Stage {
     const aw = this.scroller.clientWidth - 24, ah = this.scroller.clientHeight - 24;
     let s = aw / this.size.w;
     if (ah > 80) s = Math.min(s, ah / this.size.h);
-    return Math.max(0.25, Math.min(1.6, s));
+    // Fit always shows the whole drawing, however small a large draft gets.
+    return Math.max(0.02, Math.min(1.6, s));
   }
 
   apply() {

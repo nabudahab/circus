@@ -69,7 +69,7 @@ export class SourcePanel {
     const sample = this.annotationTime(step);
     const wrapBtn = html('button', {
       type: 'button', class: 'link small src-wrap', 'aria-pressed': String(this.wrap), text: 'Wrap lines',
-      onclick: () => { this.wrap = !this.wrap; remember('circus-src-wrap', this.wrap ? '1' : ''); wrapBtn.setAttribute('aria-pressed', String(this.wrap)); pre.classList.toggle('wrap', this.wrap); },
+      onclick: () => { this.wrap = !this.wrap; remember('circus-src-wrap', this.wrap ? '1' : ''); wrapBtn.setAttribute('aria-pressed', String(this.wrap)); pre.classList.toggle('wrap', this.wrap); if (target) centerLine(pre, target); },
     });
     const head = html('div', { class: 'src-head' }, [
       html('span', { class: 'src-file', text: `${src.file}:${src.line}` }),
@@ -111,7 +111,8 @@ export class SourcePanel {
         for (const b of mark.items) {
           // A guard over several lines has its chip on the last one.
           if (b.source && n !== (b.source.end_line || b.source.line)) continue;
-          row.appendChild(html('span', { class: 'chip ' + (b.taken ? 'taken' : 'not-taken'), title: `${b.expr} = ${b.value}`, text: `${b.taken ? 'taken' : 'not taken'}: ${b.expr} = ${formatValue(b.value)}` }));
+          const text = `${b.taken ? 'taken' : 'not taken'}: ${b.expr} = ${formatValue(b.value)}`, prov = this.guardProvenance(step, b, values);
+          row.appendChild(html('span', { class: 'chip guard ' + (b.taken ? 'taken' : 'not-taken'), tabindex: '0', 'data-prov': prov, 'aria-label': `${text}. ${prov}`, text }));
         }
       }
       pre.appendChild(row);
@@ -128,6 +129,20 @@ export class SourcePanel {
       ]))));
     }
     if (target) requestAnimationFrame(() => centerLine(pre, target));
+  }
+
+  // What a guard's value is (computed by the tracer, and when), then the
+  // waveform record of each signal it reads.
+  guardProvenance(step, b, values) {
+    const time = this.annotationTime(step), timescale = this.timescale;
+    const lines = provenanceLines({ evaluated: `Guard ${b.expr}: computed from the RTL and the recorded values.`, time, timescale });
+    const names = new Set(tokens(b.expr).filter((t) => t.t === 'id' && this.design.widthOf(step.module, t.s) !== null).map((t) => t.s));
+    if (!names.size || !values || !step.instance) return lines.join('\n');
+    for (const rec of values([...names].map((n) => step.instance + '.' + n), time) || []) {
+      const [path, ...rest] = provenanceLines({ path: rec.path, time, timescale, rec });
+      lines.push(`${path} = ${formatValue(rec.value, rec.recorded_width || rec.width)}`, ...rest);
+    }
+    return lines.join('\n');
   }
 
   // A register's sources are valued just before its load edge.

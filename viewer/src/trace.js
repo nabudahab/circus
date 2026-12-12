@@ -26,7 +26,7 @@ function unitOf(timescale) {
 
 export class TracePanel {
   // opts: { design, onStepBack(input), onJump(i), onBack(), onForward(), onOpenPage(view),
-  //         onClear(), onInspect(how, ticks), onTrace(path), onCloseCard() }
+  //         onClear(), onInspect(how, ticks), onTrace(path, time), onCloseCard() }
   constructor(host, opts) {
     this.host = host;
     this.opts = opts;
@@ -78,7 +78,7 @@ export class TracePanel {
         box.appendChild(html('ul', { class: 'members' }, ms.map((m) => html('li', { class: m.connected === false ? 'unpaired' : '' }, [
           html('div', { class: 'mem-row' }, [
             html('span', { class: 'mono mem-name', text: localPath(m.path, card.top) }),
-            html('button', { type: 'button', class: 'mem-trace', text: 'Trace', title: `Trace ${m.path} at ${g.time}`, onclick: () => this.opts.onTrace(m.path) }),
+            html('button', { type: 'button', class: 'mem-trace', text: 'Trace', title: `Trace ${m.path} at ${g.time}`, onclick: () => this.opts.onTrace(m.path, g.time) }),
           ]),
           html('div', { class: 'mem-val' }, [
             valueChip(m.rec ? m.rec.value : 'no-data', m.rec && (m.rec.recorded_width || m.rec.width), m.prov),
