@@ -4,7 +4,7 @@
 use crate::manifest::Manifest;
 use crate::Error;
 use serde_json::Value as J;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The slang executable. It must be on `PATH`.
@@ -12,16 +12,21 @@ pub const SLANG: &str = "slang";
 
 /// Elaborates the design with slang and returns the parsed AST JSON. slang
 /// runs in the manifest directory with relative paths, so every source file
-/// name in the AST is relative to the manifest, like the `files` keys.
-pub fn run(manifest: &Manifest, sources: &[String]) -> Result<Ast, Error> {
+/// name in the AST is relative to the manifest, like the `files` keys. Also
+/// returns every file slang read while parsing, as it names them itself: the
+/// sources and each `include`d file, however the directive names it.
+pub fn run(manifest: &Manifest, sources: &[String]) -> Result<(Ast, Vec<PathBuf>), Error> {
     let dir = tempfile::tempdir().map_err(|e| Error::io(std::env::temp_dir(), e))?;
     let out = dir.path().join("ast.json");
+    let deps = dir.path().join("files.txt");
     let mut cmd = Command::new(SLANG);
     cmd.current_dir(&manifest.root)
         .arg("--quiet")
         .arg("--ast-json")
         .arg(&out)
         .arg("--ast-json-source-info")
+        .arg("--Mall")
+        .arg(&deps)
         .arg("--top")
         .arg(&manifest.design.top);
     for d in &manifest.design.include_dirs {
@@ -52,7 +57,10 @@ pub fn run(manifest: &Manifest, sources: &[String]) -> Result<Ast, Error> {
     let mut ast = parse(&text).map_err(|e| Error::Slang(format!("slang wrote unreadable AST JSON: {e}")))?;
     let root = manifest.root.canonicalize().unwrap_or_else(|_| manifest.root.clone());
     relativize(&mut ast.0, &root);
-    Ok(ast)
+    // One path per line, relative to the directory slang ran in.
+    let read = std::fs::read_to_string(&deps).map_err(|e| Error::io(&deps, e))?;
+    let read = read.lines().filter(|l| !l.is_empty()).map(|l| manifest.root.join(l)).collect();
+    Ok((ast, read))
 }
 
 /// slang's AST JSON. It nests one level per statement or operator, so a long

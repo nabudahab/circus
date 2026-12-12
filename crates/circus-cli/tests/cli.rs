@@ -166,6 +166,56 @@ fn check_and_view_never_write_over_an_input() {
     assert!(std::fs::read_to_string(dir.join("report.txt")).unwrap().contains("0 findings on 1 page"));
 }
 
+/// The elaborator names the files it read, so a header that only a macro
+/// names, and that holds nothing but macros, is an input too. So are the
+/// files the page is built from.
+#[test]
+fn a_header_named_by_a_macro_is_never_overwritten() {
+    let dir = project("guard_macro", "u_a.y u_b.x");
+    std::fs::create_dir_all(dir.join("inc")).unwrap();
+    const HEADER: &str = "`define STEP 8'd1\n";
+    let reset = || std::fs::write(dir.join("inc/defs.svh"), HEADER).unwrap();
+    reset();
+    let rtl = RTL.replace("8'd1", "`STEP");
+    std::fs::write(dir.join("rtl/top.sv"), format!("`define HDR \"defs.svh\"\n`include `HDR\n{rtl}")).unwrap();
+    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ninclude_dirs = [\"inc\"]\ntop = \"top\"\n").unwrap();
+    let mut outs = vec!["inc/defs.svh", "hard.svh"];
+    std::fs::hard_link(dir.join("inc/defs.svh"), dir.join("hard.svh")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("inc/defs.svh", dir.join("alias.svh")).unwrap();
+        outs.push("alias.svh");
+    }
+    for verb in ["check", "view"] {
+        for out in &outs {
+            let o = circus(&dir, &[verb, "circus.toml", "--out", out]);
+            assert_eq!(o.status.code(), Some(2), "{verb} --out {out}: {}", text(&o));
+            assert!(text(&o).contains("is the input"), "{verb} --out {out}: {}", text(&o));
+            assert_eq!(std::fs::read_to_string(dir.join("inc/defs.svh")).unwrap(), HEADER, "{verb} --out {out}");
+        }
+    }
+    // A file the design does not read is written.
+    let o = circus(&dir, &["check", "circus.toml", "--out", "inc/other.svh"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+
+    // The viewer's parts.
+    let dist = dir.join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    for f in ["template.html", "circus_wasm_bg.wasm", "circus_wasm.js"] {
+        std::fs::write(dist.join(f), "@@CIRCUS_BUNDLE@@@@CIRCUS_WAVE@@@@CIRCUS_WASM@@@@CIRCUS_GLUE@@").unwrap();
+    }
+    let view = |out: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_circus"));
+        c.args(["view", "circus.toml", "--out", out]).current_dir(&dir).env("CIRCUS_VIEW_DIST", &dist).output().unwrap()
+    };
+    for f in ["template.html", "circus_wasm_bg.wasm", "circus_wasm.js"] {
+        let o = view(&format!("dist/{f}"));
+        assert_eq!(o.status.code(), Some(2), "{f}: {}", text(&o));
+    }
+    let o = view("page.html");
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+}
+
 /// A project with nothing to compare is an input error, never a clean report.
 #[test]
 fn check_without_a_diagram_is_an_error() {

@@ -25,7 +25,13 @@ impl Project {
 
     /// Elaborates the design.
     pub fn graph(&self) -> Result<ImplGraph, String> {
-        circus_elab::elaborate(&self.manifest).map_err(|e| e.to_string())
+        self.graph_and_files().map(|(graph, _)| graph)
+    }
+
+    /// Elaborates the design and lists every file the elaborator read: the
+    /// sources and each file they `include`.
+    pub fn graph_and_files(&self) -> Result<(ImplGraph, Vec<PathBuf>), String> {
+        circus_elab::elaborate_with_files(&self.manifest).map_err(|e| e.to_string())
     }
 
     /// The design top.
@@ -55,54 +61,24 @@ impl Project {
         Ok(out)
     }
 
-    /// Every file the project reads: the manifest, the sources and the files
-    /// they `include, the diagrams and the interface types.
+    /// Every file the manifest names: itself, the sources, the diagrams and
+    /// the interface types. The elaborator names the files the sources
+    /// `include` ([`Project::graph_and_files`]).
     pub fn inputs(&self) -> Result<Vec<PathBuf>, String> {
         let mut out = vec![self.manifest.path.clone()];
-        let sources: Vec<PathBuf> = self.expand(&self.manifest.design.sources)?.into_iter().map(|(_, p)| p).collect();
-        out.extend(self.includes(&sources));
-        out.extend(sources);
-        for globs in [&self.manifest.diagrams.paths, &self.manifest.interfaces.paths] {
+        for globs in [&self.manifest.design.sources, &self.manifest.diagrams.paths, &self.manifest.interfaces.paths] {
             out.extend(self.expand(globs)?.into_iter().map(|(_, p)| p));
         }
         Ok(out)
     }
 
-    /// The files named by `` `include "..." `` in `sources` and, in turn, in
-    /// them: every existing candidate beside the including file, in the
-    /// manifest directory and in each include directory.
-    fn includes(&self, sources: &[PathBuf]) -> Vec<PathBuf> {
-        let dirs = self.manifest.include_dirs();
-        let mut seen: std::collections::BTreeSet<PathBuf> = sources.iter().cloned().collect();
-        let mut stack = sources.to_vec();
-        let mut out = Vec::new();
-        while let Some(file) = stack.pop() {
-            let Ok(text) = std::fs::read_to_string(&file) else { continue };
-            for name in include_names(&text) {
-                let mut cands: Vec<PathBuf> = file.parent().map(|d| d.join(&name)).into_iter().collect();
-                cands.push(self.root.join(&name));
-                cands.extend(dirs.iter().map(|d| d.join(&name)));
-                for c in cands {
-                    if c.is_file() && seen.insert(c.clone()) {
-                        out.push(c.clone());
-                        stack.push(c);
-                    }
-                }
-            }
-        }
-        out
-    }
-
     /// Refuses `out` when it names an input of the project (through a
-    /// symbolic or hard link too): the manifest, a source or a file it
-    /// includes, a source file the elaboration read (`graph`), a diagram, an
-    /// interface file, or one of `extra` (a waveform).
-    pub fn guard_output(&self, verb: &str, out: &Path, graph: Option<&ImplGraph>, extra: &[PathBuf]) -> Result<(), String> {
+    /// symbolic or hard link too): a file the manifest names, or one of
+    /// `read`, the other files the run reads (those the elaborator read, a
+    /// waveform, the viewer's parts).
+    pub fn guard_output(&self, verb: &str, out: &Path, read: &[PathBuf]) -> Result<(), String> {
         let mut inputs = self.inputs()?;
-        if let Some(g) = graph {
-            inputs.extend(g.files.keys().map(|f| self.root.join(f)));
-        }
-        inputs.extend(extra.iter().cloned());
+        inputs.extend(read.iter().cloned());
         match inputs.iter().find(|i| same_file(i, out)) {
             Some(input) => Err(format!(
                 "circus {verb}: --out {} is the input {}; inputs are never overwritten, so write the {} elsewhere",
@@ -172,23 +148,6 @@ impl Project {
         }
         InterfaceSet::parse(texts.iter().map(|(p, t)| (p.as_str(), t.as_str())))
     }
-}
-
-/// The names in `` `include "name" `` and `` `include <name> `` directives.
-fn include_names(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for (at, _) in text.match_indices("`include") {
-        let rest = text[at + "`include".len()..].trim_start();
-        let close = match rest.chars().next() {
-            Some('"') => '"',
-            Some('<') => '>',
-            _ => continue,
-        };
-        if let Some(end) = rest[1..].find(close) {
-            out.push(rest[1..1 + end].to_string());
-        }
-    }
-    out
 }
 
 /// True when `a` and `b` name the same existing file, through links too.

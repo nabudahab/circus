@@ -44,17 +44,20 @@ pub fn run(args: Args) -> Result<i32, String> {
     let project = Project::load(&args.manifest)?;
     let waves: Vec<PathBuf> = args.wave.iter().cloned().collect();
     if let Some(out) = &args.out {
-        project.guard_output("view", out, None, &waves)?;
+        project.guard_output("view", out, &waves)?;
     }
-    let (mut bundle, graph) = bundle(&project)?;
-    if let Some(out) = &args.out {
-        // The elaboration names every file it read, `include`d ones too.
-        project.guard_output("view", out, Some(&graph), &waves)?;
-    }
+    let (mut bundle, mut read) = bundle(&project)?;
     let dist = dist_dir()?;
-    let template = read_text(&dist.join("template.html"))?;
-    let wasm = read_bytes(&dist.join("circus_wasm_bg.wasm"))?;
-    let glue = read_bytes(&dist.join("circus_wasm.js"))?;
+    let parts = ["template.html", "circus_wasm_bg.wasm", "circus_wasm.js"].map(|f| dist.join(f));
+    if let Some(out) = &args.out {
+        // The elaborator lists every file it read, `include`d ones too.
+        read.extend(waves);
+        read.extend(parts.iter().cloned());
+        project.guard_output("view", out, &read)?;
+    }
+    let template = read_text(&parts[0])?;
+    let wasm = read_bytes(&parts[1])?;
+    let glue = read_bytes(&parts[2])?;
 
     if let Some(name) = &args.diagram {
         select_diagram(&mut bundle, name)?;
@@ -180,16 +183,16 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// The view bundle (`circus-view/2`): graph, diagrams, check result and
-/// manifest; and the graph, whose files the output must not overwrite.
-fn bundle(project: &Project) -> Result<(serde_json::Value, circus_core::graph::ImplGraph), String> {
+/// manifest; and the files the elaborator read, which the output must not overwrite.
+fn bundle(project: &Project) -> Result<(serde_json::Value, Vec<PathBuf>), String> {
     let pages = project.intent_diagrams()?;
     let ifaces = project.interfaces().map_err(|e| e.join("\n"))?;
-    let graph = project.graph()?;
+    let (graph, read) = project.graph_and_files()?;
     let check = circus_core::check::check(&pages, &graph, &ifaces);
     let diagrams = circus_core::diagram::Diagrams { pages, ..Default::default() };
     let bundle = circus_core::view::ViewBundle::new(graph, diagrams, check, project.top());
     let json = serde_json::to_value(&bundle).map_err(|e| e.to_string())?;
-    Ok((json, bundle.graph))
+    Ok((json, read))
 }
 
 #[cfg(test)]

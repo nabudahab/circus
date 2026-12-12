@@ -25,14 +25,14 @@ pub struct Args {
 pub fn run(args: Args) -> Result<i32, String> {
     let project = Project::load(&args.manifest)?;
     if let Some(out) = &args.out {
-        project.guard_output("check", out, None, &[])?;
+        project.guard_output("check", out, &[])?;
     }
     let pages = project.intent_diagrams()?;
     let ifaces = project.interfaces().map_err(|e| e.join("\n"))?;
-    let graph = project.graph()?;
+    let (graph, read) = project.graph_and_files()?;
     if let Some(out) = &args.out {
-        // The elaboration names every file it read, `include`d ones too.
-        project.guard_output("check", out, Some(&graph), &[])?;
+        // The elaborator lists every file it read, `include`d ones too.
+        project.guard_output("check", out, &read)?;
     }
     let mut report = circus_core::check::check(&pages, &graph, &ifaces);
     if let Some(name) = &args.diagram {

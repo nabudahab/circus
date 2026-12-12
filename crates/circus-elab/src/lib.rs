@@ -54,13 +54,19 @@ impl std::error::Error for Error {
 /// Elaborates the manifest's design with slang and returns the
 /// implementation graph (`circus-impl-graph/2`).
 pub fn elaborate(manifest: &Manifest) -> Result<ImplGraph, Error> {
+    elaborate_with_files(manifest).map(|(graph, _)| graph)
+}
+
+/// [`elaborate`], and every file slang read to do it: the sources and the
+/// files they `include`, directly or through a macro.
+pub fn elaborate_with_files(manifest: &Manifest) -> Result<(ImplGraph, Vec<PathBuf>), Error> {
     let sources = manifest.source_files()?;
-    let ast = slang::run(manifest, &sources)?;
+    let (ast, read) = slang::run(manifest, &sources)?;
     let mut files = std::collections::BTreeMap::new();
     for f in &sources {
         let path = manifest.root.join(f);
         let text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
         files.insert(f.clone(), text);
     }
-    convert::convert(ast.json(), &manifest.design.top, files, &manifest.root)
+    Ok((convert::convert(ast.json(), &manifest.design.top, files, &manifest.root)?, read))
 }
