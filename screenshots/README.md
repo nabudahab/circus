@@ -6,7 +6,7 @@ and a dark version. `viewer/test/screenshots.py` writes them (see
 
 The system pages are fitted to the window. The datapath pages are shown at
 1:1, scrolled to the trace's last step: fitted, they are at 62% (minisoc) and
-56% (spectrum-soc), where a value is about 6 pixels tall. Press `1` in the
+55% (spectrum-soc), where a value is about 6 pixels tall. Press `1` in the
 view for 1:1 and `0` to fit.
 
 - `minisoc-system-midrun-{light,dark}.png`: the system page of the clean run at its busiest cycle, changed wires lit, values on blocks and wires.
