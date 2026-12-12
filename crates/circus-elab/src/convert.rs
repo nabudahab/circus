@@ -1546,8 +1546,10 @@ impl<'a> Cx<'a> {
         if kind(e) != "ElementSelect" || !matches!(kind(v), "NamedValue" | "HierarchicalValue") {
             return None;
         }
-        let ty = self.resolve_type(s(v, "type")?);
-        let dim = ty.split_once('$')?.1;
+        // The dimension follows the element type's name, which resolving drops.
+        let dims = |t: &str| t.rfind("$[").map(|i| t[i + 1..].to_string());
+        let ty = s(v, "type")?;
+        let dim = &dims(ty).or_else(|| dims(&self.resolve_type(ty)))?;
         let only = first_dim(dim).filter(|(a, b)| a == b && dims_product(dim) == Some(1))?.0;
         (self.const_text(sel).and_then(|c| parse_int(&c)) == Some(only)).then(|| self.local_sig(v, scope)).flatten()
     }

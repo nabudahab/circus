@@ -298,7 +298,8 @@ fn the_only_element_of_an_array_is_loaded_whole() {
     let g = elaborate(
         "one_element",
         "module t #(parameter N = 1) (input logic clk, input logic [1:0] d, output logic [1:0] y);
-  logic [1:0] one [N];
+  typedef struct packed { logic a, b; } pair_t;
+  pair_t one [N];
   logic [1:0] two [2];
   for (genvar i = 0; i < N; i++) begin : g
     always_ff @(posedge clk) one[i] <= d;
