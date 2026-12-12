@@ -73,6 +73,10 @@ through their visible controls:
   an earlier trace step;
 - a value's open tooltip follows the value while the run steps, and closes
   with it;
+- a register that no edge certainly loaded whole (`test/fixtures/edges/`)
+  lists its candidate edges and shows no load; sources are sampled just before
+  the only candidate; guards and statements after non-ASCII text are marked
+  exactly;
 - wrapped source keeps the selected line in view and the panel's width; a
   guard names the recorded signals it reads; without a waveform the hint to
   open one covers no part of the diagram;

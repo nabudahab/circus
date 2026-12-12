@@ -4,8 +4,9 @@
 #
 #   viewer/test/pages.sh OUT_DIR [--example minisoc|spectrum-soc] [--no-build]
 #
-# minisoc writes clean.html and one page per bug in BUGS (default: alu-op
-# reset-polarity swapped-bundle). spectrum-soc writes clean.html and one page
+# minisoc writes clean.html, one page per bug in BUGS (default: alu-op
+# reset-polarity swapped-bundle) and edges.html, the small design in
+# viewer/test/fixtures/edges with its recorded waveform. spectrum-soc writes clean.html and one page
 # per bug in BUGS (default: forward-ex-disconnected ex-reset-polarity
 # cdc-bridge-bypassed).
 # Needs what scripts/build-view.sh needs, plus Icarus Verilog (minisoc) or
@@ -45,6 +46,8 @@ case "$example" in
       [ -f "$dir/build/bug-$bug/run.vcd" ] || { echo "pages.sh: bug $bug wrote no run.vcd" >&2; exit 1; }
       "$circus" view "$dir/build/bug-$bug/circus.toml" --wave "$dir/build/bug-$bug/run.vcd" --out "$out/$bug.html"
     done
+    edges="$root/viewer/test/fixtures/edges"
+    "$circus" view "$edges/circus.toml" --wave "$edges/run.vcd" --out "$out/edges.html"
     ;;
   spectrum-soc)
     dir="$root/examples/spectrum-soc"

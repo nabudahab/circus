@@ -1,0 +1,48 @@
+$timescale 1ns $end
+$scope module tb $end
+$scope module dut $end
+$var wire 1 # clk_a $end
+$var wire 1 $ clk_b $end
+$var wire 1 % en $end
+$var wire 1 + hold $end
+$var wire 4 & a [3:0] $end
+$var wire 4 , b [3:0] $end
+$var wire 4 ' two [3:0] $end
+$var wire 4 ( part [3:0] $end
+$var wire 4 ) gated [3:0] $end
+$var wire 4 * kept [3:0] $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+0#
+0$
+0%
+b0011 &
+b0000 '
+b0000 (
+b0000 )
+b0000 *
+0+
+b0101 ,
+#5
+1#
+b0101 '
+b0001 (
+#10
+0#
+1%
+#15
+1$
+b0011 '
+#20
+0$
+b1001 &
+#25
+1#
+b1001 '
+b1001 )
+b1001 *
+#30
+0#
+#35

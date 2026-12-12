@@ -7,7 +7,7 @@
 /viewer/dist
 /screenshots/raw
 !/crates/*/tests/fixtures/*.vcd
-!/viewer/test/fixtures/*.vcd
+!/viewer/test/fixtures/**/*.vcd
 __pycache__/
 /examples/*/build/
 view.html

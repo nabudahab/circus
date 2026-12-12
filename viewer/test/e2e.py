@@ -3,8 +3,8 @@
     python viewer/test/e2e.py PAGES_DIR [--example minisoc|spectrum-soc]
 
 PAGES_DIR holds the pages viewer/test/pages.sh writes for the same example:
-for minisoc clean.html, alu-op.html, reset-polarity.html and
-swapped-bundle.html; for spectrum-soc clean.html, forward-ex-disconnected.html,
+for minisoc clean.html, alu-op.html, reset-polarity.html,
+swapped-bundle.html and edges.html (the small design in fixtures/edges); for spectrum-soc clean.html, forward-ex-disconnected.html,
 ex-reset-polarity.html and cdc-bridge-bypassed.html. The test drives the
 pages through their visible controls (clicks, keys, file input) and reads the
 DOM. It reads `window.circus` only to inspect state: the engine's values, the
@@ -809,6 +809,65 @@ def test_source_panel(br):
     print("ok   source: wrapping keeps the selected line and the width; guards name their signals' records")
 
 
+def trace_port(page, name, time):
+    """Trace a port of the edges fixture at `time`, with the visible controls."""
+    page.click(f'svg.diagram g.badge[data-path="edges.{name}"]')
+    page.wait_for_selector("#trace-body .tr-head")
+    step = inspect_at(page, time)
+    check(step["path"] == f"edges.{name}", f"edges: traced {step['path']}, want {name}")
+    return step
+
+
+def test_candidate_edges(br):
+    """A register that no edge certainly loaded whole lists its candidate
+    edges and claims no load. The sources beside the one candidate with a time
+    are sampled just before it; with two, nothing but the step's time is known."""
+    page = br.open("edges")
+
+    def candidates(name, time, want):
+        step = trace_port(page, name, time)
+        check(step["load"] is None, f"edges: the engine names a load of {name}")
+        heads = page.locator("#trace-body .tr-body > h4").all_inner_texts()
+        body = page.inner_text("#trace-body")
+        check("Load" not in heads and "load branch applied" not in body, f"edges: {name} has no certain load, the panel says {heads}")
+        got = [" | ".join(t.split("\n")) for t in page.locator("#trace-body .load-candidates li").all_inner_texts()]
+        check(got == want, f"edges: candidates of {name} at {time}: {got}, want {want}")
+
+    def sources_at(name, time, value):
+        a = page.locator("#source-body .src-line.hit .ann[aria-label^='clk_a = ']")
+        prov = a.get_attribute("data-prov")
+        check(a.inner_text() == value and f"tb.dut.clk_a at {time} ns" in prov, f"edges: beside {name}, clk_a is {a.inner_text()} from {prov!r}, want {value} at {time} ns")
+
+    candidates("two", 20, [
+        "candidate edge posedge clk_a at 5 ns | Signal edges.clk_a",
+        "candidate edge posedge clk_b at 15 ns | Signal edges.clk_b",
+    ])
+    sources_at("two", 20, "0")
+    candidates("part", 8, ["candidate edge posedge clk_a at 5 ns | Signal edges.clk_a | Certainly loaded bits [0]"])
+    sources_at("part", 4, "0")
+    check("Written in parts" in page.inner_text("#trace-body"), "edges: part is certain in the bits it names, the panel does not say so")
+    candidates("gated", 28, ["candidate edge posedge clk_a iff en: time not known"])
+    page.close()
+    print("ok   candidate edges: two, one with its bits, and one without a time, none shown as the load; sources just before the only one")
+
+
+def test_source_columns(br):
+    """The engine's columns count UTF-8 bytes: the exact guard and statement
+    are marked after a comment outside ASCII, which is shown whole."""
+    page = br.open("edges")
+    step = trace_port(page, "kept", 28)
+    hit = page.locator("#source-body .src-line.hit")
+    for what, want, src in ((".in-guard", "en && !hold", step["branch"][0]["source"]), (".in-span", "kept <= a;", step["source"])):
+        line = page.evaluate("(f) => window.circus.design.graph.files[f]", src["file"]).split("\n")[src["line"] - 1]
+        check(line.encode()[src["column"] - 1:src["end_column"] - 1].decode() == want, f"edges: the engine's range of {want!r} moved")
+        got = "".join(hit.locator(what).all_text_contents())
+        check(got == want, f"edges: {what} marks {got!r}, want {want!r}")
+    split = hit.locator(".code span").evaluate_all("ns => ns.filter((n) => !n.textContent.isWellFormed()).length")
+    check(split == 0, f"edges: {split} halves of a character are drawn apart")
+    page.close()
+    print("ok   source columns: guard and statement marked exactly after non-ASCII text")
+
+
 def test_no_wave_hint(br):
     """Without a waveform, the hint to open one covers no part of the diagram."""
     page = br.open("clean")
@@ -1036,6 +1095,8 @@ def main():
             run("clicked time", test_clicked_time, br)
             run("tooltip", test_tooltip_follows, br)
             run("source panel", test_source_panel, br)
+            run("candidate edges", test_candidate_edges, br)
+            run("source columns", test_source_columns, br)
             run("no-waveform hint", test_no_wave_hint, br)
         else:
             run("clock switch", test_clock_switch, br)

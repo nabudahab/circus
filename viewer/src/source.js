@@ -2,7 +2,7 @@
 // signal on that line annotated with its value and the time it was sampled,
 // and the guards of the taken branch marked.
 
-import { html, clear, valueClass, formatValue, formatTime, provenanceLines, recall, remember } from './util.js';
+import { html, clear, valueClass, formatValue, formatTime, provenanceLines, recall, remember, sampleTime } from './util.js';
 
 const KEYWORDS = new Set(('module endmodule input output inout logic wire reg always always_ff always_comb always_latch assign ' +
   'if else case casez casex endcase default begin end posedge negedge or and not parameter localparam typedef struct ' +
@@ -13,7 +13,7 @@ function norm(s) { return String(s).replace(/\s+/g, ''); }
 // Split a line into identifier, number, comment and other tokens, with their columns.
 function tokens(line) {
   const out = [];
-  const re = /(\/\/.*$)|([A-Za-z_][A-Za-z0-9_$]*)|(\d*'[sS]?[bodhBODH][0-9a-fA-FxXzZ_?]+|\d+)|(\s+)|(.)/g;
+  const re = /(\/\/.*$)|([A-Za-z_][A-Za-z0-9_$]*)|(\d*'[sS]?[bodhBODH][0-9a-fA-FxXzZ_?]+|\d+)|(\s+)|(.)/gu;
   let m;
   while ((m = re.exec(line))) {
     const at = m.index;
@@ -32,20 +32,26 @@ function centerLine(box, row) {
   box.scrollTop = Math.max(0, box.scrollTop + r.top - b.top - (box.clientHeight - r.height) / 2);
 }
 
-// The exact span of a source reference, when the engine sends one:
-// { line, col, end_line, end_col } with 1-based columns, end exclusive.
-function spanOf(src) {
-  const col = src.col ?? src.column;
-  const endCol = src.end_col ?? src.end_column;
-  if (!col) return null;
-  return { line: src.line, col, endLine: src.end_line || src.line, endCol: endCol || null };
+// The index in a line, as JavaScript counts it (UTF-16), of a column as the
+// engine counts it: 1-based, in UTF-8 bytes (docs/contracts.md).
+function columnIndex(line, column) {
+  let bytes = column - 1, i = 0;
+  while (bytes > 0 && i < line.length) {
+    const c = line.codePointAt(i);
+    bytes -= c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    i += c < 0x10000 ? 1 : 2;
+  }
+  return i;
 }
 
-// The columns of a guard's range on line n, or null without columns.
-function guardCols(b, n) {
-  const s = b.source && spanOf(b.source);
-  if (!s) return null;
-  return { from: n === s.line ? s.col - 1 : 0, to: n === s.endLine && s.endCol ? s.endCol - 1 : Infinity, taken: b.taken };
+// The part of line n (its text is `line`) that a source reference covers, as
+// indexes { from, to }, end exclusive; null when the engine gave no columns.
+function spanOn(src, n, line) {
+  if (!src || !src.column) return null;
+  return {
+    from: n === src.line ? columnIndex(line, src.column) : 0,
+    to: n === (src.end_line || src.line) && src.end_column ? columnIndex(line, src.end_column) : Infinity,
+  };
 }
 
 export class SourcePanel {
@@ -66,7 +72,7 @@ export class SourcePanel {
       this.host.appendChild(html('p', { class: 'empty', text: step ? 'This trace step has no source line.' : 'Trace a value to see the RTL line that produced it.' }));
       return;
     }
-    const sample = this.annotationTime(step);
+    const sample = sampleTime(step);
     const wrapBtn = html('button', {
       type: 'button', class: 'link small src-wrap', 'aria-pressed': String(this.wrap), text: 'Wrap lines',
       onclick: () => { this.wrap = !this.wrap; remember('circus-src-wrap', this.wrap ? '1' : ''); wrapBtn.setAttribute('aria-pressed', String(this.wrap)); pre.classList.toggle('wrap', this.wrap); if (target) centerLine(pre, target); },
@@ -86,7 +92,6 @@ export class SourcePanel {
     }
     const lines = text.split('\n');
     const first = src.line, last = src.end_line || src.line;
-    const span = spanOf(src);
     const marks = this.branchMarks(step, lines, first);
     const ann = this.annotations(step, lines.slice(first - 1, last).join('\n'), values);
 
@@ -100,8 +105,8 @@ export class SourcePanel {
       if (hit) cls.push('hit');
       if (hit && step.load && step.load.reset) cls.push('reset');
       if (mark) cls.push(mark.taken ? 'taken' : 'not-taken');
-      const cols = span && hit ? { from: n === span.line ? span.col - 1 : 0, to: n === span.endLine && span.endCol ? span.endCol - 1 : Infinity } : null;
-      const guards = mark ? mark.items.map((b) => guardCols(b, n)).filter(Boolean) : [];
+      const cols = hit ? spanOn(src, n, line) : null;
+      const guards = (mark ? mark.items : []).flatMap((b) => { const s = spanOn(b.source, n, line); return s ? [{ ...s, taken: b.taken }] : []; });
       const row = html('div', { class: cls.join(' ') }, [
         html('span', { class: 'ln', text: String(n) }),
         html('span', { class: 'code' }, this.codeSpans(line, hit ? ann : null, cols, guards)),
@@ -134,7 +139,7 @@ export class SourcePanel {
   // What a guard's value is (computed by the tracer, and when), then the
   // waveform record of each signal it reads.
   guardProvenance(step, b, values) {
-    const time = this.annotationTime(step), timescale = this.timescale;
+    const time = sampleTime(step), timescale = this.timescale;
     const lines = provenanceLines({ evaluated: `Guard ${b.expr}: computed from the RTL and the recorded values.`, time, timescale });
     const names = new Set(tokens(b.expr).filter((t) => t.t === 'id' && this.design.widthOf(step.module, t.s) !== null).map((t) => t.s));
     if (!names.size || !values || !step.instance) return lines.join('\n');
@@ -143,13 +148,6 @@ export class SourcePanel {
       lines.push(`${path} = ${formatValue(rec.value, rec.recorded_width || rec.width)}`, ...rest);
     }
     return lines.join('\n');
-  }
-
-  // A register's sources are valued just before its load edge.
-  annotationTime(step) {
-    if (step.inputs && step.inputs.length) return step.inputs[0].time;
-    if (step.load) return step.load.edge_time - 1;
-    return step.time;
   }
 
   // name -> { value, width, path, time, rec } for every signal named on the line.
@@ -168,7 +166,7 @@ export class SourcePanel {
     if (names.has(target) && !out.has(target)) out.set(target, { value: step.value, path: step.path, time: step.time });
     const rest = known.filter((n) => !out.has(n));
     if (rest.length && values) {
-      const t = this.annotationTime(step);
+      const t = sampleTime(step);
       const got = values(rest.map((n) => step.instance + '.' + n), t) || [];
       for (const r of got) out.set(this.design.splitPath(r.path).name, { value: r.value, path: r.path, time: t, rec: r });
     }

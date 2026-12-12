@@ -3,7 +3,7 @@
 // selected step with its inputs, and controls to inspect its signal at
 // another time.
 
-import { html, clear, formatTime, localPath, valueChip } from './util.js';
+import { html, clear, bitsText, formatTime, localPath, sampleTime, valueChip } from './util.js';
 
 
 const ELEMENT_TEXT = {
@@ -155,13 +155,13 @@ export class TracePanel {
       this.body.appendChild(html('h4', { text: 'Branch taken' }));
       this.body.appendChild(html('ul', { class: 'guards' }, s.branch.map((b) => html('li', { class: b.taken ? 'taken' : 'not-taken' }, [
         html('span', { class: 'mark', text: b.taken ? '✓' : '✗' }), ' ',
-        html('code', { text: b.expr }), ' = ', valueChip(b.value, null, this.evaluated(`Guard ${b.expr}`, this.sampleTime(s))), b.taken ? '' : html('span', { class: 'muted', text: ' (else side)' }),
+        html('code', { text: b.expr }), ' = ', valueChip(b.value, null, this.evaluated(`Guard ${b.expr}`, sampleTime(s))), b.taken ? '' : html('span', { class: 'muted', text: ' (else side)' }),
       ]))));
     }
     if (Array.isArray(s.candidates) && s.candidates.length) {
-      this.body.appendChild(html('h4', { text: 'Candidates (no single driver is certain)' }));
+      this.body.appendChild(html('h4', { text: s.unresolved === 'parts' ? 'Written in parts' : 'Candidates (no single driver is certain)' }));
       this.body.appendChild(html('ul', { class: 'candidates' }, s.candidates.map((c) => html('li', {}, [
-        html('code', { text: c.assignment || c.id || c.path || '' }),
+        html('code', { text: (c.assignment || c.driver || '') + (c.bits ? ' ' + bitsText(c.bits) : '') }),
         c.source ? html('span', { class: 'muted small', text: ` ${c.source.file}:${c.source.line}` }) : null,
       ]))));
     }
@@ -170,9 +170,19 @@ export class TracePanel {
       this.body.appendChild(html('h4', { text: 'Load' }));
       this.body.appendChild(html('dl', { class: 'facts' }, [
         html('dt', { text: 'Clock edge' }), html('dd', { text: formatTime(s.load.edge_time, ts) }),
-        s.load.enable !== undefined && s.load.enable !== null ? [html('dt', { text: 'Enable' }), html('dd', {}, valueChip(s.load.enable, 1, this.evaluated('The enable conditions of the taken assignment', this.sampleTime(s))))] : null,
+        s.load.enable !== undefined && s.load.enable !== null ? [html('dt', { text: 'Enable' }), html('dd', {}, valueChip(s.load.enable, 1, this.evaluated('The enable conditions of the taken assignment', sampleTime(s))))] : null,
         html('dt', { text: 'Branch' }), html('dd', { class: reset ? 'reset-text' : '', text: reset ? 'reset applied' : 'load branch applied' }),
       ]));
+    }
+    if (!s.load && s.load_candidates && s.load_candidates.length) {
+      this.body.appendChild(html('h4', { text: s.load_candidates.length > 1 ? 'Candidate edges' : 'Candidate edge' }));
+      this.body.appendChild(html('p', { class: 'small muted', text: 'No edge certainly loaded the whole value.' }));
+      this.body.appendChild(html('ul', { class: 'candidates load-candidates' }, s.load_candidates.map((c) => html('li', {}, [
+        html('span', { class: 'chip', text: 'candidate edge' }), ' ', html('code', { text: c.event }),
+        c.edge_time === undefined ? ': time not known' : ` at ${formatTime(c.edge_time, ts)}`,
+        c.signal ? html('div', { class: 'muted small' }, ['Signal ', html('code', { text: c.signal })]) : null,
+        c.bits && c.bits.length ? html('div', { class: 'small' }, ['Certainly loaded bits ', html('code', { text: c.bits.map(bitsText).join(', ') })]) : null,
+      ]))));
     }
     if (s.held) {
       const h = s.held;
@@ -192,7 +202,7 @@ export class TracePanel {
     }
     if (s.reset) {
       const r = s.reset;
-      const rt = r.time !== undefined ? r.time : this.sampleTime(s);
+      const rt = r.time !== undefined ? r.time : sampleTime(s);
       this.body.appendChild(html('div', { class: 'reset-box' + (reset ? ' on' : '') }, [
         html('h4', { text: 'Reset' }),
         html('dl', { class: 'facts' }, [
@@ -218,14 +228,6 @@ export class TracePanel {
     }
     const back = this.body.querySelector('.step-back');
     if (back && this.focusFirst) back.focus({ preventScroll: true });
-  }
-
-  // The time a register's tracer sampled its sources and guards: just
-  // before the load edge (its inputs' time); for other steps the step time.
-  sampleTime(s) {
-    if (s.inputs && s.inputs.length) return s.inputs[0].time;
-    if (s.load) return s.load.edge_time - 1;
-    return s.time;
   }
 
   evaluated(what, time) {

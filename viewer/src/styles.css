@@ -413,6 +413,8 @@ button.val:hover:not(:disabled) { background: var(--ink); box-shadow: 0 0 0 2px 
 .guards .not-taken .mark { color: var(--muted); }
 .guards .unknown .mark { color: var(--hue-x); }
 .candidates li { font-size: 0.8rem; }
+.load-candidates li { margin-top: 0.35rem; }
+.load-candidates .chip { margin-left: 0; box-shadow: inset 0 0 0 1px var(--rule-strong); }
 .facts { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.15rem 0.6rem; margin: 0; font-size: 0.84rem; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

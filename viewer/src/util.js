@@ -78,6 +78,19 @@ export function formatTime(t, timescale) {
   return n.toLocaleString('en-US') + ' ' + m[2];
 }
 
+// A bit range as the engine's notes write it: [3, 0] -> "[3:0]", [2, 2] -> "[2]".
+export function bitsText([msb, lsb]) { return msb === lsb ? `[${msb}]` : `[${msb}:${lsb}]`; }
+
+// When a step's sources and guards were sampled: its inputs' time, else just
+// before the edge that loaded the register, or that is the only candidate for
+// it; for other steps the step's own time.
+export function sampleTime(step) {
+  if (step.inputs && step.inputs.length) return step.inputs[0].time;
+  const edges = step.load ? [step.load] : step.load_candidates || [];
+  const at = edges.length === 1 ? edges[0].edge_time : undefined;
+  return at === undefined ? step.time : Math.max(0, at - 1);
+}
+
 // Stable sort by a key function; ties keep input order.
 export function sortBy(list, key) {
   return list.map((v, i) => [key(v), i, v]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1])).map((e) => e[2]);
