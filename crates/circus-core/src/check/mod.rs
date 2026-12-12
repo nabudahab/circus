@@ -6,6 +6,7 @@
 //! level, so checking a subset of pages reports the same findings for each
 //! selected page as a full run.
 
+mod crossing;
 pub(crate) mod register;
 pub(crate) mod system;
 

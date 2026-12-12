@@ -341,8 +341,8 @@ reaches the output in one cycle.
     { "file": "diagrams/core.drawio", "page": "fetch", "rule": "stage", "reason": "no blocks of kind bar on this page" }
   ],
   "not_applicable": [
-    { "file": "diagrams/soc.drawio", "page": "soc", "rule": "crossing", "elements": ["e4"],
-      "reason": "no register launches a value onto the edge and captures it within one cycle in this module; a page port's clocks are compared on the parent's page" }
+    { "file": "diagrams/core.drawio", "page": "fetch", "rule": "crossing", "elements": ["e4"],
+      "reason": "no register launches a value onto the edge and captures it within one cycle in this module or its children; a module port's clocks are compared on the parent's page" }
   ]
 }
 ```
@@ -413,20 +413,35 @@ finding when no register, here or in a child, holds any signal it binds (a
 clocks that capture it. The launch clocks are those of the registers in the
 source's combinational fan-in, registers inside child instances included.
 The capture clocks are the destination register's clock, or, for a
-combinational destination, the clocks of every register that loads from it
-within one cycle, here or in a child, except registers drawn as `sync`
-blocks. At system level each connected port pair is compared: the driving
-port's launch clocks against the receiving port's capture clocks, following
-combinational paths through an instance to the registers beyond it. A child
-clock is named by the parent net on its clock port, or `@instance.name` when
-the child makes it. The edge is a crossing unless both ends have the same
-single clock. An edge touching a `sync` block is never a crossing. An edge
-with no launching or capturing register on this page (a page port, or a
-module port at register level) is `not_applicable`: the parent's page
-compares it. A child that instantiates itself has unknown clocks, which
-makes the edge `not_checked`. An edge whose source does not reach its
-destination (an `unconnected` finding) has no path to compare: `stage` and
-`crossing` list it as `not_checked`.
+combinational destination, the clocks of every register that loads from the
+source through it within one cycle, here or in a child, except registers
+drawn as `sync` blocks. At system level each connected port pair is compared:
+the driving port's launch clocks against the receiving port's capture clocks,
+following combinational paths through an instance to the registers beyond it.
+An edge touching a `sync` block is never a crossing.
+
+- Clocks belong to bit ranges. Each clocked block gives its clock to the bits
+  it writes, and wiring, slices, concatenations, bitwise logic, `?:` arms and
+  child instances keep the bits apart; any other operator joins them. The
+  edge is a crossing when some bit is launched on one clock and captured on
+  another; the message names the bits when they are not all of the signal.
+- A clock is one net bit, named at its driver: `clks[0]`, also when it
+  arrives through `assign ck = clks[0];` or a child's clock port. A clock
+  made inside a child is `@instance.name`, unless the child sends it out: then
+  it is the net on that output. An expression on a clock port
+  (`.clk(ck & en)`) is named by its text; the same text is the same clock.
+- `not_checked` gives the reason the clocks are not known: a block that runs
+  on several events or on one Circus does not evaluate, a clock expression
+  against any other clock, or a child that instantiates itself.
+- An input of the design top that a register captures, here or in a child,
+  with no registers launching it and no `sync` block on the edge, is
+  `not_checked`: its launch clock lies outside the design.
+- Any other edge with no bit launched by one register and captured by another
+  (an output of the design, or a module port, which the parent's page
+  compares) is `not_applicable`.
+- Ports or signals that do not connect (an `unconnected` finding) have no
+  path to compare: `stage` and `crossing` list the edge as `not_checked`,
+  beside any crossing found on the pairs of the edge that do connect.
 
 ## View bundle (`circus-view/2`)
 

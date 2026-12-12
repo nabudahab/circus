@@ -2,6 +2,7 @@
 //! combinational edges (assignments and comb paths through child instances),
 //! register D inputs, pure-wire aliases, and which ports carry clocks and resets.
 
+use super::clocks::ModClocks;
 use crate::graph::{AssignKind, Direction, Expr, ImplGraph, Module, Source};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -24,8 +25,7 @@ pub struct ModNet {
     pub comb_rev: BTreeMap<String, BTreeSet<String>>,
     /// Source signal to the registers whose D input reads it (clock and reset excluded).
     pub seq: BTreeMap<String, BTreeSet<String>>,
-    /// Register signal to its clock (alias root).
-    pub reg_clock: BTreeMap<String, String>,
+    registers: BTreeSet<String>,
     /// Pure-wire alias classes: name to the class's smallest name.
     alias: BTreeMap<String, String>,
     /// Input port to the output ports it reaches combinationally.
@@ -37,30 +37,8 @@ pub struct ModNet {
     pub reset_ports: BTreeSet<String>,
     /// First assignment to each target, for evidence.
     pub driver: BTreeMap<String, Source>,
-    /// Signal driven by a child output to the clocks (as named in this
-    /// module, see [`Nets::child_clocks`]) of the child registers that
-    /// launch it.
-    pub origin: BTreeMap<String, BTreeSet<String>>,
-    /// Signal feeding a child input to the clocks of the child registers
-    /// that capture it within one cycle.
-    pub sink: BTreeMap<String, BTreeSet<String>>,
-    /// Signals driven by a child whose clocks are unknown (a module that
-    /// instantiates itself).
-    pub unknown: BTreeSet<String>,
-    /// Output port to the clocks of the registers that launch it, for parents:
-    /// an input port's name, or `@name` for a clock made inside the module.
-    pub port_launch: BTreeMap<String, BTreeSet<String>>,
-    /// Input port to the clocks of the registers that capture it within one
-    /// cycle, named as in `port_launch`.
-    pub port_capture: BTreeMap<String, BTreeSet<String>>,
-}
-
-/// The clocks at one end of a path: the registers that launch or capture
-/// it, and whether a driver's clocks are unknown.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Clocks {
-    pub clocks: BTreeSet<String>,
-    pub unknown: bool,
+    /// The clocks at either end of each path.
+    pub clocks: ModClocks,
 }
 
 impl ModNet {
@@ -99,60 +77,8 @@ impl ModNet {
         None
     }
 
-    /// Clocks of the registers in the combinational fan-in of `s`, `s`
-    /// included, and of the child registers that drive signals in it.
-    pub fn launch(&self, s: &str) -> Clocks {
-        let mut out = Clocks::default();
-        let mut seen = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        seen.insert(s.to_string());
-        queue.push_back(s.to_string());
-        while let Some(v) = queue.pop_front() {
-            if let Some(c) = self.reg_clock.get(&v) {
-                out.clocks.insert(c.clone());
-                continue;
-            }
-            if let Some(o) = self.origin.get(&v) {
-                out.clocks.extend(o.iter().cloned());
-            }
-            out.unknown |= self.unknown.contains(&v);
-            if let Some(prev) = self.comb_rev.get(&v) {
-                for p in prev {
-                    if seen.insert(p.clone()) {
-                        queue.push_back(p.clone());
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// Clocks of the registers (here or in children) that load from `s`
-    /// within one cycle, except the registers in `skip`.
-    pub fn capture(&self, s: &str, skip: &BTreeSet<String>) -> Clocks {
-        let mut out = Clocks::default();
-        for v in self.comb_closure(s) {
-            if let Some(regs) = self.seq.get(&v) {
-                out.clocks.extend(regs.iter().filter(|r| !skip.contains(*r)).filter_map(|r| self.reg_clock.get(r)).cloned());
-            }
-            if let Some(k) = self.sink.get(&v) {
-                out.clocks.extend(k.iter().cloned());
-            }
-        }
-        out
-    }
-
-    /// The clock of the register that holds `s`: a local register's clock,
-    /// or the clocks of the child registers that drive it.
-    pub fn held_by(&self, s: &str) -> BTreeSet<String> {
-        match self.reg_clock.get(s) {
-            Some(c) => [c.clone()].into_iter().collect(),
-            None => self.origin.get(s).cloned().unwrap_or_default(),
-        }
-    }
-
     pub fn is_register(&self, s: &str) -> bool {
-        self.reg_clock.contains_key(s)
+        self.registers.contains(s)
     }
 
     fn add_comb(&mut self, s: &str, t: &str) {
@@ -179,32 +105,6 @@ impl Nets {
 
     pub fn get(&self, module: &str) -> Option<&ModNet> {
         self.mods.get(module)
-    }
-
-    /// Names the clocks `clocks` of instance `inst` (as its module's
-    /// `port_launch`/`port_capture` name them) in the parent: a clock input
-    /// port becomes the parent nets on its connection, any other clock
-    /// `<inst>.<name>`.
-    pub fn child_clocks(parent: &ModNet, inst: &crate::graph::Instance, clocks: &BTreeSet<String>) -> BTreeSet<String> {
-        Nets::child_clocks_with(&parent.alias, inst, clocks)
-    }
-
-    fn child_clocks_with(alias: &BTreeMap<String, String>, inst: &crate::graph::Instance, clocks: &BTreeSet<String>) -> BTreeSet<String> {
-        let root = |n: &str| alias.get(n).cloned().unwrap_or_else(|| n.to_string());
-        let mut out = BTreeSet::new();
-        for c in clocks {
-            let name = c.strip_prefix('@');
-            let conn = name.is_none().then(|| inst.connections.iter().find(|x| &x.port == c)).flatten();
-            match conn.map(|x| (&x.expr, &x.sources)) {
-                Some((None | Some(Expr::Sig { bits: None, .. }), srcs)) if srcs.len() == 1 => {
-                    out.insert(root(&srcs[0]));
-                }
-                _ => {
-                    out.insert(format!("@{}.{}", inst.name, name.unwrap_or(c)));
-                }
-            }
-        }
-        out
     }
 
     fn build(&mut self, graph: &ImplGraph, name: &str, visiting: &mut BTreeSet<String>) {
@@ -270,36 +170,10 @@ fn module_net(graph: &ImplGraph, m: &Module, done: &BTreeMap<String, ModNet>) ->
     }
     for r in &m.registers {
         net.names.insert(r.signal.clone());
+        net.registers.insert(r.signal.clone());
     }
     for i in &m.instances {
         net.instances.insert(i.name.clone());
-    }
-    for r in &m.registers {
-        let clock = net.root(&r.clock).to_string();
-        net.reg_clock.insert(r.signal.clone(), clock);
-    }
-    // Clocks of child registers, named in this module.
-    for inst in &m.instances {
-        let (Some(child), Some(child_mod)) = (done.get(&inst.module), graph.modules.get(&inst.module)) else {
-            // Not analysed (it instantiates itself): its outputs' clocks are unknown.
-            for c in &inst.connections {
-                net.unknown.extend(c.sources.iter().cloned());
-            }
-            continue;
-        };
-        for c in &inst.connections {
-            let dir = child_mod.ports.iter().find(|p| p.name == c.port).map(|p| p.dir);
-            let (map, clocks) = match dir {
-                Some(Direction::Out) => (&mut net.origin, child.port_launch.get(&c.port)),
-                Some(Direction::In) => (&mut net.sink, child.port_capture.get(&c.port)),
-                _ => continue,
-            };
-            let Some(clocks) = clocks.filter(|k| !k.is_empty()) else { continue };
-            let named = Nets::child_clocks_with(&net.alias, inst, clocks);
-            for s in &c.sources {
-                map.entry(s.clone()).or_default().extend(named.iter().cloned());
-            }
-        }
     }
     for a in &m.assignments {
         if let Some(src) = &a.source {
@@ -315,8 +189,10 @@ fn module_net(graph: &ImplGraph, m: &Module, done: &BTreeMap<String, ModNet>) ->
                 let reg = m.register(&a.target);
                 let clock = reg.map(|r| r.clock.as_str());
                 let reset = reg.and_then(|r| r.reset.as_ref()).map(|r| r.signal.as_str());
+                let events = m.events_of(a).unwrap_or_default();
                 for s in &a.sources {
-                    if Some(s.as_str()) == clock || Some(s.as_str()) == reset {
+                    let s_is = |x: Option<&str>| x == Some(s.as_str());
+                    if s_is(clock) || s_is(reset) || events.iter().any(|e| s_is(e.signal.as_deref())) {
                         continue;
                     }
                     net.seq.entry(s.clone()).or_default().insert(a.target.clone());
@@ -376,35 +252,10 @@ fn module_net(graph: &ImplGraph, m: &Module, done: &BTreeMap<String, ModNet>) ->
             net.port_seq_paths.insert(p.name.clone(), loaded);
         }
     }
-    // Clocks launching each output and capturing each input, for parents.
-    let port_names: BTreeMap<String, String> = m.ports.iter().map(|p| (net.root(&p.name).to_string(), p.name.clone())).collect();
-    let export = |clocks: BTreeSet<String>| -> BTreeSet<String> {
-        clocks
-            .into_iter()
-            .map(|c| match port_names.get(&c) {
-                Some(p) if m.ports.iter().any(|q| &q.name == p && q.dir == Direction::In) => p.clone(),
-                _ if c.starts_with('@') => c,
-                _ => format!("@{c}"),
-            })
-            .collect()
-    };
-    for p in &m.ports {
-        let set = match p.dir {
-            Direction::Out => export(net.launch(&p.name).clocks),
-            Direction::In => export(net.capture(&p.name, &BTreeSet::new()).clocks),
-            Direction::Inout => continue,
-        };
-        if set.is_empty() {
-            continue;
-        }
-        match p.dir {
-            Direction::Out => net.port_launch.insert(p.name.clone(), set),
-            _ => net.port_capture.insert(p.name.clone(), set),
-        };
-    }
     // Clock and reset ports: used as such here or by a child.
     let port_by_root: BTreeMap<String, String> = m.ports.iter().map(|p| (net.root(&p.name).to_string(), p.name.clone())).collect();
-    let mut clock_roots: BTreeSet<String> = m.registers.iter().map(|r| net.root(&r.clock).to_string()).collect();
+    let events = m.clocked.iter().flat_map(|p| &p.events).filter_map(|e| e.signal.as_ref());
+    let mut clock_roots: BTreeSet<String> = m.registers.iter().map(|r| &r.clock).chain(events).map(|c| net.root(c).to_string()).collect();
     let mut reset_roots: BTreeSet<String> =
         m.registers.iter().filter_map(|r| r.reset.as_ref()).map(|r| net.root(&r.signal).to_string()).collect();
     for inst in &m.instances {
@@ -424,6 +275,7 @@ fn module_net(graph: &ImplGraph, m: &Module, done: &BTreeMap<String, ModNet>) ->
     }
     net.clock_ports = clock_roots.iter().filter_map(|r| port_by_root.get(r).cloned()).collect();
     net.reset_ports = reset_roots.iter().filter_map(|r| port_by_root.get(r).cloned()).collect();
+    net.clocks = ModClocks::new(graph, m, done);
     net
 }
 

@@ -169,10 +169,12 @@ signal name (`gpio_out`).
 circus check circus.toml
 ```
 
-The clean design has no findings (exit 0). The `not applicable` list names
-the edges a rule has nothing to compare on, such as `crossing` on edges that
-start or end at a port of the page module; the parent's page compares their
-clocks. On a bug copy:
+The clean design has no findings (exit 0). `crossing` is `not checked` on
+`e_gpio_in`: `gpio_in` enters the design from outside, so its launch clock is
+unknown, and the bridge captures it on `io_clk`. The `not applicable` list
+names the edges a rule has nothing to compare on: those of `core` that start
+or end at a port, which the page of `soc` compares, and `gpio_out`, which
+leaves the design. On a bug copy:
 
 ```sh
 ./run.sh bug cdc-bridge-bypassed

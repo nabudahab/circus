@@ -2,8 +2,10 @@
 //! holds when its source signal reaches its destination within one clock
 //! cycle (combinational logic, optionally ending at a register's D input).
 
+use super::crossing::{crossing as compare_clocks, nothing_to_compare, Crossing};
 use super::{BlockBinding, Ctx, EdgeBinding, Rule, Sink};
-use crate::bind::net::{glob_match, suggest, Clocks, Hop, ModNet};
+use crate::bind::clocks::{bits_text, clocks_text, full};
+use crate::bind::net::{glob_match, suggest, Hop, ModNet};
 use crate::diagram::{Block, Kind, Page};
 use crate::graph::{Direction, Module};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -384,7 +386,7 @@ fn storage(net: &ModNet, page: &Page, st: &PageState, sink: &mut Sink) {
         if !bound.instances.is_empty() || bound.signals.is_empty() {
             continue;
         }
-        if bound.signals.iter().any(|s| !net.held_by(s).is_empty()) {
+        if bound.signals.iter().any(|s| net.clocks.holds(s)) {
             continue;
         }
         let names: Vec<String> = bound.signals.iter().cloned().collect();
@@ -483,23 +485,23 @@ fn unconnected_reason(e: &BoundEdge) -> String {
     format!("{} does not reach {}, so there is no path to compare; see the unconnected finding on this edge", e.from, e.to)
 }
 
-/// Why `crossing` does not apply to an edge at register level.
-pub(crate) const NO_LAUNCH_OR_CAPTURE: &str =
-    "no register in this module or its children launches the source or captures the destination; a module port's clocks are compared on the parent's page";
-
 /// Compares the clocks that launch the edge's source (the registers in its
 /// fan-in) with the clocks that capture its destination (the register it
 /// ends at, or the registers that load from it within one cycle, except
-/// registers drawn as sync blocks).
-fn crossing(net: &ModNet, edges: &[BoundEdge], sink: &mut Sink) {
+/// registers drawn as sync blocks), over the bits that join the two.
+fn crossing(ctx: &Ctx, module: &str, net: &ModNet, edges: &[BoundEdge], st: &PageState, sink: &mut Sink) {
+    let m = &ctx.graph.modules[module];
     // A path that ends at a register drawn as a sync block crosses there:
     // edges before that block do not capture on its clock.
-    let synced: BTreeSet<String> = edges
+    let mut synced: BTreeSet<String> = edges
         .iter()
         .flat_map(|e| [(e.src.kind, &e.from), (e.dst.kind, &e.to)])
         .filter(|(k, _)| *k == Kind::Sync)
         .map(|(_, s)| s.clone())
         .collect();
+    for b in sink.page.blocks.iter().filter(|b| b.kind == Kind::Sync).filter_map(|b| st.blocks.get(&b.id)) {
+        synced.extend(b.signals.iter().cloned());
+    }
     for e in edges {
         if e.src.kind == Kind::Sync || e.dst.kind == Kind::Sync {
             continue;
@@ -508,37 +510,40 @@ fn crossing(net: &ModNet, edges: &[BoundEdge], sink: &mut Sink) {
             sink.not_checked(e.id, Rule::Crossing, unconnected_reason(e));
             continue;
         };
-        let launch = net.launch(&e.from);
+        let width = m.signal_width(&e.from);
+        let every = full(width);
+        let launch = net.clocks.launch_of(&e.from, every);
         let capture = match hop {
-            Hop::Seq => Clocks { clocks: net.held_by(&e.to), unknown: false },
-            Hop::Comb => net.capture(&e.to, &synced),
+            Hop::Comb => net.clocks.capture_via(&e.from, every, &e.to, &synced),
+            Hop::Seq => {
+                let mut s = net.clocks.capture_of(&e.from, every, &BTreeSet::new());
+                if net.is_register(&e.to) {
+                    s.ends.retain(|x| x.at == e.to);
+                } else {
+                    // A register in the child that drives the destination.
+                    let held = net.clocks.held(&e.to);
+                    s.ends.retain(|x| x.at.contains(':') && held.contains(&x.clock));
+                }
+                s
+            }
         };
-        if launch.unknown || capture.unknown {
-            let which = if launch.unknown { &e.from } else { &e.to };
-            sink.not_checked(e.id, Rule::Crossing, format!("the clocks driving {which} are unknown: a child module instantiates itself"));
-            continue;
-        }
-        if launch.clocks.is_empty() || capture.clocks.is_empty() {
-            sink.not_applicable(e.id, Rule::Crossing, NO_LAUNCH_OR_CAPTURE);
-            continue;
-        }
-        // A crossing is a launch clock that differs from a capture clock:
-        // only one clock at both ends is safe.
-        if !(launch.clocks.len() == 1 && launch.clocks == capture.clocks) {
-            let list = |d: &BTreeSet<String>| d.iter().cloned().collect::<Vec<_>>().join(", ");
-            sink.finding(
+        match compare_clocks(ctx, module, &launch, &capture) {
+            Crossing::Same => {}
+            Crossing::Unknown(why) => sink.not_checked(e.id, Rule::Crossing, why),
+            Crossing::Nothing => sink.not_applicable(e.id, Rule::Crossing, nothing_to_compare(ctx, module)),
+            Crossing::Crosses { bits, launch, capture } => sink.finding(
                 e.id,
                 Rule::Crossing,
                 format!(
                     "{} (clock {}) reaches {} (clock {}) with no block of kind sync on the edge",
-                    e.from,
-                    list(&launch.clocks),
+                    bits_text(&e.from, width, &bits),
+                    clocks_text(&launch),
                     e.to,
-                    list(&capture.clocks)
+                    clocks_text(&capture)
                 ),
                 vec![e.from.clone(), e.to.clone()],
                 None,
-            );
+            ),
         }
     }
 }
@@ -559,7 +564,7 @@ pub(crate) fn check(ctx: &Ctx, module: &str, sinks: &mut [Sink]) {
         undrawn_paths(net, page, &st, sink);
         stage(net, page, &edges, sink);
         storage(net, page, &st, sink);
-        crossing(net, &edges, sink);
+        crossing(ctx, module, net, &edges, &st, sink);
         states.push(st);
     }
     // Registers: drawn or omitted on some register page of the module.

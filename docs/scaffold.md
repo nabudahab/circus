@@ -144,7 +144,7 @@ Expected output, exit status 0:
 
 ```text
 not applicable (1):
-  diagrams/pipe.drawio#pipe e_stream: crossing: no register launches a value onto the edge and captures it within one cycle in this module; a page port's clocks are compared on the parent's page
+  diagrams/pipe.drawio#pipe e_stream: crossing: no register launches a value onto the edge and captures it within one cycle in the design; what is outside the design top is not compared
 0 findings on 1 page
 ```
 

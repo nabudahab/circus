@@ -122,13 +122,13 @@ circus check circus.toml
 ```
 
 For the clean design, `check` reports no findings and exits 0. It lists the
-edges `crossing` does not apply to: they start or end at a port of the page
-module, so the parent's page compares their clocks.
+edges `crossing` does not apply to: those of `core` start or end at a port, so
+the page of `soc` compares their clocks, and `gpio_out` leaves the design.
 
 ```text
 not applicable (4):
-  diagrams/core.drawio#datapath e_btn_br e_dmem_wb e_idex_dmem: crossing: no register in this module or its children launches the source or captures the destination; a module port's clocks are compared on the parent's page
-  diagrams/soc.drawio#soc e_gpio_out: crossing: no register launches a value onto the edge and captures it within one cycle in this module; a page port's clocks are compared on the parent's page
+  diagrams/core.drawio#datapath e_btn_br e_dmem_wb e_idex_dmem: crossing: no register launches a value onto the edge and captures it within one cycle in this module or its children; a module port's clocks are compared on the parent's page
+  diagrams/soc.drawio#soc e_gpio_out: crossing: no register launches a value onto the edge and captures it within one cycle in the design; what is outside the design top is not compared
 0 findings on 2 pages
 ```
 

@@ -61,7 +61,9 @@ fn clean_example_has_no_findings() {
     // left not run (it was 6 entries on minisoc and 58 on spectrum when
     // ports and child registers had no clock). The edges that end at a page
     // port or a module's interface are compared on the parent's page.
-    assert!(v["not_checked"].as_array().unwrap().is_empty(), "{v:#}");
+    // gpio_in comes from outside the design: nothing says on which clock.
+    let not_checked: Vec<_> = v["not_checked"].as_array().unwrap().iter().map(|n| (n["element"].as_str(), n["rule"].as_str())).collect();
+    assert_eq!(not_checked, [(Some("e_gpio_in"), Some("crossing"))], "{v:#}");
     let not_applicable: Vec<&str> = v["not_applicable"]
         .as_array()
         .unwrap()
@@ -69,7 +71,7 @@ fn clean_example_has_no_findings() {
         .filter(|n| n["rule"] == "crossing")
         .flat_map(|n| n["elements"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()))
         .collect();
-    assert_eq!(not_applicable, ["e_dmem_wait", "e_ex_addr", "e_rdata", "e_gpio_in", "e_gpio_out"], "{v:#}");
+    assert_eq!(not_applicable, ["e_dmem_wait", "e_ex_addr", "e_rdata", "e_gpio_out"], "{v:#}");
 }
 
 #[test]

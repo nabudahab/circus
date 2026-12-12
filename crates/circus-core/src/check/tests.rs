@@ -97,11 +97,27 @@ fn register_page_clean() {
     assert_eq!(b.blocks["pc"].signals, ["pc_q"]);
     assert_eq!(b.blocks["imem"].ports, ["imem_addr", "imem_rdata"]);
     assert_eq!(b.edges["e_pc_imem"], EdgeBinding { from: "pc_q".into(), to: "imem_addr".into(), pairs: vec![], derived: false });
-    // An edge from a port has no register launching it in this module:
-    // crossing does not apply (the parent's page compares it), and it is
-    // listed as such, never as passed and never as not checked.
-    assert!(r.not_applicable.iter().any(|n| n.elements.contains(&"e_jmp_next".to_string()) && n.rule == Rule::Crossing), "{}", show(&r));
-    assert!(r.not_checked.is_empty(), "{}", show(&r));
+    // An edge from an input of the design top has no launch clock to compare:
+    // not checked, never as passed.
+    let of = |r: &Report, id: &str| {
+        let nc = r.not_checked.iter().filter(|n| n.element == id).map(|n| n.reason.clone());
+        let na = r.not_applicable.iter().filter(|n| n.elements.iter().any(|e| e == id)).map(|n| n.reason.clone());
+        (nc.collect::<Vec<_>>().join("; "), na.collect::<Vec<_>>().join("; "))
+    };
+    let (nc, na) = of(&r, "e_jmp_next");
+    assert!(nc.contains("jump is an input of the design top, so its launch clock is unknown; it is captured on clk"), "{}", show(&r));
+    assert!(na.is_empty(), "{}", show(&r));
+    // The same port below the top does not apply: the parent's page compares it.
+    let mut g = core_graph("");
+    let soc = graph(
+        "soc",
+        vec![M::new("soc").input("clk", 1).input("jump", 1).inst("u_core", "core", &[("clk", &["clk"]), ("jump", &["jump"])])],
+    );
+    g.modules.extend(soc.modules);
+    g.top = "soc".into();
+    let r = run(&[core_page(core_blocks(), &CORE_EDGES, vec![])], &g);
+    let (nc, na) = of(&r, "e_jmp_next");
+    assert!(nc.is_empty() && na.contains("compared on the parent's page"), "{}", show(&r));
     assert!(!r.not_checked.iter().any(|n| n.rule == Rule::Stage));
 }
 

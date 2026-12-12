@@ -180,18 +180,21 @@ circus check circus.toml
 Expected output, exit status 0:
 
 ```text
-not checked (1):
+not checked (2):
   diagrams/counter.drawio#datapath: stage: no blocks of kind bar on this page
-not applicable (2):
-  diagrams/counter.drawio#datapath e_en e_out: crossing: no register in this module or its children launches the source or captures the destination; a module port's clocks are compared on the parent's page
+  diagrams/counter.drawio#datapath e_en: crossing: en is an input of the design top, so its launch clock is unknown; it is captured on clk with no block of kind sync
+not applicable (1):
+  diagrams/counter.drawio#datapath e_out: crossing: no register launches a value onto the edge and captures it within one cycle in the design; what is outside the design top is not compared
 0 findings on 1 page
 ```
 
 `not checked` lists checks that could not run; they are never counted as
 passed. Here the `stage` rule has no pipeline bar (kind `bar`) to compare
-with. `not applicable` lists edges a rule has nothing to compare on: `e_en`
-and `e_out` start or end at a port, so `crossing` compares their clocks on
-the page of the module that instantiates `counter`.
+with. `en` enters the design from outside, so Circus cannot say whether its
+source runs on `clk`: check that yourself, or synchronize it. `not applicable`
+lists edges a rule has nothing to compare on: `e_out` leaves the design. When
+another module instantiates `counter`, that module's page compares the clocks
+at its ports instead.
 
 To see the page, write a view and open `view.html` in a browser:
 
@@ -229,10 +232,9 @@ Expected output, exit status 1:
 
 ```text
 diagrams/counter.drawio#datapath e_out: unbound: edge source count_next is not bound by the source block "count_q" (q)
-not checked (1):
+not checked (2):
   diagrams/counter.drawio#datapath: stage: no blocks of kind bar on this page
-not applicable (1):
-  diagrams/counter.drawio#datapath e_en: crossing: no register in this module or its children launches the source or captures the destination; a module port's clocks are compared on the parent's page
+  diagrams/counter.drawio#datapath e_en: crossing: en is an input of the design top, so its launch clock is unknown; it is captured on clk with no block of kind sync
 1 finding on 1 page
 ```
 
