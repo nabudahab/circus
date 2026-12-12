@@ -84,7 +84,8 @@ there and simulates the copy. The waveform is `build/bug-NAME/run.vcd`. Your
 
 Every bug prints `FAIL`, so `./run.sh bug NAME` exits 1 even though it
 wrote the waveform; in a script that uses `set -e`, write
-`./run.sh bug NAME || true`. In `no-sync` the last write comes two cycles early:
+`./run.sh bug NAME || [ $? -eq 1 ]`, which still stops when the simulation
+could not start (exit 2). In `no-sync` the last write comes two cycles early:
 the button reaches the core without the two synchronizer flops. Its edge
 `e_btn_sync` still holds, because `btn_async` still reaches `u_sync.d`.
 

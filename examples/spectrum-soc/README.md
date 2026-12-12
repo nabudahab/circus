@@ -105,7 +105,8 @@ copies `circus.toml`, `rtl/`, `tb/` and `diagrams/` to `out/<name>/`, applies
 the patch there and simulates the copy; the waveforms `tb_soc.vcd` and
 `tb_soc.fst` land beside it. Your `rtl/` is not changed. Every bug prints
 `FAIL`, so `run.sh` exits 1 even though it wrote the waveforms; in a script
-that uses `set -e`, write `./run.sh bug <name> || true`.
+that uses `set -e`, write `./run.sh bug <name> || [ $? -eq 1 ]`, which still
+stops when the build fails (exit 2).
 
 | Bug | Change | Observed |
 | --- | --- | --- |
@@ -187,7 +188,7 @@ circus check out/cdc-bridge-bypassed/circus.toml
 | Bug | Findings |
 | --- | --- |
 | `forward-ex-disconnected` | `unconnected` on `e_ex_fwd_a`: `ex_result` does not reach `fwd_a`. `stage` and `crossing` list the same edge as not checked: there is no path to compare |
-| `cdc-bridge-bypassed` | `crossing` on `e_dmem`, `e_dec_addr` and `e_dec_hit` (values launched on `clk` reach `u_gpio` registers on `io_clk` through the bus), `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` on the clock omission note's `u_bridge` pins |
+| `cdc-bridge-bypassed` | 9 findings: `crossing` on `e_dmem`, `e_dec_addr` and `e_dec_hit` (values launched on `clk` reach `u_gpio` registers on `io_clk` through the bus), `unbound` on `bridge` (`soc` has no `u_bridge`), `undrawn` on `bus` and `gpio` (the `io` bundle reaches `u_gpio` without an edge), `unbound` three times on the clock omission note `n_clocks`, for `u_bridge.destination_clk`, `u_bridge.source_clk` and `u_bridge.source_n_rst` |
 | `ex-reset-polarity`, `decoder-targets-swapped`, `and-or-swapped` | none: the structure matches the diagrams; these are value bugs, found by tracing |
 
 ### Trace a bug
@@ -211,7 +212,7 @@ the same choices against the clean run, and `viewer/test/e2e.py` clicks them:
 | Bug | Start | Ends at | Steps |
 | --- | --- | --- | --- |
 | `forward-ex-disconnected` | `gpio_out` = 0 at 455 ns | `u_core.fwd_a`, `core.sv:147`, the forwarding mux without its EX input | 27 |
-| `ex-reset-polarity` | `gpio_out` = 0 at 455 ns | `u_core.u_ex.n_rst` = 1 while `rst_n` is low, the `u_ex` instance at `core.sv:167` | 39 |
+| `ex-reset-polarity` | `gpio_out` = 0 at 455 ns | `u_core.u_ex.n_rst` = 1 while `rst_n` is low, the `u_ex` instance at `core.sv:168` | 39 |
 | `and-or-swapped` | `u_core.wb_result` = `0xa51e` at 675 ns | `u_core.alu_op` = 3 at `core.sv:91`, the decode line of opcode 3 | 13 |
 | `decoder-targets-swapped` | `u_core.wb_result` = 0 at 275 ns | `u_dec`'s window 0 `offset` at `address_decoder.sv:28`: the address is right, the window base (a parameter of `u_dec` in `soc.sv`) is not | 13 |
 
