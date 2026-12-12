@@ -17,6 +17,10 @@ spectrum-soc, the same kinds of scene:
   spectrum-soc-datapath-trace    forward-ex-disconnected: the trace from gpio_out at the forwarding mux
   spectrum-soc-source-reset      ex-reset-polarity: the trace's last step at u_ex's reset port
   spectrum-soc-findings-cdc-bridge-bypassed  cdc-bridge-bypassed: the unbound bridge finding clicked
+
+The trace scenes end on a datapath page. A whole datapath page fits the window
+at about 60%, where an 11-pixel value is about 6 pixels tall, so these scenes
+show the page at 1:1, scrolled to the trace's last step. The others are fitted.
 The trace walks use only the page's visible controls (e2e.py); the clean run
 decides what to click. --viewport sets the window (default 1600x940, the size
 of the tracked shots). Needs what e2e.py needs.
@@ -38,6 +42,22 @@ def settle(page):
     page.mouse.move(800, 935)
     page.evaluate("document.activeElement && document.activeElement.blur()")
     page.wait_for_timeout(2200)
+
+
+def read_at_end(page):
+    """Actual size (the 1:1 button), with the last trace step drawn on the
+    page in the middle of the stage."""
+    page.click('.stage-controls button:text-is("1:1")')
+    page.evaluate("""() => {
+      const app = window.circus, here = (h) => h.key === app.view.key && h.inst === app.view.inst;
+      const hits = app.trail.map((t) => app.design.locate(t.step.path).find(here)).filter(Boolean);
+      const hit = hits[hits.length - 1];
+      if (!hit) throw new Error('no trace step is drawn on this page');
+      const c = app.diagram.center(hit.type, hit.id);
+      const p = app.stage.toClient(c.x, c.y), mid = app.stage.middle(), sc = app.stage.scroller;
+      sc.scrollLeft += p[0] - mid[0];
+      sc.scrollTop += p[1] - mid[1];
+    }""")
 
 
 def busiest_cycle(page, lo, hi):
@@ -70,12 +90,14 @@ def minisoc(br, shot):
 
     page = br.open("alu-op")
     trace_from_gpio_out(page, clean, until="soc.u_core.wb_data")
+    read_at_end(page)
     settle(page)
     shot(page, "minisoc-datapath-trace")
     page.close()
 
     page = br.open("reset-polarity")
     trace_from_gpio_out(page, clean)
+    read_at_end(page)
     settle(page)
     shot(page, "minisoc-source-reset")
     page.close()
@@ -103,6 +125,7 @@ def spectrum(br, shot):
     page.wait_for_selector("#trace-body .tr-head")
     step = walk_first_wrong(page, clean)[-1]
     print(f"forward-ex-disconnected: ends at {step['path']} @{step['time']}")
+    read_at_end(page)
     settle(page)
     shot(page, "spectrum-soc-datapath-trace")
     page.close()
@@ -113,6 +136,7 @@ def spectrum(br, shot):
     page.wait_for_selector("#trace-body .tr-head")
     step = walk_first_wrong(page, clean)[-1]
     print(f"ex-reset-polarity: ends at {step['path']} @{step['time']}")
+    read_at_end(page)
     settle(page)
     shot(page, "spectrum-soc-source-reset")
     page.close()

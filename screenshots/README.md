@@ -4,6 +4,11 @@ The view page of minisoc and spectrum-soc over the real engine, at 1600×940, ea
 and a dark version. `viewer/test/screenshots.py` writes them (see
 `viewer/README.md`).
 
+The system pages are fitted to the window. The datapath pages are shown at
+1:1, scrolled to the trace's last step: fitted, they are at 62% (minisoc) and
+56% (spectrum-soc), where a value is about 6 pixels tall. Press `1` in the
+view for 1:1 and `0` to fit.
+
 - `minisoc-system-midrun-{light,dark}.png`: the system page of the clean run at its busiest cycle, changed wires lit, values on blocks and wires.
 - `minisoc-datapath-trace-{light,dark}.png`: alu-op, a trace from `gpio_out` in progress on the core datapath, at `wb_data`.
 - `minisoc-source-reset-{light,dark}.png`: reset-polarity, the trace's last step `idex_op` with its source line marked as the reset branch.
