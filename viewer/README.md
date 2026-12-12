@@ -15,6 +15,21 @@ one HTML file that opens from disk with no network.
 | `test/` | Page builder, end-to-end test and screenshots over the real engine |
 | `build.mjs` | Joins the modules and writes `dist/` |
 
+## Values on the diagram
+
+`diagram.js` gives each value one fixed place, so stepping never moves it:
+
+- A wire's value sits beside the wire. Wires of one signal that leave a block
+  at the same point show it once.
+- A value with no room beside its wire moves to the nearest free space, with a
+  dotted leader and a dot on the wire. A leader crosses no other leader,
+  label or unrelated wire as long as a place without one exists.
+- A label that the diagram's author left on a wire gets an opaque plate of the
+  page colour, so the wire does not run through the text.
+
+A click on a value traces it at the time the diagram shows: the run cursor, or
+the selected trace step's time. The run cursor does not move.
+
 ## Build
 
 ```sh
@@ -53,6 +68,14 @@ through their visible controls:
   previous run;
 - values name the waveform's own bit range (`range.vcd`), a width mismatch
   is marked, x and z in a vector are styled (`sparse.vcd`);
+- a click on any value, and the Trace button of any bundle or block member,
+  opens the step with the value and time it showed, at the run cursor and at
+  an earlier trace step;
+- a value's open tooltip follows the value while the run steps, and closes
+  with it;
+- wrapped source keeps the selected line in view and the panel's width; a
+  guard names the recorded signals it reads; without a waveform the hint to
+  open one covers no part of the diagram;
 - a bundle tag lists its members; an edge the RTL does not connect is never
   lit;
 - a trace from `gpio_out` that follows the inputs differing from the clean
@@ -72,7 +95,9 @@ spectrum-soc pages (clean and `cdc-bridge-bypassed`, which needs Verilator).
 On every diagram page, at 1600x940 and 1280x800, at several cycles, after a
 step back, with a trace active and after a reload, it checks that value tags,
 badges and finding marks overlap no other overlay, block, label or wire of
-another signal; that every wire ends on its block's drawn outline; that
+another signal; that no wire strikes through a label; that a value away from
+its wire has a leader, which crosses no other leader, label or unrelated wire;
+that every wire ends on its block's drawn outline; that
 everything drawn lies inside the page's extent; that a click on each value
 traces that value (a value that stands for a bundle opens its member list,
 whose Trace button traces it); and that values stay at the same place. It first draws
@@ -85,7 +110,7 @@ crossing and is not a mistake. Labels on other wires or blocks are only listed:
 
 ```text
 spectrum-soc diagrams/core.drawio#datapath
-  viewer-created: overlay/overlay 0, overlay/shape 0, overlay/wire 0, overlay/label 0, wire end 0, extent 0, click 0; values only in the inspector: 0
+  viewer-created: overlay/overlay 0, overlay/shape 0, overlay/wire 0, overlay/label 0, label/wire 0, leader 0, wire end 0, extent 0, click 0; values only in the inspector: 0; values on a leader: 1
   authored: block/block 0, wire through block 0, bar crossing 5, authored wire end 0, label 0
 ```
 
