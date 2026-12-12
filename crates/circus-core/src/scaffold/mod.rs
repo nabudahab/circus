@@ -217,6 +217,11 @@ impl Builder<'_> {
             return Err(format!("{} is {} bits and {} is {}", show(a.0, a.1), a.3, show(b.0, b.1), b.3));
         }
         match (drv.0, rcv.0) {
+            // An input port straight to an output port.
+            (End::Page, End::Page) => {
+                self.plan.assigns.push((rcv.1.to_string(), drv.1.to_string()));
+                Ok(())
+            }
             (End::Page, _) => self.connect(rcv.0, rcv.1, drv.1),
             (End::Inst { inst, .. }, End::Page) => {
                 let key = (inst.clone(), drv.1.to_string());

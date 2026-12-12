@@ -383,7 +383,7 @@ fn undrawn_across_pages(ctx: &Ctx, module: &str, net: &ModNet, states: &[PageSta
             "",
             Rule::Undrawn,
             format!(
-                "{} between signals that no one page of {module} draws, so no edge can show {}: {}{}",
+                "{} between signals that no single page of {module} draws, so no edge can show {}: {}{}",
                 if apart.len() == 1 { "1 path runs".to_string() } else { format!("{} paths run", apart.len()) },
                 if apart.len() == 1 { "it" } else { "them" },
                 list.join(", "),

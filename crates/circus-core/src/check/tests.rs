@@ -240,7 +240,7 @@ fn register_paths_between_pages_are_not_checked() {
         r.not_checked.iter().filter(|n| n.rule == Rule::Undrawn).map(|n| n.reason.clone()).collect()
     };
     let apart = run(&[sheet("one", &["a"], &[]), sheet("two", &["y"], &[])], &g);
-    assert_eq!(undrawn(&apart), ["1 path runs between signals that no one page of top draws, so no edge can show it: a to y"]);
+    assert_eq!(undrawn(&apart), ["1 path runs between signals that no single page of top draws, so no edge can show it: a to y"]);
     // One page draws both ends, and the edge.
     let both = run(&[sheet("one", &["a", "y"], &[("e", "a", "y", "a y")]), sheet("two", &["y"], &[])], &g);
     assert!(undrawn(&both).is_empty(), "{}", show(&both));

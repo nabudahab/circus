@@ -70,6 +70,33 @@ fn system_draft_checks_clean() {
     clean(&check(&[p], &g, &InterfaceSet::default()));
 }
 
+/// An input wired straight to an output is an edge between their ports.
+#[test]
+fn a_direct_port_wire_is_drawn() {
+    let mut g = soc_graph("");
+    let soc = g.modules.get_mut("soc").unwrap();
+    let port = |name: &str, dir| crate::graph::Port { name: name.into(), dir, width: 4, signed: false, source: None };
+    soc.ports.extend([port("a", crate::graph::Direction::In), port("y", crate::graph::Direction::Out)]);
+    soc.assignments.push(crate::graph::Assignment {
+        id: "soc#1".into(),
+        target: "y".into(),
+        bits: None,
+        indexed: false,
+        kind: AssignKind::Comb,
+        reset: false,
+        sources: vec!["a".into()],
+        conditions: vec![],
+        rhs: crate::graph::Expr::Sig { sig: "a".into(), bits: None },
+        source: None,
+        text: String::new(),
+        process: None,
+        arm: None,
+    });
+    let p = load_draft(&draft(&g, "soc", Level::System, &InterfaceSet::default(), "soc").unwrap());
+    assert!(p.edges.iter().any(|e| e.rtl == ["a", "y"]), "{:?}", p.edges.iter().map(|e| &e.rtl).collect::<Vec<_>>());
+    clean(&check(&[p], &g, &InterfaceSet::default()));
+}
+
 #[test]
 fn register_draft_checks_clean() {
     let g = core_graph("");

@@ -178,7 +178,7 @@ fn system_model(sc: &SysCtx) -> Model {
     };
     for (ai, (ab, a)) in ends.iter().enumerate() {
         for (bi, (bb, b)) in ends.iter().enumerate() {
-            if ai == bi || ab == bb || (a.owner == Owner::Page && b.owner == Owner::Page) {
+            if ai == bi || ab == bb {
                 continue;
             }
             let Ok((pairs, missing)) = pair(a, b) else { continue };

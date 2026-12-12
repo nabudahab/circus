@@ -171,6 +171,19 @@ fn scaffolded_design_checks_clean() {
     assert!(r.findings.is_empty(), "{}", r.to_text());
 }
 
+/// An edge from an input port to an output port is an assignment in the top.
+#[test]
+fn scaffolds_a_direct_port_wire() {
+    let mut p = soc_page();
+    p.blocks.push(block("a", Kind::Port, "a", 0.0, 900.0));
+    p.blocks.push(block("y", Kind::Port, "y", 900.0, 900.0));
+    let mut e = p.edges[0].clone();
+    (e.id, e.source, e.target, e.rtl) = ("e_ay".into(), "a".into(), "y".into(), vec!["a".into(), "y".into()]);
+    p.edges.push(e);
+    let s = scaffold(&p, &ifaces(true), None).unwrap();
+    assert!(file(&s, "soc.sv").contains("assign y = a;"), "{}", file(&s, "soc.sv"));
+}
+
 #[test]
 fn scaffolds_interface_ports() {
     let s = scaffold(&soc_page(), &ifaces(false), None).unwrap();
