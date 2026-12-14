@@ -5,7 +5,7 @@
 //! `diagrams/*.drawio*`) and `[interfaces] paths` (default none). Paths are
 //! globs relative to the manifest's directory.
 
-use circus_core::bind::iface::InterfaceSet;
+use circus_core::bind::iface::{Declarations, InterfaceSet};
 use circus_core::diagram::{self, Page};
 use circus_core::graph::ImplGraph;
 use std::path::{Path, PathBuf};
@@ -109,7 +109,7 @@ impl Project {
         if pages.is_empty() {
             let list: Vec<String> = globs.iter().map(|g| format!("\"{g}\"")).collect();
             return Err(format!(
-                "{}: no diagram page with Circus data in [diagrams] paths {}; a page needs module and level data",
+                "{}: no diagram page with Circus data in [diagrams] paths {}; a page needs module and level data, or text that declares modules",
                 self.manifest.path.display(),
                 if list.is_empty() { "(none)".to_string() } else { list.join(", ") }
             ));
@@ -119,26 +119,36 @@ impl Project {
 
     /// Loads every diagram page, sorted by file then page.
     pub fn diagrams(&self) -> Result<Vec<Page>, Vec<String>> {
+        self.load_diagrams().map(|(pages, _)| pages)
+    }
+
+    /// Every page, and what the text pages declare.
+    fn load_diagrams(&self) -> Result<(Vec<Page>, Vec<Declarations>), Vec<String>> {
         let files = self.expand(&self.manifest.diagrams.paths).map_err(|e| vec![e])?;
         let mut pages = Vec::new();
+        let mut declared = Vec::new();
         let mut errors = Vec::new();
         for (rel, path) in files {
             match std::fs::read_to_string(&path) {
-                Ok(text) => match diagram::load(&rel, &text) {
-                    Ok(mut p) => pages.append(&mut p),
+                Ok(text) => match diagram::load_all(&rel, &text) {
+                    Ok((mut p, mut d)) => {
+                        pages.append(&mut p);
+                        declared.append(&mut d);
+                    }
                     Err(e) => errors.extend(e.iter().map(|e| e.to_string())),
                 },
                 Err(e) => errors.push(format!("{rel}: {e}")),
             }
         }
         if errors.is_empty() {
-            Ok(pages)
+            Ok((pages, declared))
         } else {
             Err(errors)
         }
     }
 
-    /// Reads every interface type file.
+    /// Every interface type and port bundle: those of the interface type
+    /// files, and those the text pages declare.
     pub fn interfaces(&self) -> Result<InterfaceSet, Vec<String>> {
         let files = self.expand(&self.manifest.interfaces.paths).map_err(|e| vec![e])?;
         let mut texts = Vec::new();
@@ -146,7 +156,9 @@ impl Project {
             let text = std::fs::read_to_string(&path).map_err(|e| vec![format!("{rel}: {e}")])?;
             texts.push((rel, text));
         }
-        InterfaceSet::parse(texts.iter().map(|(p, t)| (p.as_str(), t.as_str())))
+        let mut all = InterfaceSet::read(texts.iter().map(|(p, t)| (p.as_str(), t.as_str())))?;
+        all.extend(self.load_diagrams()?.1);
+        InterfaceSet::build(all)
     }
 }
 

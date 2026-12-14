@@ -3,7 +3,7 @@
 //!
 //! Each edge names its two endpoints (`u_core.dmem u_xbar.m`, or a bundle
 //! alone on a `port` block). An endpoint's signals come from, in order: a
-//! bundle declared in an interface type file; the ports of a module already
+//! bundle or wire declared in an interface type file or on a text page; the ports of a module already
 //! in the design; or the other endpoint, mirrored. Two endpoints neither
 //! side describes are one 1-bit wire. The plan is built first and checked
 //! for consistency, then written as text.
@@ -149,6 +149,9 @@ impl Builder<'_> {
                         .collect(),
                 ),
             });
+        }
+        if let Some((dir, width)) = ifaces.wire(&module, unit) {
+            return Ok(Shape::Plain(vec![(unit.to_string(), unit.to_string(), dir, width)]));
         }
         if let Some(md) = self.existing(&module) {
             if let Some(p) = md.ports.iter().find(|p| p.name == unit) {

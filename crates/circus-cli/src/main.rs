@@ -1,8 +1,9 @@
-//! `circus draft|scaffold|check|view`. Each verb lives in its own module.
+//! `circus draft|scaffold|check|run|view`. Each verb lives in its own module.
 
 mod check;
 mod draft;
 mod elab_adapter;
+mod run;
 mod scaffold;
 mod view;
 
@@ -29,6 +30,12 @@ enum Verb {
     #[command(after_help = "Exit status: 0 no findings; 1 at least one finding; 2 an input error (no report is written).\n\
                             Checks that could not run are listed as \"not checked\" and never count as passed.")]
     Check(check::Args),
+    /// Build the testbench with Verilator, run it and write the view of the run.
+    #[command(
+        after_help = "Exit status: 0 the testbench ran and the page is written; 1 the testbench ended with an error, such as $fatal (the page is written);\n\
+                            2 a build or input error, or no waveform (no page is written)."
+    )]
+    Run(run::Args),
     /// Write a static page that plays a run on the diagrams.
     #[command(after_help = "Exit status: 0 the page is written; 2 an input error (nothing is written).")]
     View(view::Args),
@@ -46,6 +53,7 @@ fn main() {
         Verb::Draft(a) => draft::run(a),
         Verb::Scaffold(a) => scaffold::run(a),
         Verb::Check(a) => check::run(a),
+        Verb::Run(a) => run::run(a),
         Verb::View(a) => view::run(a),
     };
     match result {

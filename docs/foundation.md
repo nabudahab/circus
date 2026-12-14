@@ -1,6 +1,6 @@
 # Circus foundation
 
-Status: the four verbs, the engine and the view are implemented (see
+Status: the five verbs, the engine and the view are implemented (see
 [Implementation status](#implementation-status)). Decisions marked
 **provisional** wait on the prototypes in [Open questions](#11-open-questions-and-prototypes).
 The research behind each decision is in [research.md](research.md).
@@ -13,6 +13,8 @@ The research behind each decision is in [research.md](research.md).
 | Diagram loader | `.drawio` and `.drawio.svg`, plain and compressed pages, the load-time rules of section 5 |
 | `check` | Every rule of section 8 at both levels. Checks that cannot run are listed as not checked. |
 | `draft`, `scaffold` | Implemented as in section 9 |
+| Text pages | System pages stated in text, with their interface types ([text-pages.md](text-pages.md)) |
+| `run` | Verilator builds and runs the testbench, then `view` writes the page |
 | `view` | Circus's own SVG renderer (option R1 in section 10, chosen without running P2), values per cycle, findings, tracing into RTL source |
 | Tracer | Every element of section 4. A register step also names the latest edge at which it held, and the conditions there. |
 | Waveforms | VCD, FST and GHW through wellen |
@@ -98,7 +100,7 @@ tradeoffs are compared.
 
 ### Non-goals
 
-Circus is not a simulator, an assertion checker, a waveform viewer replacement,
+Circus is not a simulator (`run` calls Verilator), an assertion checker, a waveform viewer replacement,
 a synthesis tool, a formal verifier, a diagram editor or a gate-level debugger.
 The designer decides which value is wrong; Circus shows where it came from.
 
@@ -220,6 +222,11 @@ Load-time rules, checked before elaboration:
   read, so each page states its own module and level.
 - Compressed pages are decoded; Circus never rewrites a diagram file.
 
+**Text pages.** A page with no Circus data whose shapes declare a module or an
+interface in their text is read as a system page ([text-pages.md](text-pages.md)).
+Its text is turned into the data above before these rules run, so every later
+stage sees one kind of page. Text is a choice per page, never mixed with data.
+
 Kind and appearance are independent: restyling a mux shape in draw.io changes
 how it looks, never what Circus checks or traces.
 
@@ -328,8 +335,9 @@ Why these rules, and the related work, are in
 | --- | --- | --- | --- |
 | RTL sources, top, include paths, defines, top parameters | `circus.toml` `[design]` | none | One manifest serves every verb |
 | Diagram files | `circus.toml` `[diagrams]` | `diagrams/*.drawio*` | Each page declares everything else about itself |
-| Interface types and plain-port bundles | Interface files listed in `circus.toml` | none | Declared once, used by `check`, `view` and `scaffold` |
-| Module and level | Page data | none | Level is never a command flag |
+| Interface types and port bundles | Interface files listed in `circus.toml`, or a text page | none | Declared once, used by `check`, `view` and `scaffold` |
+| Testbench and its own files | `circus.toml` `[run]` | `tb_<top>`, in the design's sources | Read by `run` only |
+| Module and level | Page data; on a text page the page's name, and `system` | none | Level is never a command flag |
 | Blocks, edges, omissions, layout | Shapes and connectors on the page | none | |
 | Waveform | Opened in the view; `--wave` embeds one | none | A run artifact, so not in the manifest |
 | Waveform scope | Derived; `--scope` or the view's prompt when ambiguous | Derived | Derived when exactly one scope in the waveform matches the top's ports |
@@ -345,6 +353,7 @@ Each verb has one purpose and one output contract. All take the manifest first.
 circus draft     circus.toml --module NAME --level system|register [--out FILE]
 circus scaffold  circus.toml --diagram NAME --out DIR
 circus check     circus.toml [--diagram NAME] [--format text|json] [--out FILE]
+circus run       circus.toml [--bench NAME] [--scope PATH] [--out DIR] [--open]
 circus view      circus.toml [--wave FILE [--scope PATH]] [--diagram NAME] [--out FILE]
 ```
 
@@ -353,6 +362,7 @@ circus view      circus.toml [--wave FILE [--scope PATH]] [--diagram NAME] [--ou
 | `draft` | Start a diagram from the RTL | One new `.drawio` file with one page, laid out automatically, using the Circus shapes | Non-zero on input errors or an existing file |
 | `scaffold` | Start RTL from a system diagram | New SystemVerilog files and a testbench template in a directory | Non-zero on input errors or any existing file |
 | `check` | Compare diagrams with the RTL | Findings as text or JSON | Non-zero when a finding is not omitted |
+| `run` | Simulate the testbench and view the run | A waveform, and the page `view` writes for it | 1 when the testbench ends with an error; 2 on build or input errors or no waveform |
 | `view` | Play a run on the diagrams and trace values | One static page with the WebAssembly engine | Non-zero only on input errors |
 
 `draft` and `scaffold` are mirror images: each writes a starting point in the

@@ -1,8 +1,9 @@
 //! Interface type files: interface types (signals with role, direction and
 //! width, plus clock and reset roles) and port bundles (which module ports
 //! form one instance of a type). Format: `docs/contracts.md`, "Interface
-//! type files". Used by `check`, `draft` and `scaffold`.
+//! type files". A text page declares the same things ([`Declarations`]). Used by `check`, `draft` and `scaffold`.
 
+use crate::graph::Direction;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -112,30 +113,69 @@ struct FileDoc {
     bundles: Vec<BundleDecl>,
 }
 
-/// Every interface type and bundle from the manifest's interface files.
+/// A port that is one wire, declared by the text of a text page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireDecl {
+    pub module: String,
+    pub name: String,
+    pub dir: Direction,
+    pub width: u32,
+}
+
+/// What one interface file or text page declares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Declarations {
+    /// The file, or `file#page`, for errors.
+    pub origin: String,
+    pub interfaces: Vec<InterfaceType>,
+    pub bundles: Vec<BundleDecl>,
+    pub wires: Vec<WireDecl>,
+}
+
+/// Every interface type, bundle and wire from the manifest's interface files
+/// and its text pages.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InterfaceSet {
     pub interfaces: BTreeMap<String, InterfaceType>,
     /// Sorted by module, then name.
     pub bundles: Vec<BundleDecl>,
+    /// Direction and width by module and port.
+    wires: BTreeMap<(String, String), (Direction, u32)>,
 }
 
 impl InterfaceSet {
     /// Parses and validates several files, given as `(path, text)` pairs.
     /// Errors name the file and the offending entry.
     pub fn parse<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<InterfaceSet, Vec<String>> {
+        InterfaceSet::build(InterfaceSet::read(files)?)
+    }
+
+    /// Parses interface files without joining them.
+    pub fn read<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Vec<Declarations>, Vec<String>> {
+        let mut out = Vec::new();
+        let mut errors = Vec::new();
+        for (path, text) in files {
+            match toml::from_str::<FileDoc>(text) {
+                Ok(d) => out.push(Declarations { origin: path.into(), interfaces: d.interfaces, bundles: d.bundles, wires: vec![] }),
+                Err(e) => errors.push(format!("{path}: {}", e.to_string().trim_end())),
+            }
+        }
+        if errors.is_empty() {
+            Ok(out)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Joins and validates declarations. Two pages may state the same bundle
+    /// or wire; stating it two ways is an error.
+    pub fn build(all: Vec<Declarations>) -> Result<InterfaceSet, Vec<String>> {
         let mut set = InterfaceSet::default();
         let mut errors = Vec::new();
         let mut origin: BTreeMap<String, String> = BTreeMap::new();
-        let mut bundle_origin: BTreeMap<(String, String), String> = BTreeMap::new();
-        for (path, text) in files {
-            let doc: FileDoc = match toml::from_str(text) {
-                Ok(d) => d,
-                Err(e) => {
-                    errors.push(format!("{path}: {}", e.to_string().trim_end()));
-                    continue;
-                }
-            };
+        let mut port_origin: BTreeMap<(String, String), String> = BTreeMap::new();
+        for doc in all {
+            let path = doc.origin.as_str();
             for t in doc.interfaces {
                 let mut names = BTreeSet::new();
                 if t.signals.is_empty() {
@@ -158,17 +198,31 @@ impl InterfaceSet {
                 set.interfaces.insert(t.name.clone(), t);
             }
             for b in doc.bundles {
-                if let Some(prev) = bundle_origin.insert((b.module.clone(), b.name.clone()), path.to_string()) {
+                if set.bundle(&b.module, &b.name) == Some(&b) {
+                    continue;
+                }
+                if let Some(prev) = port_origin.insert((b.module.clone(), b.name.clone()), path.to_string()) {
                     errors.push(format!("{path}: bundle {}.{} is also declared in {prev}", b.module, b.name));
                 }
                 set.bundles.push(b);
+            }
+            for w in doc.wires {
+                if set.wire(&w.module, &w.name) == Some((w.dir, w.width)) {
+                    continue;
+                }
+                let key = (w.module.clone(), w.name.clone());
+                if let Some(prev) = port_origin.insert(key.clone(), path.to_string()) {
+                    errors.push(format!("{path}: port {}.{} is declared another way in {prev}", w.module, w.name));
+                }
+                set.wires.insert(key, (w.dir, w.width));
             }
         }
         for b in &set.bundles {
             if !set.interfaces.contains_key(&b.interface) {
                 let known: Vec<&str> = set.interfaces.keys().map(String::as_str).collect();
+                let path = port_origin.get(&(b.module.clone(), b.name.clone())).map(|p| format!("{p}: ")).unwrap_or_default();
                 errors.push(format!(
-                    "bundle {}.{}: unknown interface {}; declared interfaces: {}",
+                    "{path}bundle {}.{}: unknown interface {}; declared interfaces: {}",
                     b.module,
                     b.name,
                     b.interface,
@@ -186,6 +240,11 @@ impl InterfaceSet {
 
     pub fn bundle(&self, module: &str, name: &str) -> Option<&BundleDecl> {
         self.bundles.iter().find(|b| b.module == module && b.name == name)
+    }
+
+    /// The direction and width a text page states for a port that is one wire.
+    pub fn wire(&self, module: &str, name: &str) -> Option<(Direction, u32)> {
+        self.wires.get(&(module.to_string(), name.to_string())).copied()
     }
 
     pub fn bundles_of<'a>(&'a self, module: &'a str) -> impl Iterator<Item = &'a BundleDecl> + 'a {

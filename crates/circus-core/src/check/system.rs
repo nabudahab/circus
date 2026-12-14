@@ -227,7 +227,9 @@ impl SysCtx<'_> {
             }
             return Ok(Unit { display, owner: owner.clone(), decl: Some(decl.clone()), single: false, ports });
         }
-        if let Some(p) = mk(name, name, None) {
+        // A text page states a wire's direction and width.
+        let expect = self.ctx.ifaces.wire(md.definition.as_deref().unwrap_or(mname), name).map(|(d, w)| (d == Direction::Out, w));
+        if let Some(p) = mk(name, name, expect) {
             return Ok(Unit { display, owner: owner.clone(), decl: None, single: true, ports: vec![p] });
         }
         // Plain ports sharing a prefix (`dmem_addr`), or an interface port's members (`out.valid`).
@@ -791,8 +793,10 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                         Owner::Page => !drives,
                     };
                     if d != expected {
-                        let decl =
-                            u.decl.as_ref().map(|d| format!("{} side of interface {}", d.side.name(), d.interface)).unwrap_or_default();
+                        let decl = match &u.decl {
+                            Some(d) => format!("{} side of interface {}", d.side.name(), d.interface),
+                            None => "diagram".into(),
+                        };
                         dirs.push(format!(
                             "{} is {}, but the {decl} makes {} {}",
                             u.full(p),
@@ -821,8 +825,8 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
             for p in &u.ports {
                 if let Some((_, w)) = p.expect {
                     if w != p.width {
-                        let iface = u.decl.as_ref().map(|d| d.interface.clone()).unwrap_or_default();
-                        widths.push(format!("{} is {} bits, but interface {iface} declares {} as {w}", u.full(p), p.width, p.key));
+                        let by = u.decl.as_ref().map_or("the diagram".into(), |d| format!("interface {}", d.interface));
+                        widths.push(format!("{} is {} bits, but {by} declares {} as {w}", u.full(p), p.width, p.key));
                     }
                 }
             }

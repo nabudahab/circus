@@ -39,6 +39,7 @@ layout aid for the examples and drafts, not part of `circus check`.
 
 import base64
 import json
+import re
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -338,11 +339,27 @@ def route(style, src, dst, wps):
 # ------------------------------------------------------------ page model
 
 
+# The kind a text page's box has by the first word of its text (docs/text-pages.md).
+TEXT_KINDS = {"module": "module", "sync": "sync", "input": "port", "output": "port", "interface": "omit", "omit": "omit"}
+
+
+def read_text_kinds(cells):
+    """On a text page, gives each cell the kind its text states."""
+    words = {c.id: re.sub(r"<[^>]*>", " ", c.label).split() for c in cells if c.vertex}
+    if any("kind" in c.data for c in cells) or not any(len(w) > 1 and w[0] in ("module", "interface") for w in words.values()):
+        return
+    for c in cells:
+        kind = TEXT_KINDS.get((words.get(c.id) or [""])[0])
+        if kind:
+            c.data["kind"] = kind
+
+
 class Page:
     def __init__(self, name, model):
         self.name = name
         root = model.find("root")
         cells = [Cell(el) for el in root if el.tag in ("mxCell", "object", "UserObject")]
+        read_text_kinds(cells)
         by_id = {c.id: c for c in cells}
         root_id = next((c.id for c in cells if c.parent is None), "0")
         layers = {c.id for c in cells if c.parent == root_id}

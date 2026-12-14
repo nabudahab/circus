@@ -20,6 +20,7 @@ pub struct Manifest {
     pub design: Design,
     pub diagrams: Diagrams,
     pub interfaces: Interfaces,
+    pub run: Run,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -59,6 +60,18 @@ pub struct Interfaces {
     pub paths: Vec<String>,
 }
 
+/// What `circus run` simulates.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    /// The testbench module. Default: `tb_<top>`.
+    #[serde(default)]
+    pub bench: Option<String>,
+    /// Globs of the files only the testbench needs.
+    #[serde(default)]
+    pub sources: Vec<String>,
+}
+
 /// A define or parameter value. Written to slang as its TOML text, with
 /// strings passed through unquoted (`WIDTH = "8"` and `WIDTH = 8` agree).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -87,6 +100,8 @@ struct File {
     diagrams: Diagrams,
     #[serde(default)]
     interfaces: Interfaces,
+    #[serde(default)]
+    run: Run,
 }
 
 /// Reads and validates `circus.toml`. Unknown tables and keys are rejected
@@ -111,7 +126,14 @@ pub fn parse_manifest(path: &Path, text: &str) -> Result<Manifest, Error> {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    Ok(Manifest { path: path.to_path_buf(), root, design: file.design, diagrams: file.diagrams, interfaces: file.interfaces })
+    Ok(Manifest {
+        path: path.to_path_buf(),
+        root,
+        design: file.design,
+        diagrams: file.diagrams,
+        interfaces: file.interfaces,
+        run: file.run,
+    })
 }
 
 impl Manifest {
@@ -120,6 +142,23 @@ impl Manifest {
     /// error naming the glob.
     pub fn source_files(&self) -> Result<Vec<String>, Error> {
         expand(&self.path, &self.root, &self.design.sources, "[design] sources")
+    }
+
+    /// The files `circus run` compiles: the design, then `[run] sources`, in
+    /// the order the globs are listed. Unlike slang, Verilator needs a package
+    /// before the files that use it.
+    pub fn run_files(&self) -> Result<Vec<String>, Error> {
+        let mut out: Vec<String> = Vec::new();
+        for (globs, key) in [(&self.design.sources, "[design] sources"), (&self.run.sources, "[run] sources")] {
+            for g in globs {
+                for f in expand(&self.path, &self.root, std::slice::from_ref(g), key)? {
+                    if !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Diagram files matched by `[diagrams] paths`. A glob may match nothing.

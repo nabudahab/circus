@@ -4,3 +4,6 @@ top = "soc"
 
 [diagrams]
 paths = ["diagrams/*.drawio"]
+
+[run]
+sources = ["tb/*.sv"]

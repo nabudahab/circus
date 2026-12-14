@@ -18,3 +18,9 @@ top = "soc"
 
 [diagrams]
 paths = ["diagrams/*.drawio"]
+
+[design.defines]
+PROGRAM_HEX = '"tb/program.hex"'
+
+[run]
+sources = ["tb/*.sv"]

@@ -246,6 +246,9 @@ viewer's colour and glyphs.
 TOML files listed in `circus.toml` under `[interfaces] paths` (globs relative
 to the manifest; default none). They declare interface types and port
 bundles once for `check`, `draft` and `scaffold`. Unknown keys are rejected.
+A text page (`docs/text-pages.md`) declares the same types and bundles, and the
+direction and width of each port that is one wire. The two are joined: a type
+has one declaration across both, and a connector may use a type from either.
 
 ```toml
 [[interface]]

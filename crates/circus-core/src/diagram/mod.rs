@@ -2,18 +2,21 @@
 //! diagram intent model (`circus-diagram/2`, see `docs/contracts.md`) and
 //! applies the load-time rules of `docs/foundation.md` section 5.
 //!
-//! Meaning comes only from shape data (`kind`, `rtl`, `module`, `reason`)
-//! and page data (`module`, `level`); styles are carried for drawing only.
+//! Meaning comes from shape data (`kind`, `rtl`, `module`, `reason`) and page
+//! data (`module`, `level`), or on a text page from the text ([`text`]);
+//! styles are carried for drawing only.
 
 mod decode;
 pub mod outline;
 mod route;
 pub mod styles;
+mod text;
 pub mod xml;
 
 pub use decode::{compress, decompress};
 pub use route::{route, Rect, Term};
 
+use crate::bind::iface::Declarations;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -356,6 +359,11 @@ pub fn one_line(s: &str) -> String {
 /// path used in the model and in errors. Pages without any Circus data are
 /// skipped. Returns every load-time violation, sorted, when any is found.
 pub fn load(file: &str, text: &str) -> Result<Vec<Page>, Vec<LoadError>> {
+    load_all(file, text).map(|(pages, _)| pages)
+}
+
+/// [`load`], with the interface types, bundles and wires its text pages declare.
+pub fn load_all(file: &str, text: &str) -> Result<(Vec<Page>, Vec<Declarations>), Vec<LoadError>> {
     let err = |m: String| vec![LoadError { file: file.to_string(), page: None, cell: None, label: None, message: m }];
     let root = xml::parse(text).map_err(err)?;
     let mxfile = match root.name.as_str() {
@@ -410,6 +418,7 @@ pub fn load(file: &str, text: &str) -> Result<Vec<Page>, Vec<LoadError>> {
     };
 
     let mut pages = Vec::new();
+    let mut declared = Vec::new();
     let mut errors = Vec::new();
     let mut names = BTreeSet::new();
     for (name, id, model) in raw_pages {
@@ -424,13 +433,16 @@ pub fn load(file: &str, text: &str) -> Result<Vec<Page>, Vec<LoadError>> {
             continue;
         }
         match load_page(file, &name, &id, &model) {
-            Ok(Some(p)) => pages.push(p),
+            Ok(Some((p, d))) => {
+                pages.push(p);
+                declared.extend(d);
+            }
             Ok(None) => {}
             Err(mut e) => errors.append(&mut e),
         }
     }
     if errors.is_empty() {
-        Ok(pages)
+        Ok((pages, declared))
     } else {
         errors.sort();
         errors.dedup();
@@ -571,8 +583,9 @@ fn kinds_list(level: Level) -> String {
     level.kinds().iter().map(|k| k.name()).collect::<Vec<_>>().join(", ")
 }
 
-fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<Option<Page>, Vec<LoadError>> {
-    let cells = read_cells(model);
+fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<Option<(Page, Option<Declarations>)>, Vec<LoadError>> {
+    let mut cells = read_cells(model);
+    let declared = text::apply(file, name, &mut cells)?;
     let mut ctx = PageCtx { file, page: name, errors: Vec::new() };
     let by_id: BTreeMap<&str, &Cell> = cells.iter().map(|c| (c.id.as_str(), c)).collect();
 
@@ -892,7 +905,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
     edges.sort_by_key(|e| sort_key(&e.id));
     omissions.sort_by_key(|o| sort_key(&o.id));
     decorations.sort_by_key(|d| sort_key(&d.id));
-    Ok(Some(Page {
+    let page = Page {
         file: file.to_string(),
         page: name.to_string(),
         page_id: page_id.to_string(),
@@ -904,7 +917,8 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         edges,
         omissions,
         decorations,
-    }))
+    };
+    Ok(Some((page, declared)))
 }
 
 #[cfg(test)]

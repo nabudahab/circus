@@ -11,7 +11,7 @@ reset condition in the RTL source that went wrong.
 Circus also reports where your diagrams and your RTL disagree, and can start
 RTL from a diagram or a diagram from RTL.
 
-**Status:** early. The four commands and the view work on the two examples
+**Status:** early. The five commands and the view work on the three examples
 in `examples/`; [docs/foundation.md](docs/foundation.md) lists what is not
 implemented.
 
@@ -29,8 +29,9 @@ A system block drills down into the diagrams of the module it instantiates.
 
 ## How it works
 
-You draw diagrams in [draw.io](https://www.drawio.com) with the Circus shape
-library (`library/circus-shapes.xml`) and keep the `.drawio` files beside the
+You draw diagrams in [draw.io](https://www.drawio.com), either as plain boxes
+whose text says what they are (`module filter`, `interface stream`) or with the
+Circus shape library (`library/circus-shapes.xml`), and keep the `.drawio` files beside the
 RTL. Circus elaborates the RTL with slang and binds each block and wire to it.
 It never changes either side to make them agree: a difference is a finding.
 
@@ -38,6 +39,7 @@ It never changes either side to make them agree: a difference is a finding.
 circus draft    circus.toml --module core --level register --out diagrams/core.drawio  # a new diagram from the RTL
 circus scaffold circus.toml --diagram soc --out new_rtl/                                # new RTL files and a testbench template from a system diagram
 circus check    circus.toml                                                             # diagrams versus RTL
+circus run      circus.toml --open                                                      # simulate with Verilator and open the run
 circus view     circus.toml --wave run.vcd --out view.html                              # play and trace a run
 ```
 
@@ -45,8 +47,8 @@ Every command takes the manifest `circus.toml` first and reads paths in it
 relative to the manifest's directory. A page is named by its page name or as
 `FILE#PAGE`, with `FILE` relative to the manifest
 (`diagrams/core.drawio#datapath`). `circus check` exits 0 with no findings,
-1 with at least one finding and 2 on an input error; the other commands exit
-0 or 2. `circus --version` prints the version and `circus COMMAND --help` the
+1 with at least one finding and 2 on an input error; `circus run` exits 1 when
+the testbench ends with an error; the other commands exit 0 or 2. `circus --version` prints the version and `circus COMMAND --help` the
 options.
 
 `view.html` opens from disk with no network. It plays the waveform (VCD, FST
@@ -64,7 +66,7 @@ The versions are the ones Circus is tested with.
 | Node.js | 22 | building the view |
 | [slang](https://github.com/MikePopoloski/slang) | 12.2 | `draft`, `scaffold`, `check`, `view` (elaborates the RTL) |
 | [Icarus Verilog](https://steveicarus.github.io/iverilog/) | 12.0 | the minisoc example |
-| [Verilator](https://verilator.org), with GNU Make and a C++ compiler (g++ 13) | 5.020 or newer | the spectrum-soc example |
+| [Verilator](https://verilator.org), with GNU Make and a C++ compiler (g++ 13) | 5.020 or newer | `run`, the spectrum-soc example |
 | Git and GNU patch | 2.43, 2.7 | applying the examples' bug patches (`run.sh` uses `git apply`, the tests `patch`) |
 | Python 3 with [Playwright for Python](https://playwright.dev/python/), and Google Chrome or Playwright's Chromium (`python3 -m playwright install chromium`) | 3.13, Playwright 1.66 | `scripts/test-view.sh` and the screenshots |
 
@@ -101,7 +103,8 @@ its findings and where its trace ends;
 pipelined core with a second clock domain.
 [screenshots/](screenshots/README.md) shows the view on both.
 
-To draw your own diagrams, follow [docs/authoring.md](docs/authoring.md). To
+To start a design from plain boxes and arrows, follow
+[docs/text-pages.md](docs/text-pages.md). To draw a diagram of existing RTL, follow [docs/authoring.md](docs/authoring.md). To
 start a new design from a system diagram, follow
 [docs/scaffold.md](docs/scaffold.md).
 
@@ -133,6 +136,7 @@ exits 1 on any of them and works on drafts too. It reads geometry only;
 
 | Topic | Document |
 | --- | --- |
+| Draw a design with text only, generate it and run it | [docs/text-pages.md](docs/text-pages.md) |
 | Draw a diagram and check it | [docs/authoring.md](docs/authoring.md) |
 | Start a design from a system diagram | [docs/scaffold.md](docs/scaffold.md) |
 | Objectives, architecture, commands and plan | [docs/foundation.md](docs/foundation.md) |

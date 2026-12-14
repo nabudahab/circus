@@ -31,7 +31,9 @@ implemented until the code and tests say so.
   the RTL.
 - Diagrams are drawn in draw.io; Circus has no editor. The engine reads draw.io
   XML itself and never rewrites a diagram file. Meaning comes from shape data
-  (`kind`, `rtl`, `module`, `reason`), never from shape appearance.
+  (`kind`, `rtl`, `module`, `reason`), or on a text page from the text
+  (`docs/text-pages.md`), never from shape appearance. A page uses one or the
+  other, and text is turned into shape data before any other rule runs.
 - Both levels use the same data keys; the level decides what a binding means.
   Add a key or rule to both levels or state why it applies to one.
 - Reject unknown keys, illegal kind/level combinations and ambiguous scopes

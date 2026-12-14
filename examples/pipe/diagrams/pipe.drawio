@@ -1,0 +1,34 @@
+<mxfile>
+  <diagram id="p1" name="pipe">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="producer" value="module producer" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="60" width="160" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="filter" value="module filter&lt;br&gt;Passes even bytes" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="400" y="60" width="160" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="consumer" value="module consumer" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="760" y="60" width="160" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="total" value="output logic [15:0] total" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=10;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1080" y="90" width="200" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="stream" value="interface stream&lt;br&gt;out valid&lt;br&gt;in ready&lt;br&gt;out logic [7:0] data" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=8;" vertex="1" parent="1">
+          <mxGeometry x="40" y="260" width="200" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="e_raw" value="stream out -&gt; in" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;verticalAlign=bottom;" edge="1" parent="1" source="producer" target="filter">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_even" value="stream out -&gt; in" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;verticalAlign=bottom;" edge="1" parent="1" source="filter" target="consumer">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_total" value="" style="edgeStyle=orthogonalEdgeStyle;html=1;endArrow=block;verticalAlign=bottom;" edge="1" parent="1" source="consumer" target="total">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

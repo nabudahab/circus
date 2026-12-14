@@ -323,3 +323,104 @@ fn version_and_help_name_exit_status_and_page_keys() {
     assert!(help.contains("FILE#PAGE with FILE relative to the manifest"), "{help}");
     assert!(help.contains("not checked"), "{help}");
 }
+
+/// A text page drawn with no Edit Data: a counter streams to a checker.
+const TEXT_PAGE: &str = r#"<mxfile><diagram id="p" name="pipe"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="i" value="interface stream&lt;br&gt;out valid&lt;br&gt;in ready&lt;br&gt;out logic [7:0] data" style="html=1;" vertex="1" parent="1"><mxGeometry x="0" y="200" width="200" height="80" as="geometry"/></mxCell>
+<mxCell id="p" value="module producer" style="html=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="120" height="80" as="geometry"/></mxCell>
+<mxCell id="c" value="module consumer" style="html=1;" vertex="1" parent="1"><mxGeometry x="300" y="0" width="120" height="80" as="geometry"/></mxCell>
+<mxCell id="o" value="output logic [7:0] total" style="html=1;" vertex="1" parent="1"><mxGeometry x="600" y="20" width="160" height="40" as="geometry"/></mxCell>
+<mxCell id="e1" value="stream bytes" style="html=1;" edge="1" parent="1" source="p" target="c"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e2" value="" style="html=1;" edge="1" parent="1" source="c" target="o"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>"#;
+
+fn text_project(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("diagrams")).unwrap();
+    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"pipe\"\n").unwrap();
+    std::fs::write(dir.join("diagrams/pipe.drawio"), TEXT_PAGE).unwrap();
+    let o = circus(&dir, &["scaffold", "circus.toml", "--diagram", "pipe", "--out", "rtl"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    dir
+}
+
+/// Replaces a scaffolded module's empty body.
+fn fill_body(dir: &Path, module: &str, body: &str) {
+    let path = dir.join(format!("rtl/{module}.sv"));
+    let sv = std::fs::read_to_string(&path).unwrap();
+    assert!(sv.contains(");\n\nendmodule"), "{sv}");
+    std::fs::write(&path, sv.replace(");\n\nendmodule", &format!(");\n{body}\nendmodule"))).unwrap();
+}
+
+#[test]
+fn a_text_page_scaffolds_and_checks() {
+    let dir = text_project("text_page");
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    // The RTL drifts from the width the diagram states.
+    let path = dir.join("rtl/consumer.sv");
+    let sv = std::fs::read_to_string(&path).unwrap().replace("output logic [7:0] total", "output logic [3:0] total");
+    std::fs::write(&path, sv).unwrap();
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("u_consumer.total is 4 bits, but the diagram declares total as 8"), "{}", text(&o));
+}
+
+/// Draw, scaffold, fill in, run: the page holds the run. Needs Verilator.
+#[test]
+fn run_simulates_and_writes_the_view() {
+    let dir = text_project("run");
+    fill_body(
+        &dir,
+        "producer",
+        "  assign bytes.valid = 1'b1;\n  always_ff @(posedge clk or negedge rst_n)\n    if (!rst_n) bytes.data <= 8'd1;\n    else if (bytes.ready) bytes.data <= bytes.data + 8'd1;",
+    );
+    fill_body(
+        &dir,
+        "consumer",
+        "  assign bytes.ready = 1'b1;\n  always_ff @(posedge clk or negedge rst_n)\n    if (!rst_n) total <= 8'd0;\n    else if (bytes.valid) total <= total + bytes.data;",
+    );
+    // The page is assembled from stand-ins, so this test needs no view build.
+    let dist = dir.join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::write(dist.join("template.html"), "@@CIRCUS_BUNDLE@@\n@@CIRCUS_WAVE@@\n@@CIRCUS_WASM@@\n@@CIRCUS_GLUE@@").unwrap();
+    std::fs::write(dist.join("circus_wasm_bg.wasm"), "w").unwrap();
+    std::fs::write(dist.join("circus_wasm.js"), "g").unwrap();
+    let run = |args: &[&str]| {
+        let args = [&["run", "circus.toml"], args].concat();
+        Command::new(env!("CARGO_BIN_EXE_circus")).args(args).current_dir(&dir).env("CIRCUS_VIEW_DIST", &dist).output().unwrap()
+    };
+    let o = run(&[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let page = std::fs::read_to_string(dir.join("build/run/view.html")).unwrap();
+    assert!(page.contains("\"name\":\"tb_pipe.vcd\""), "the page embeds the run");
+
+    // A testbench that ends in $fatal still gets its page, and exit status 1.
+    let tb = dir.join("rtl/tb_pipe.sv");
+    let good = std::fs::read_to_string(&tb).unwrap();
+    std::fs::write(&tb, good.replace("    $finish;", "    $fatal(1, \"wrong\");")).unwrap();
+    std::fs::remove_file(dir.join("build/run/view.html")).unwrap();
+    let o = run(&[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(dir.join("build/run/view.html").exists());
+
+    // No waveform from this run: an error, never the last run's waveform.
+    std::fs::write(&tb, good.replace("$dumpvars(0, tb_pipe);", "").replace("$dumpfile(\"tb_pipe.vcd\");", "")).unwrap();
+    let o = run(&[]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("wrote no waveform"), "{}", text(&o));
+
+    let o = run(&["--bench", "nope"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(text(&o).contains("could not build testbench nope"), "{}", text(&o));
+}
+
+/// The shipped text-only example agrees with the RTL filled in from it.
+#[test]
+fn the_pipe_example_checks_clean() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pipe");
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("0 findings on 1 page"), "{}", text(&o));
+}
