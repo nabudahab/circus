@@ -184,6 +184,15 @@ extension) with a Circus shape library. Circus reads `.drawio` and `.drawio.svg`
 files directly and writes drafts as `.drawio` files. Circus has no editor of its
 own. How the view renders a page is **provisional** (P2).
 
+**Amended: the desktop app.** Drawing interfaces as boxes of text proved
+awkward, so the desktop app (`app/`, Tauri) has its own editor for system
+pages: boxes for modules and pins, wires that carry a signal of a set width or
+an interface. It saves a text page through the engine, so the file stays a
+`.drawio` file that `check`, `scaffold`, `run` and draw.io all read. It edits
+an interface type as a drawing of its two modports beside its SystemVerilog
+`interface`, which is the interface's only definition. Register-level pages and
+pages with shape data are still drawn in draw.io.
+
 **Why.** A diagram editor is a large product: shapes, connectors that stay glued,
 routing, alignment, undo, pages, export. draw.io provides all of it, is open
 source (Apache-2.0), and stores everything Circus needs in a documented format:

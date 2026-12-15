@@ -51,6 +51,12 @@ relative to the manifest's directory. A page is named by its page name or as
 the testbench ends with an error; the other commands exit 0 or 2. `circus --version` prints the version and `circus COMMAND --help` the
 options.
 
+The desktop app (`app/`, [app/README.md](app/README.md)) draws a system page
+as boxes and wires: click a wire to name it and set its width, or make it carry
+an interface, which you edit as a drawing or as its SystemVerilog `interface`.
+Its buttons run `scaffold`, `check` and `run`, and Run opens the run in a
+window.
+
 `view.html` opens from disk with no network. It plays the waveform (VCD, FST
 or GHW) on the diagrams; click any value to trace it back to its cause. Open
 another waveform from the page without rebuilding it.
@@ -136,6 +142,7 @@ exits 1 on any of them and works on drafts too. It reads geometry only;
 
 | Topic | Document |
 | --- | --- |
+| Draw, generate and run a design in the desktop app | [app/README.md](app/README.md) |
 | Draw a design with text only, generate it and run it | [docs/text-pages.md](docs/text-pages.md) |
 | Draw a diagram and check it | [docs/authoring.md](docs/authoring.md) |
 | Start a design from a system diagram | [docs/scaffold.md](docs/scaffold.md) |

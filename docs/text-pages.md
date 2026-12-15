@@ -68,6 +68,44 @@ Lines after the first on a `module` box are yours to describe it with.
 `logic` may be left out, `a, b` declares two signals, and `//` starts a
 comment. A range is numbers and ends at 0: parameters are not read.
 
+### SystemVerilog interfaces
+
+An interface type may live in a SystemVerilog file in `[design] sources`
+instead of an `interface` box on the page (`examples/pipe` keeps `stream` in
+`rtl/stream.sv` with no `interface` box on `diagrams/pipe.drawio`). Circus
+reads every `interface ... endinterface` in the design's sources that fits
+this subset:
+
+```systemverilog
+interface stream (input logic clk, input logic rst_n);
+  logic valid;
+  logic ready;
+  logic [7:0] data;
+  modport initiator (input clk, rst_n, output valid, input ready, output data);
+  modport target (input clk, rst_n, input valid, output ready, input data);
+endinterface
+```
+
+- Header ports: either no ports (clock `clk`, reset `rst_n`) or two inputs
+  (`input logic|wire|bit NAME`, clock first and reset second). Reset polarity
+  comes from the reset name (`_n`, `rstn` or `resetn` is active low).
+- Signals: `logic`, `wire` or `bit`, optional numeric `[msb:0]` range, one or
+  more comma-separated names per line. Role is `valid` or `ready` by name,
+  else `data`. `//` and `/* */` comments are accepted.
+- Modports: exactly two. The first modport is the initiator side (where an
+  arrow starts), and its names may be anything (`source`/`sink`,
+  `manager`/`subordinate`); `scaffold` uses them in module ports. Each modport
+  lists every signal once, with complementary directions, plus clock and reset
+  as inputs.
+- Interfaces outside this subset (parameters, procedural logic, clocking
+  blocks, arrays, other modport counts) are skipped unless a diagram names one,
+  in which case Circus reports the file and the reason it is outside the
+  subset.
+- Stating the same interface identically in a `.sv` file and on a text page or
+  TOML file is fine; stating it two ways is an error naming both places.
+  `scaffold` does not write a `.sv` file for an interface already defined in a
+  design source file.
+
 ### Arrows
 
 An arrow points the way values flow. Its text says what it carries:
@@ -82,8 +120,8 @@ An arrow points the way values flow. Its text says what it carries:
 
 An interface joins two blocks. A wire may go from one block to several.
 
-Every module gets the clock and reset. The `interface` box stands for them, so
-the page does not draw them.
+Every module gets the clock and reset. The interface carries them, so the page
+does not draw them.
 
 ## 3. Write the SystemVerilog
 

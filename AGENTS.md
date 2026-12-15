@@ -29,8 +29,13 @@ implemented until the code and tests say so.
   and output.
   Derive everything else (clocks, enables, bit ranges, drill-down links) from
   the RTL.
-- Diagrams are drawn in draw.io; Circus has no editor. The engine reads draw.io
-  XML itself and never rewrites a diagram file. Meaning comes from shape data
+- Diagrams are draw.io files. The desktop app (`app/`) edits a one-page text
+  page as boxes and wires and saves it through the engine
+  (`circus_core::diagram::sketch`); every other page is drawn in draw.io. Apart
+  from that save, the engine reads draw.io XML itself and never rewrites a
+  diagram file. An interface type has one definition: a SystemVerilog
+  `interface` in the design sources (`docs/text-pages.md`), which the app
+  reads and writes through `circus_core::bind::sv_iface`. Meaning comes from shape data
   (`kind`, `rtl`, `module`, `reason`), or on a text page from the text
   (`docs/text-pages.md`), never from shape appearance. A page uses one or the
   other, and text is turned into shape data before any other rule runs.

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The editor window: core events and windows. Circus's own commands are listed in src/main.rs.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

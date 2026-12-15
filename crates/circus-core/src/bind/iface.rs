@@ -4,10 +4,11 @@
 //! type files". A text page declares the same things ([`Declarations`]). Used by `check`, `draft` and `scaffold`.
 
 use crate::graph::Direction;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum SignalDir {
     /// Driven by the initiator.
@@ -16,7 +17,8 @@ pub enum SignalDir {
     In,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Data,
@@ -24,7 +26,8 @@ pub enum Role {
     Ready,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Initiator,
@@ -46,14 +49,40 @@ impl Side {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Active {
     Low,
     High,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// Reset active level inferred from its name: active low when it ends in
+/// `_n`, `rstn` or `resetn`, and active high otherwise.
+pub fn reset_active_from_name(name: &str) -> Active {
+    if name.ends_with("_n") || name.ends_with("resetn") || name.ends_with("rstn") {
+        Active::Low
+    } else {
+        Active::High
+    }
+}
+
+/// Signal role inferred from its name: `valid`, `ready`, else `data`.
+pub fn role_from_name(name: &str) -> Role {
+    match name {
+        "valid" => Role::Valid,
+        "ready" => Role::Ready,
+        _ => Role::Data,
+    }
+}
+
+/// Default modport names: initiator side first, target side second.
+pub fn default_modports() -> [String; 2] {
+    ["initiator".to_string(), "target".to_string()]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct IfaceSignal {
     pub name: String,
@@ -62,7 +91,8 @@ pub struct IfaceSignal {
     pub width: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceType {
     pub name: String,
@@ -73,11 +103,21 @@ pub struct InterfaceType {
     pub reset_active: Active,
     #[serde(rename = "signal")]
     pub signals: Vec<IfaceSignal>,
+    /// Modport names: `[initiator_side, target_side]`. Defaults to `["initiator", "target"]`.
+    #[serde(default = "default_modports")]
+    pub modports: [String; 2],
 }
 
 impl InterfaceType {
     pub fn signal(&self, name: &str) -> Option<&IfaceSignal> {
         self.signals.iter().find(|s| s.name == name)
+    }
+
+    pub fn modport(&self, side: Side) -> &str {
+        match side {
+            Side::Initiator => &self.modports[0],
+            Side::Target => &self.modports[1],
+        }
     }
 }
 
@@ -122,7 +162,7 @@ pub struct WireDecl {
     pub width: u32,
 }
 
-/// What one interface file or text page declares.
+/// What one interface file, SystemVerilog source or text page declares.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Declarations {
     /// The file, or `file#page`, for errors.
@@ -130,10 +170,15 @@ pub struct Declarations {
     pub interfaces: Vec<InterfaceType>,
     pub bundles: Vec<BundleDecl>,
     pub wires: Vec<WireDecl>,
+    /// True when these declarations came from a design SystemVerilog source file.
+    pub from_sv: bool,
+    /// Interfaces found in this file outside the editable subset: `(name, message)`.
+    /// Skipped unless a diagram names one.
+    pub unsupported_interfaces: Vec<(String, String)>,
 }
 
-/// Every interface type, bundle and wire from the manifest's interface files
-/// and its text pages.
+/// Every interface type, bundle and wire from the manifest's interface files,
+/// its design SystemVerilog sources and its text pages.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InterfaceSet {
     pub interfaces: BTreeMap<String, InterfaceType>,
@@ -141,6 +186,8 @@ pub struct InterfaceSet {
     pub bundles: Vec<BundleDecl>,
     /// Direction and width by module and port.
     wires: BTreeMap<(String, String), (Direction, u32)>,
+    /// Interface types already defined in the design's SystemVerilog sources.
+    pub sv_defined: BTreeSet<String>,
 }
 
 impl InterfaceSet {
@@ -156,7 +203,7 @@ impl InterfaceSet {
         let mut errors = Vec::new();
         for (path, text) in files {
             match toml::from_str::<FileDoc>(text) {
-                Ok(d) => out.push(Declarations { origin: path.into(), interfaces: d.interfaces, bundles: d.bundles, wires: vec![] }),
+                Ok(d) => out.push(Declarations { origin: path.into(), interfaces: d.interfaces, bundles: d.bundles, ..Default::default() }),
                 Err(e) => errors.push(format!("{path}: {}", e.to_string().trim_end())),
             }
         }
@@ -167,15 +214,21 @@ impl InterfaceSet {
         }
     }
 
-    /// Joins and validates declarations. Two pages may state the same bundle
-    /// or wire; stating it two ways is an error.
+    /// Joins and validates declarations. Two sources may state the same
+    /// interface, bundle or wire identically; stating it two ways is an error.
     pub fn build(all: Vec<Declarations>) -> Result<InterfaceSet, Vec<String>> {
         let mut set = InterfaceSet::default();
         let mut errors = Vec::new();
         let mut origin: BTreeMap<String, String> = BTreeMap::new();
         let mut port_origin: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut unsupported: BTreeMap<String, (String, String)> = BTreeMap::new();
         for doc in all {
             let path = doc.origin.as_str();
+            for (name, msg) in doc.unsupported_interfaces {
+                if !name.is_empty() {
+                    unsupported.entry(name).or_insert_with(|| (path.to_string(), msg));
+                }
+            }
             for t in doc.interfaces {
                 let mut names = BTreeSet::new();
                 if t.signals.is_empty() {
@@ -192,8 +245,14 @@ impl InterfaceSet {
                 if t.clock == t.reset {
                     errors.push(format!("{path}: interface {}: clock and reset have the same name", t.name));
                 }
+                if doc.from_sv {
+                    set.sv_defined.insert(t.name.clone());
+                }
+                if set.interfaces.get(&t.name) == Some(&t) {
+                    continue;
+                }
                 if let Some(prev) = origin.insert(t.name.clone(), path.to_string()) {
-                    errors.push(format!("{path}: interface {} is also declared in {prev}", t.name));
+                    errors.push(format!("{path}: interface {} is also declared differently in {prev}", t.name));
                 }
                 set.interfaces.insert(t.name.clone(), t);
             }
@@ -219,15 +278,22 @@ impl InterfaceSet {
         }
         for b in &set.bundles {
             if !set.interfaces.contains_key(&b.interface) {
-                let known: Vec<&str> = set.interfaces.keys().map(String::as_str).collect();
                 let path = port_origin.get(&(b.module.clone(), b.name.clone())).map(|p| format!("{p}: ")).unwrap_or_default();
-                errors.push(format!(
-                    "{path}bundle {}.{}: unknown interface {}; declared interfaces: {}",
-                    b.module,
-                    b.name,
-                    b.interface,
-                    if known.is_empty() { "none".to_string() } else { known.join(", ") }
-                ));
+                if let Some((file, msg)) = unsupported.get(&b.interface) {
+                    errors.push(format!(
+                        "{path}bundle {}.{}: interface {} exists in {file} but is outside the editable subset ({msg})",
+                        b.module, b.name, b.interface
+                    ));
+                } else {
+                    let known: Vec<&str> = set.interfaces.keys().map(String::as_str).collect();
+                    errors.push(format!(
+                        "{path}bundle {}.{}: unknown interface {}; declared interfaces: {}",
+                        b.module,
+                        b.name,
+                        b.interface,
+                        if known.is_empty() { "none".to_string() } else { known.join(", ") }
+                    ));
+                }
             }
         }
         set.bundles.sort_by(|a, b| (&a.module, &a.name).cmp(&(&b.module, &b.name)));
@@ -305,8 +371,11 @@ side = "target"
         let e = InterfaceSet::parse([("a.toml", "[[bundle]]\nmodule=\"m\"\nname=\"b\"\ninterface=\"nope\"\nside=\"initiator\"\n")])
             .unwrap_err();
         assert!(e[0].contains("unknown interface nope; declared interfaces: none"), "{e:?}");
-        let e = InterfaceSet::parse([("a.toml", MEM), ("b.toml", MEM)]).unwrap_err();
-        assert!(e.iter().any(|e| e.contains("interface mem is also declared in a.toml")), "{e:?}");
+        // Identical interface declarations across two files are accepted; differing ones fail.
+        assert!(InterfaceSet::parse([("a.toml", MEM), ("b.toml", MEM)]).is_ok());
+        let diff = MEM.replace("width = 32", "width = 16");
+        let e = InterfaceSet::parse([("a.toml", MEM), ("b.toml", diff.as_str())]).unwrap_err();
+        assert!(e.iter().any(|e| e.contains("interface mem is also declared differently in a.toml")), "{e:?}");
         let bad = MEM.replace("dir = \"in\", width = 1", "dir = \"inout\", width = 1");
         assert!(InterfaceSet::parse([("a.toml", bad.as_str())]).is_err());
     }

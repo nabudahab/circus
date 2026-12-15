@@ -37,7 +37,7 @@ pub fn run(args: Args) -> Result<i32, String> {
     };
     let ifaces = project.interfaces().map_err(|e| e.join("\n"))?;
     // Modules that already exist in the design keep their own source.
-    let graph = if project.has_sources()? { Some(project.graph()?) } else { None };
+    let graph = if project.has_module_sources()? { Some(project.graph()?) } else { None };
     let out = circus_core::scaffold::scaffold(page, &ifaces, graph.as_ref()).map_err(|e| e.join("\n"))?;
     let existing: Vec<String> =
         out.files.iter().map(|f| args.out.join(&f.path)).filter(|p| p.exists()).map(|p| p.display().to_string()).collect();

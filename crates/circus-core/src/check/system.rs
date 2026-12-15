@@ -729,6 +729,21 @@ fn check_page(sc: &SysCtx, pi: usize, sink: &mut Sink, cov: &mut Coverage) {
                     cov.edge_ports.insert((i.clone(), p.port.clone()));
                 }
             }
+            if let Some(decl) = &u.decl {
+                if decl.prefix.is_none() {
+                    let iface = sc.ctx.ifaces.interface_of(decl);
+                    for name in [&iface.clock, &iface.reset] {
+                        if let Owner::Inst(i, _) = &u.owner {
+                            let member = format!("{}.{name}", decl.name);
+                            cov.edge_ports.insert((i.clone(), member.clone()));
+                            cov.omitted_nets.extend(sc.nets_of(&u.owner, &member));
+                        }
+                        if sc.m.signal_width(name).is_some() {
+                            cov.omitted_nets.insert(sc.net.root(name).to_string());
+                        }
+                    }
+                }
+            }
         }
         if src.owner == Owner::Page && dst.owner == Owner::Page {
             for (a, b) in &pairs {

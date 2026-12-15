@@ -424,3 +424,85 @@ fn the_pipe_example_checks_clean() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(text(&o).contains("0 findings on 1 page"), "{}", text(&o));
 }
+
+/// A text page with no `interface` box uses an interface defined in `rtl/stream.sv`,
+/// including custom modport names; scaffold does not overwrite or generate `stream.sv`,
+/// writes `stream.source`/`stream.sink` ports, and `check` reports 0 findings.
+#[test]
+fn sv_defined_interface_scaffolds_and_checks() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sv_iface_page");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("diagrams")).unwrap();
+    std::fs::create_dir_all(dir.join("rtl")).unwrap();
+    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"pipe\"\n").unwrap();
+    const SV_STREAM: &str = "\
+`timescale 1ns/1ps
+interface stream (input logic clk, input logic rst_n);
+  logic valid;
+  logic ready;
+  logic [7:0] data;
+  modport source (input clk, rst_n, output valid, input ready, output data);
+  modport sink (input clk, rst_n, input valid, output ready, input data);
+endinterface
+";
+    std::fs::write(dir.join("rtl/stream.sv"), SV_STREAM).unwrap();
+    let page_without_iface = r#"<mxfile><diagram id="p" name="pipe"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="p" value="module producer" style="html=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="120" height="80" as="geometry"/></mxCell>
+<mxCell id="c" value="module consumer" style="html=1;" vertex="1" parent="1"><mxGeometry x="300" y="0" width="120" height="80" as="geometry"/></mxCell>
+<mxCell id="o" value="output logic [7:0] total" style="html=1;" vertex="1" parent="1"><mxGeometry x="600" y="20" width="160" height="40" as="geometry"/></mxCell>
+<mxCell id="e1" value="stream out -&gt; in" style="html=1;" edge="1" parent="1" source="p" target="c"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="e2" value="" style="html=1;" edge="1" parent="1" source="c" target="o"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>"#;
+    std::fs::write(dir.join("diagrams/pipe.drawio"), page_without_iface).unwrap();
+
+    let o = circus(&dir, &["scaffold", "circus.toml", "--diagram", "pipe", "--out", "rtl"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let out = text(&o);
+    assert!(!out.contains("rtl/stream.sv"), "scaffold must not write existing SV interface:\n{out}");
+    assert_eq!(std::fs::read_to_string(dir.join("rtl/stream.sv")).unwrap(), SV_STREAM);
+    let prod = std::fs::read_to_string(dir.join("rtl/producer.sv")).unwrap();
+    let cons = std::fs::read_to_string(dir.join("rtl/consumer.sv")).unwrap();
+    assert!(prod.contains("stream.source out"), "{prod}");
+    assert!(cons.contains("stream.sink in"), "{cons}");
+
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("0 findings on 1 page"), "{}", text(&o));
+}
+
+/// Conflicts and out-of-subset SV interfaces report clear errors naming both places.
+#[test]
+fn sv_interface_conflicts_and_out_of_subset_errors() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sv_iface_conflict");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("diagrams")).unwrap();
+    std::fs::create_dir_all(dir.join("rtl")).unwrap();
+    std::fs::write(dir.join("circus.toml"), "[design]\nsources = [\"rtl/*.sv\"]\ntop = \"pipe\"\n").unwrap();
+    // Same interface name as TEXT_PAGE (`stream`), but 16-bit data instead of 8-bit.
+    std::fs::write(
+        dir.join("rtl/stream.sv"),
+        "interface stream (input logic clk, input logic rst_n);\n  logic valid;\n  logic ready;\n  logic [15:0] data;\n  modport initiator (input clk, rst_n, output valid, input ready, output data);\n  modport target (input clk, rst_n, input valid, output ready, input data);\nendinterface\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("diagrams/pipe.drawio"), TEXT_PAGE).unwrap();
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let msg = text(&o);
+    assert!(msg.contains("diagrams/pipe.drawio#pipe") && msg.contains("rtl/stream.sv") && msg.contains("differently"), "{msg}");
+
+    // Out-of-subset SV interface named by a diagram without an interface box.
+    std::fs::write(
+        dir.join("rtl/stream.sv"),
+        "interface stream #(parameter int W = 8) (input logic clk, input logic rst_n);\n  logic [W-1:0] data;\n  modport initiator (input clk, rst_n, output data);\n  modport target (input clk, rst_n, input data);\nendinterface\n",
+    )
+    .unwrap();
+    let page_no_box = TEXT_PAGE.replace(
+        "<mxCell id=\"i\" value=\"interface stream&lt;br&gt;out valid&lt;br&gt;in ready&lt;br&gt;out logic [7:0] data\" style=\"html=1;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"0\" y=\"200\" width=\"200\" height=\"80\" as=\"geometry\"/></mxCell>",
+        "",
+    );
+    std::fs::write(dir.join("diagrams/pipe.drawio"), page_no_box).unwrap();
+    let o = circus(&dir, &["check", "circus.toml"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let msg = text(&o);
+    assert!(msg.contains("rtl/stream.sv") && msg.contains("outside the editable subset") && msg.contains("parameters"), "{msg}");
+}

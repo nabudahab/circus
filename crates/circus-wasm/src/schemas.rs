@@ -34,6 +34,7 @@ fn all() -> Vec<(&'static str, Value)> {
         ("wasm/values.schema.json", schema::<Vec<ValueOut>>("Session.values result", None)),
         ("wasm/changes.schema.json", schema::<ChangesOut>("Session.changes result", None)),
         ("wasm/trace.schema.json", schema::<trace::TraceStep>("Session.trace result: one TraceStep", None)),
+        ("circus-sketch.schema.json", schema::<diagram::sketch::Sketch>("Circus text-page sketch", None)),
     ]
 }
 

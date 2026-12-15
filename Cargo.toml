@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/circus-core", "crates/circus-elab", "crates/circus-cli", "crates/circus-wasm"]
+# The desktop app needs the system webview libraries; it builds on its own.
+exclude = ["app"]
 
 [workspace.package]
 version = "0.1.0"

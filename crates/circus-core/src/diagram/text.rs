@@ -7,7 +7,10 @@
 //! the loader's rules and everything after it are the same for both.
 
 use super::{one_line, Cell, LoadError};
-use crate::bind::iface::{Active, BundleDecl, Declarations, IfaceSignal, InterfaceType, Role, Side, SignalDir, WireDecl};
+use crate::bind::iface::{
+    default_modports, reset_active_from_name, role_from_name, Active, BundleDecl, Declarations, IfaceSignal, InterfaceType, Side,
+    SignalDir, WireDecl,
+};
 use crate::graph::Direction;
 use std::collections::BTreeMap;
 
@@ -15,12 +18,14 @@ const STARTS: &str = "module, sync, interface, input, output or omit";
 
 /// What a shape's text declares.
 #[derive(Debug, Clone, PartialEq)]
-enum Shape {
+pub(super) enum Shape {
     /// `module NAME [INSTANCE]`, or `sync NAME [INSTANCE]`.
     Instance {
         sync: bool,
         module: String,
         inst: String,
+        /// Note lines after the first line of the box.
+        description: Vec<String>,
     },
     Interface(InterfaceType),
     /// `input logic [7:0] NAME` or `output ...`.
@@ -37,18 +42,18 @@ enum Shape {
 
 /// What a connector's text says it carries.
 #[derive(Debug, Clone, PartialEq)]
-enum Carries {
+pub(super) enum Carries {
     Iface(String),
     Wire(u32),
 }
 
 /// One end of a connector.
-struct End {
+pub(super) struct End {
     /// The module the port belongs to.
-    module: String,
+    pub module: String,
     /// The instance, or none for a port of the page's module.
-    inst: Option<String>,
-    name: String,
+    pub inst: Option<String>,
+    pub name: String,
 }
 
 impl End {
@@ -69,6 +74,12 @@ pub(super) fn apply(file: &str, page: &str, cells: &mut [Cell]) -> Result<Option
     if cells.iter().any(has_data) || !cells.iter().any(declares) {
         return Ok(None);
     }
+    apply_forced(file, page, cells).map(Some)
+}
+
+/// Applies text-page rules unconditionally to `cells` (used by `apply` once
+/// detected and by `sketch::validate`).
+pub(super) fn apply_forced(file: &str, page: &str, cells: &mut [Cell]) -> Result<Declarations, Vec<LoadError>> {
     let mut errors = Vec::new();
     let mut err = |c: Option<&Cell>, message: String| {
         errors.push(LoadError {
@@ -89,6 +100,7 @@ pub(super) fn apply(file: &str, page: &str, cells: &mut [Cell]) -> Result<Option
     let mut shapes: BTreeMap<String, Shape> = BTreeMap::new();
     let mut insts: BTreeMap<String, String> = BTreeMap::new();
     let mut ports: BTreeMap<String, String> = BTreeMap::new();
+    let mut ifaces_seen: BTreeMap<String, String> = BTreeMap::new();
     for c in cells.iter().filter(|c| c.vertex && !is_edge_label(c)) {
         match shape(&c.label) {
             Ok(None) => {}
@@ -98,6 +110,9 @@ pub(super) fn apply(file: &str, page: &str, cells: &mut [Cell]) -> Result<Option
                         .insert(inst.clone(), c.id.clone())
                         .map(|_| format!("instance {inst} is drawn twice; name each one: module {module} {inst}_2")),
                     Shape::Wire { name, .. } => ports.insert(name.clone(), c.id.clone()).map(|_| format!("port {name} is drawn twice")),
+                    Shape::Interface(t) => ifaces_seen
+                        .insert(t.name.clone(), c.id.clone())
+                        .map(|_| format!("interface {} is also declared on this page", t.name)),
                     _ => None,
                 };
                 if let Some(message) = taken {
@@ -196,7 +211,7 @@ pub(super) fn apply(file: &str, page: &str, cells: &mut [Cell]) -> Result<Option
             set("rtl", rtl);
         }
         match shapes.get(&c.id) {
-            Some(Shape::Instance { sync, module, inst }) => {
+            Some(Shape::Instance { sync, module, inst, .. }) => {
                 set("kind", if *sync { "sync" } else { "module" });
                 set("module", module);
                 set("rtl", inst);
@@ -226,12 +241,12 @@ pub(super) fn apply(file: &str, page: &str, cells: &mut [Cell]) -> Result<Option
             _ => None,
         })
         .collect();
-    Ok(Some(out))
+    Ok(out)
 }
 
 /// Both ends of a connector between two blocks, what it carries, and the side
 /// each end's module is on.
-fn connector(page: &str, (a, b): (&Shape, &Shape), label: &str) -> Result<(Carries, End, End, (Side, Side)), String> {
+pub(super) fn connector(page: &str, (a, b): (&Shape, &Shape), label: &str) -> Result<(Carries, End, End, (Side, Side)), String> {
     let label = label.replace('\u{2192}', "->");
     let label = one_line(label.trim().trim_end_matches(';'));
     if let Shape::Wire { dir: Direction::Out, name, .. } = a {
@@ -298,7 +313,7 @@ fn first_word(s: &str) -> &str {
 }
 
 /// Reads a shape's text. `None` is a note: text that starts with no keyword.
-fn shape(label: &str) -> Result<Option<Shape>, String> {
+pub(super) fn shape(label: &str) -> Result<Option<Shape>, String> {
     let mut lines = label.lines().map(str::trim).filter(|l| !l.is_empty());
     let Some(first) = lines.next() else { return Ok(None) };
     let first = first.trim_end_matches(';').trim_end();
@@ -312,7 +327,8 @@ fn shape(label: &str) -> Result<Option<Shape>, String> {
                 [m, i] => (identifier(m)?, identifier(i)?),
                 _ => return Err(format!("write {word} NAME, or {word} NAME INSTANCE ({word} fifo u_rx); describe it on the next line")),
             };
-            Shape::Instance { sync: word == "sync", module, inst }
+            let description: Vec<String> = lines.map(String::from).collect();
+            Shape::Instance { sync: word == "sync", module, inst, description }
         }
         "interface" => {
             let [name] = words.as_slice() else {
@@ -340,7 +356,14 @@ fn shape(label: &str) -> Result<Option<Shape>, String> {
 
 /// The lines of an `interface` box: `clock clk`, `reset rst_n`, and signals.
 fn interface<'a>(name: String, lines: impl Iterator<Item = &'a str>) -> Result<InterfaceType, String> {
-    let mut t = InterfaceType { name, clock: "clk".into(), reset: "rst_n".into(), reset_active: Active::Low, signals: Vec::new() };
+    let mut t = InterfaceType {
+        name,
+        clock: "clk".into(),
+        reset: "rst_n".into(),
+        reset_active: Active::Low,
+        signals: Vec::new(),
+        modports: default_modports(),
+    };
     for line in lines {
         let line = line.split("//").next().unwrap_or_default().trim().trim_end_matches([';', ',']).trim_end();
         if line.is_empty() {
@@ -352,23 +375,14 @@ fn interface<'a>(name: String, lines: impl Iterator<Item = &'a str>) -> Result<I
             "clock" => t.clock = identifier(rest)?,
             "reset" => {
                 t.reset = identifier(rest)?;
-                // The usual name of an active-low reset ends in n.
-                t.reset_active = if t.reset.ends_with("_n") || t.reset.ends_with("resetn") || t.reset.ends_with("rstn") {
-                    Active::Low
-                } else {
-                    Active::High
-                };
+                t.reset_active = reset_active_from_name(&t.reset);
             }
             "out" | "in" | "output" | "input" => {
                 let dir = if word.starts_with("out") { SignalDir::Out } else { SignalDir::In };
                 let (width, names) = width(rest.strip_prefix("logic").filter(|r| !r.starts_with(is_name)).unwrap_or(rest).trim())?;
                 for n in names.split(',') {
                     let name = identifier(n.trim())?;
-                    let role = match name.as_str() {
-                        "valid" => Role::Valid,
-                        "ready" => Role::Ready,
-                        _ => Role::Data,
-                    };
+                    let role = role_from_name(&name);
                     t.signals.push(IfaceSignal { name, role, dir, width });
                 }
             }

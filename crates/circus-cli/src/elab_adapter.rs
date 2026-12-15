@@ -6,6 +6,7 @@
 //! globs relative to the manifest's directory.
 
 use circus_core::bind::iface::{Declarations, InterfaceSet};
+use circus_core::bind::sv_iface;
 use circus_core::diagram::{self, Page};
 use circus_core::graph::ImplGraph;
 use std::path::{Path, PathBuf};
@@ -39,10 +40,17 @@ impl Project {
         &self.manifest.design.top
     }
 
-    /// True when `[design] sources` matches at least one file. `scaffold`
-    /// starts a new design without elaborating when it matches none.
-    pub fn has_sources(&self) -> Result<bool, String> {
-        Ok(!self.expand(&self.manifest.design.sources)?.is_empty())
+    /// True when `[design] sources` matches at least one file that declares a
+    /// `module`. `scaffold` starts a new design without elaborating when the
+    /// sources hold no modules yet (for example, only interface files).
+    pub fn has_module_sources(&self) -> Result<bool, String> {
+        for (rel, path) in self.expand(&self.manifest.design.sources)? {
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{rel}: {e}"))?;
+            if sv_iface::has_modules(&text) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn expand(&self, globs: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
@@ -148,7 +156,7 @@ impl Project {
     }
 
     /// Every interface type and port bundle: those of the interface type
-    /// files, and those the text pages declare.
+    /// files, the design's SystemVerilog sources, and the text pages.
     pub fn interfaces(&self) -> Result<InterfaceSet, Vec<String>> {
         let files = self.expand(&self.manifest.interfaces.paths).map_err(|e| vec![e])?;
         let mut texts = Vec::new();
@@ -157,6 +165,22 @@ impl Project {
             texts.push((rel, text));
         }
         let mut all = InterfaceSet::read(texts.iter().map(|(p, t)| (p.as_str(), t.as_str())))?;
+        let sv_files = self.expand(&self.manifest.design.sources).map_err(|e| vec![e])?;
+        for (rel, path) in sv_files {
+            let text = std::fs::read_to_string(&path).map_err(|e| vec![format!("{rel}: {e}")])?;
+            let found = sv_iface::read(&text);
+            if found.is_empty() {
+                continue;
+            }
+            let mut decl = Declarations { origin: rel, from_sv: true, ..Default::default() };
+            for item in found {
+                match item {
+                    Ok(sv) => decl.interfaces.push(sv.iface),
+                    Err(err) => decl.unsupported_interfaces.push((err.name, err.message)),
+                }
+            }
+            all.push(decl);
+        }
         all.extend(self.load_diagrams()?.1);
         InterfaceSet::build(all)
     }

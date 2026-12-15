@@ -9,6 +9,7 @@
 mod decode;
 pub mod outline;
 mod route;
+pub mod sketch;
 pub mod styles;
 mod text;
 pub mod xml;
@@ -362,8 +363,9 @@ pub fn load(file: &str, text: &str) -> Result<Vec<Page>, Vec<LoadError>> {
     load_all(file, text).map(|(pages, _)| pages)
 }
 
-/// [`load`], with the interface types, bundles and wires its text pages declare.
-pub fn load_all(file: &str, text: &str) -> Result<(Vec<Page>, Vec<Declarations>), Vec<LoadError>> {
+/// Parses a `.drawio` or `.drawio.svg` document into `(name, id, mxGraphModel)`
+/// entries, decompressing compressed pages as needed.
+fn parse_raw_pages(file: &str, text: &str) -> Result<Vec<(String, String, Element)>, Vec<LoadError>> {
     let err = |m: String| vec![LoadError { file: file.to_string(), page: None, cell: None, label: None, message: m }];
     let root = xml::parse(text).map_err(err)?;
     let mxfile = match root.name.as_str() {
@@ -377,7 +379,7 @@ pub fn load_all(file: &str, text: &str) -> Result<(Vec<Page>, Vec<Declarations>)
         }
         _ => root,
     };
-    let raw_pages: Vec<(String, String, Element)> = match mxfile.name.as_str() {
+    match mxfile.name.as_str() {
         "mxfile" => {
             let mut v = Vec::new();
             for (i, d) in mxfile.children.iter().filter(|c| c.name == "diagram").enumerate() {
@@ -406,16 +408,21 @@ pub fn load_all(file: &str, text: &str) -> Result<(Vec<Page>, Vec<Declarations>)
                 }
                 v.push((name, id, model));
             }
-            v
+            Ok(v)
         }
         "mxGraphModel" => {
             if mxfile.child("root").is_none() {
                 return Err(err("<mxGraphModel> has no <root>; save the file again in draw.io".into()));
             }
-            vec![("Page-1".to_string(), "Page-1".to_string(), mxfile.clone())]
+            Ok(vec![("Page-1".to_string(), "Page-1".to_string(), mxfile.clone())])
         }
-        other => return Err(err(format!("not a draw.io file: root element is <{other}>, expected <mxfile>"))),
-    };
+        other => Err(err(format!("not a draw.io file: root element is <{other}>, expected <mxfile>"))),
+    }
+}
+
+/// [`load`], with the interface types, bundles and wires its text pages declare.
+pub fn load_all(file: &str, text: &str) -> Result<(Vec<Page>, Vec<Declarations>), Vec<LoadError>> {
+    let raw_pages = parse_raw_pages(file, text)?;
 
     let mut pages = Vec::new();
     let mut declared = Vec::new();
@@ -583,9 +590,40 @@ fn kinds_list(level: Level) -> String {
     level.kinds().iter().map(|k| k.name()).collect::<Vec<_>>().join(", ")
 }
 
+fn cell_origin(id: &str, by_id: &BTreeMap<&str, &Cell>, depth: usize) -> [f64; 2] {
+    match by_id.get(id) {
+        Some(c) if c.vertex && !c.geo.relative && depth < 64 => {
+            let o = c.parent.as_deref().map(|p| cell_origin(p, by_id, depth + 1)).unwrap_or([0.0, 0.0]);
+            [o[0] + c.geo.x, o[1] + c.geo.y]
+        }
+        _ => [0.0, 0.0],
+    }
+}
+
+fn abs_rects(cells: &[Cell], by_id: &BTreeMap<&str, &Cell>) -> BTreeMap<String, Rect> {
+    let mut abs: BTreeMap<String, Rect> = BTreeMap::new();
+    for c in cells {
+        if c.vertex && !c.geo.relative {
+            let o = cell_origin(&c.id, by_id, 0);
+            abs.insert(c.id.clone(), Rect { x: o[0], y: o[1], w: c.geo.w, h: c.geo.h });
+        }
+    }
+    abs
+}
+
 fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<Option<(Page, Option<Declarations>)>, Vec<LoadError>> {
+    load_page_with(file, name, page_id, model, false)
+}
+
+fn load_page_with(
+    file: &str,
+    name: &str,
+    page_id: &str,
+    model: &Element,
+    force_text: bool,
+) -> Result<Option<(Page, Option<Declarations>)>, Vec<LoadError>> {
     let mut cells = read_cells(model);
-    let declared = text::apply(file, name, &mut cells)?;
+    let declared = if force_text { Some(text::apply_forced(file, name, &mut cells)?) } else { text::apply(file, name, &mut cells)? };
     let mut ctx = PageCtx { file, page: name, errors: Vec::new() };
     let by_id: BTreeMap<&str, &Cell> = cells.iter().map(|c| (c.id.as_str(), c)).collect();
 
@@ -640,22 +678,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
     }
 
     // Absolute positions: vertices inside groups or containers are relative to their parent.
-    let mut abs: BTreeMap<String, Rect> = BTreeMap::new();
-    fn origin(id: &str, by_id: &BTreeMap<&str, &Cell>, depth: usize) -> [f64; 2] {
-        match by_id.get(id) {
-            Some(c) if c.vertex && !c.geo.relative && depth < 64 => {
-                let o = c.parent.as_deref().map(|p| origin(p, by_id, depth + 1)).unwrap_or([0.0, 0.0]);
-                [o[0] + c.geo.x, o[1] + c.geo.y]
-            }
-            _ => [0.0, 0.0],
-        }
-    }
-    for c in &cells {
-        if c.vertex && !c.geo.relative {
-            let o = origin(&c.id, &by_id, 0);
-            abs.insert(c.id.clone(), Rect { x: o[0], y: o[1], w: c.geo.w, h: c.geo.h });
-        }
-    }
+    let abs = abs_rects(&cells, &by_id);
 
     let mut blocks = Vec::new();
     let mut omissions = Vec::new();
@@ -798,7 +821,7 @@ fn load_page(file: &str, name: &str, page_id: &str, model: &Element) -> Result<O
         let src_block = src.is_some_and(|s| block_ids.contains(s));
         let dst_block = dst.is_some_and(|s| block_ids.contains(s));
         // Waypoints are relative to the edge's parent.
-        let o = c.parent.as_deref().map(|p| origin(p, &by_id, 0)).unwrap_or([0.0, 0.0]);
+        let o = c.parent.as_deref().map(|p| cell_origin(p, &by_id, 0)).unwrap_or([0.0, 0.0]);
         let shift = |p: [f64; 2]| [p[0] + o[0], p[1] + o[1]];
         let term = |glued: Option<&str>, free: Option<[f64; 2]>| match glued.and_then(|g| abs.get(g)) {
             Some(r) => Some(Term::Shape(*r)),

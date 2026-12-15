@@ -6,11 +6,11 @@ Rust types for these live in `crates/circus-core/src/` and are the source of
 truth; this file describes them for readers and reviewers.
 
 JSON Schemas (draft 2020-12) generated from those types are committed under
-`schemas/`: `circus-impl-graph`, `circus-diagram`, `circus-check` and
-`circus-view`, and one per WebAssembly API result in `schemas/wasm/`. Each
-describes the document as Circus writes it. `cargo test -p circus-wasm
-schemas` fails when a committed schema differs from the types; after a
-contract change, rewrite them with
+`schemas/`: `circus-impl-graph`, `circus-diagram`, `circus-check`,
+`circus-view`, `circus-sketch`, and one per WebAssembly API result in
+`schemas/wasm/`. Each describes the document as Circus writes it. `cargo test
+-p circus-wasm schemas` fails when a committed schema differs from the types;
+after a contract change, rewrite them with
 
 ```sh
 CIRCUS_WRITE_SCHEMAS=1 cargo test -p circus-wasm schemas
@@ -247,8 +247,13 @@ TOML files listed in `circus.toml` under `[interfaces] paths` (globs relative
 to the manifest; default none). They declare interface types and port
 bundles once for `check`, `draft` and `scaffold`. Unknown keys are rejected.
 A text page (`docs/text-pages.md`) declares the same types and bundles, and the
-direction and width of each port that is one wire. The two are joined: a type
-has one declaration across both, and a connector may use a type from either.
+direction and width of each port that is one wire. SystemVerilog `interface`
+declarations in `[design] sources` that fit the editable subset
+(`docs/text-pages.md`, "SystemVerilog interfaces") declare interface types too;
+an interface outside that subset is skipped unless a diagram names it. All
+sources are joined: stating the same interface identically in two places is
+fine, stating it differently is an error naming both, and a connector may use
+a type from any of them.
 
 ```toml
 [[interface]]
@@ -256,6 +261,7 @@ name = "mem"             # interface type name; scaffold writes `interface mem`
 clock = "clk"            # clock role: an input on both sides
 reset = "rst_n"          # reset role: an input on both sides
 reset_active = "low"     # low | high
+modports = ["initiator", "target"]  # optional; default ["initiator", "target"]
 signal = [
   { name = "valid", role = "valid", dir = "out", width = 1 },
   { name = "ready", role = "ready", dir = "in",  width = 1 },
@@ -587,3 +593,74 @@ view names those ports when it opens the waveform. Otherwise `scope` is
   (`soc.u_alu.datapath.stages`); the longest instance name that matches a
   prefix is the instance. A one-element unpacked array recorded as its
   element (`stages[0]`) is read as the signal itself.
+
+## Sketch
+
+The structured model of a text page (`circus_core::diagram::sketch`, JSON
+Schema `schemas/circus-sketch.schema.json`), used to read and write draw.io
+text pages without duplicating the text-page grammar.
+
+```json
+{
+  "page": "pipe",
+  "blocks": [
+    {
+      "id": "producer",
+      "kind": "module",
+      "module": "producer",
+      "instance": "u_producer",
+      "geom": { "x": 40.0, "y": 60.0, "w": 160.0, "h": 100.0 },
+      "description": []
+    },
+    {
+      "id": "filter",
+      "kind": "module",
+      "module": "filter",
+      "instance": "u_filter",
+      "geom": { "x": 400.0, "y": 60.0, "w": 160.0, "h": 100.0 },
+      "description": ["Passes even bytes"]
+    },
+    {
+      "id": "total",
+      "kind": "output",
+      "name": "total",
+      "width": 16,
+      "geom": { "x": 1080.0, "y": 90.0, "w": 200.0, "h": 40.0 },
+      "description": []
+    }
+  ],
+  "wires": [
+    {
+      "id": "e_raw",
+      "source": "producer",
+      "target": "filter",
+      "carries": { "type": "interface", "interface": "stream", "from": "out", "to": "in" },
+      "points": []
+    },
+    {
+      "id": "e_total",
+      "source": "consumer",
+      "target": "total",
+      "carries": { "type": "pin", "port": null },
+      "points": []
+    }
+  ],
+  "notes": []
+}
+```
+
+- `blocks[]` flattens `BlockKind` (tagged by `kind`):
+  - `module` and `sync`: `{ "kind": "module"|"sync", "module": "...", "instance": "..." }`.
+    `instance` is always explicit in the model and written short when it equals
+    `u_<module>`. `description` holds note lines after the first line of the box.
+  - `input` and `output`: `{ "kind": "input"|"output", "name": "...", "width": 8 }`.
+  - `omit`: `{ "kind": "omit", "names": ["u_dbg"], "reason": "..." }`.
+  - `interface`: `{ "kind": "interface", "iface": <InterfaceType> }` (legacy
+    `interface` box on a text page).
+- `wires[].carries` (tagged by `type`):
+  - `interface`: `{ "type": "interface", "interface": "stream", "from": "out", "to": "in" }`.
+  - `signal`: `{ "type": "signal", "width": 8, "from": "a", "to": "b" }`.
+  - `pin`: `{ "type": "pin", "port": null|"done" }` on connectors to or from an
+    `input` or `output` box.
+- `notes[]`: `{ "id": "...", "text": "...", "geom": { "x", "y", "w", "h" } }`
+  for plain text boxes that start with no keyword.

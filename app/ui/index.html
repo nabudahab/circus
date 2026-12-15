@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Circus</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="22" height="22">
+      <span>Circus</span>
+    </div>
+    <div class="where">
+      <button id="open" class="ghost" title="Open a project folder (Ctrl+O)">Open…</button>
+      <button id="new" class="ghost" title="Start a project in an empty folder">New…</button>
+      <span class="sep"></span>
+      <select id="page" title="Diagram page" disabled></select>
+      <span id="dirty" class="dirty" hidden title="Unsaved changes"></span>
+    </div>
+    <div class="actions">
+      <button id="save" title="Save the drawing (Ctrl+S)" disabled>Save</button>
+      <button id="scaffold" title="Start the SystemVerilog of a new design from this drawing: interfaces, module skeletons, the top module and a testbench" disabled>Generate RTL</button>
+      <button id="check" title="Compare the drawing with the RTL" disabled>Check</button>
+      <button id="run" class="primary" title="Simulate with Verilator and open the run" disabled>
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M2.5 1.5v9l8-4.5z" fill="currentColor"/></svg>
+        Run
+      </button>
+      <button id="theme" class="ghost icon" title="Light or dark">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13z" fill="currentColor"/><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <aside class="side" id="side">
+    <section>
+      <h2>Add</h2>
+      <div class="palette">
+        <button data-add="module" draggable="true"><span class="glyph g-module"></span>Module</button>
+        <button data-add="sync" draggable="true"><span class="glyph g-sync"></span>Registered</button>
+        <button data-add="input" draggable="true"><span class="glyph g-in"></span>Input</button>
+        <button data-add="output" draggable="true"><span class="glyph g-out"></span>Output</button>
+        <button data-add="note" draggable="true"><span class="glyph g-note"></span>Note</button>
+      </div>
+      <p class="hint">Drag from a block's <b>●</b> handle onto another block to wire them.</p>
+    </section>
+    <section>
+      <h2>Interfaces <button id="new-iface" class="mini" title="Define a new interface">+ New</button></h2>
+      <ul id="ifaces" class="list"></ul>
+    </section>
+  </aside>
+
+  <main class="stage" id="stage">
+    <svg id="canvas" tabindex="0" aria-label="Diagram">
+      <defs>
+        <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="1" class="dot"/>
+        </pattern>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 1 L9 5 L0 9 z" class="arrowhead"/>
+        </marker>
+      </defs>
+      <rect class="grid" x="-100000" y="-100000" width="200000" height="200000" fill="url(#dots)"/>
+      <g id="world"></g>
+    </svg>
+    <div class="zoom">
+      <button id="zoom-out" class="ghost icon" title="Zoom out (−)">−</button>
+      <button id="zoom-fit" class="ghost" title="Fit the drawing (F)">Fit</button>
+      <button id="zoom-in" class="ghost icon" title="Zoom in (+)">+</button>
+    </div>
+    <div id="empty" class="empty" hidden>
+      <h1>Draw a design, then run it.</h1>
+      <p>Open a project folder with a <code>circus.toml</code>, or start a new one.</p>
+      <div><button id="empty-open" class="primary">Open project…</button> <button id="empty-new">New project…</button></div>
+    </div>
+  </main>
+
+  <aside class="inspector" id="inspector"></aside>
+
+  <footer class="dock">
+    <nav>
+      <button data-tab="problems" class="on">Problems <span id="nprob" class="count">0</span></button>
+      <button data-tab="output">Output</button>
+      <span id="status" class="status"></span>
+    </nav>
+    <div id="tab-problems" class="tab"><ul id="problems" class="problems"></ul></div>
+    <div id="tab-output" class="tab" hidden><pre id="output"></pre></div>
+  </footer>
+
+  <div id="sheet" class="sheet" hidden></div>
+  <div id="prompt" class="sheet" hidden></div>
+</body>
+</html>
