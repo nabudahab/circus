@@ -1,3 +1,0 @@
-top = "address_decoder"
-sources = ["rtl/address_decoder.sv"]
-testbench = "tb/address_decoder_tb.sv"

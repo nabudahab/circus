@@ -1,9 +1,13 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="64" height="64" alt="Circus icon">
 
 # Circus
 
 Circus is a native **C++20 + Qt6** desktop application for designing, checking,
 and debugging SystemVerilog RTL as interactive functional block diagrams.
+
+![Circus live demo: cycle-by-cycle PWM debugging, visual FSM state replay with SystemVerilog-2012 codegen, 3-Block HDL view, and an RV32I core datapath](assets/circus-demo.gif)
+
+## Features
 
 - **Visual FSM generator & live state replay:** Draw states and drag-connect
   transitions directly on the canvas, edit conditions inline, inspect the
@@ -36,11 +40,14 @@ and debugging SystemVerilog RTL as interactive functional block diagrams.
   editor from the toolbar, context menu, Inspector, or by double-clicking an
   inline `always_comb`/`always_ff` block.
 
-## Prerequisites
+## Prerequisites & Supported Platforms
+
+Circus targets **Linux** (tested on Ubuntu/Debian and WSL2; native Windows is
+not currently supported because the `slang` subprocess runner uses POSIX APIs).
 
 - C++20 compiler (`g++` 12+ or `clang++`) and CMake 3.20+
 - Qt 6 Widgets (`sudo apt install -y qt6-base-dev qt6-base-dev-tools` on Ubuntu/Debian)
-- [slang](https://github.com/MikePopoloski/slang) on `PATH` (SystemVerilog elaboration)
+- [slang](https://github.com/MikePopoloski/slang/releases) on `PATH` (SystemVerilog elaboration — prebuilt Linux binaries are available on the releases page)
 - [Verilator](https://verilator.org) 5+ on `PATH` (simulation & VCD generation)
 
 ## Build, Test, and Run
@@ -59,11 +66,25 @@ Launch the desktop app with the starter PWM controller example (4 blocks + visua
 ./circus/build/circus examples/pwm-controller/pwm_top.circus.json
 ```
 
-Then press **`Ctrl+R`** to simulate with Verilator and step through cycles (or double-click `u_fsm` to open the visual FSM editor). See [examples/pwm-controller/README.md](examples/pwm-controller/README.md) for the 2-minute debugging walkthrough, or try the full RV32I core in [examples/prism-singlecycle/README.md](examples/prism-singlecycle/README.md).
+Then press **`Ctrl+R`** to simulate with Verilator and step through cycles (or double-click `u_fsm` to open the visual FSM editor).
 
-![Live PWM controller block diagram showing the broken period divider](assets/pwm-block-live.png)
+## Examples
 
-![Visual FSM editor highlighting the active state and transition at cycle 19](assets/pwm-fsm-live.png)
+| Example | What it shows |
+| --- | --- |
+| [`examples/pwm-controller`](examples/pwm-controller/README.md) | 2-minute debugging walkthrough: 4-block PWM controller, visual FSM + live state replay, and an intentional period-divider logic bug |
+| [`examples/prism-singlecycle`](examples/prism-singlecycle/README.md) | Full RV32I + Zicsr + Zifencei single-cycle processor core with nested module drill-down (`core_tile` → `datapath`) |
+| [`examples/pipe`](examples/pipe/README.md) | Minimal 3-stage `interface`-connected streaming pipeline (`producer` → `filter` → `consumer`) used by `circus_core_tests` |
+
+## Screenshots
+
+![Live PWM controller block diagram showing 0 RTL mismatches and the broken period divider at cycle 19](assets/pwm-block-live.png)
+
+![Visual FSM editor highlighting the active state and transition beside generated SystemVerilog-2012](assets/pwm-fsm-live.png)
 
 See [circus/README.md](circus/README.md) for the complete architecture
 map, keyboard/mouse controls, and feature walkthrough.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

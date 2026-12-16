@@ -1349,10 +1349,6 @@
       "width": 3
     },
     {
-      "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/tb/core_tile_tb_cache_faults.svh",
-        "line": 137
-      },
       "name": "lost_line_t",
       "values": [
         {

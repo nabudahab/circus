@@ -1,4 +1,0 @@
-top = "register_file"
-sources = ["rtl/register_file_if.vh", "rtl/register_file.sv"]
-include_dirs = ["rtl", "tb"]
-testbench = "tb/register_file_tb.sv"

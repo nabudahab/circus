@@ -1,17 +1,24 @@
-# pipe: a design drawn with text only
+# Pipe (`examples/pipe`)
 
-Three modules pass a byte stream: `producer` counts, `filter` drops odd bytes
-and `consumer` adds up the rest. `diagrams/pipe.drawio` holds no shape data;
-`circus scaffold` wrote `rtl/` from its text, and the module bodies and the
-testbench's check were then filled in. [docs/text-pages.md](../../docs/text-pages.md)
-walks through it.
+A small 3-stage SystemVerilog streaming pipeline (`producer` → `filter` → `consumer`) using a SystemVerilog `interface` (`stream`) and a self-contained Verilator testbench (`rtl/tb_pipe.sv`).
 
-```sh
-cd examples/pipe
-circus check circus.toml        # 0 findings on 1 page
-circus run circus.toml --open   # simulates tb_pipe and opens the run
-```
+`producer` emits sequential bytes, `filter` drops odd bytes, and `consumer` accumulates the even bytes. This example is also used as an end-to-end fixture by `circus_core_tests` to verify `slang` RTL import, `MismatchChecker` rules, and Verilator VCD simulation.
 
-To see a failure, change `!in.data[0]` to `in.data[0]` in `rtl/filter.sv` and
-run again. The testbench stops at an odd total, `circus run` exits 1, and the
-page shows the wrong `total` to trace back.
+## Open in Circus
+
+Import the RTL folder directly from Circus:
+
+1. Launch `./circus/build/circus`.
+2. Choose **RTL › Import from RTL Folder...** and select `examples/pipe/rtl`.
+3. Press **`Ctrl+R`** to simulate `rtl/tb_pipe.sv` with Verilator and step through cycles on the canvas.
+
+## Files
+
+| Path | Role |
+| --- | --- |
+| `rtl/stream.sv` | `stream` interface with `valid`, `ready`, and `data[7:0]` (`src`/`dst` modports) |
+| `rtl/producer.sv` | Byte counter source driving `stream.src` |
+| `rtl/filter.sv` | Drops odd bytes between `in` (`stream.dst`) and `out` (`stream.src`) |
+| `rtl/consumer.sv` | Accumulates incoming bytes into `total` |
+| `rtl/pipe.sv` | Structural top module wiring `producer`, `filter`, and `consumer` |
+| `rtl/tb_pipe.sv` | Verilator testbench dumping a `.vcd` waveform |

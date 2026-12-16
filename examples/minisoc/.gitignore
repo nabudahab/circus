@@ -1,5 +1,0 @@
-build/
-*.vcd
-*.vvp
-sim.log
-view.html
