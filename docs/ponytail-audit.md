@@ -8,11 +8,13 @@
 
 ## Executive Summary
 
-The C++20 + Qt6 rewrite (`circus-qt/`) is clean, fast to build (~27 MB build directory), and passes both test suites (`circus_core_tests` and `circus_ui_tests`) with zero compiler warnings. The biggest real risks are:
-1. **Process-lifecycle & safety bugs** in `VerilatorSim.cpp` (allocating on the heap after `fork()` in a multithreaded Qt app, and an un-cancellable simulation that freezes app exit).
-2. **Filename path traversal** in `RtlGenerator.cpp` when generating SV files from an untrusted `.circus.json`.
-3. **Memory blow-up on real-world VCDs** in `VcdWaveform.cpp` (double-buffering the whole file + per-change heap strings).
-4. **Stale Rust/Tauri/draw.io docs and files** left over at the repo root (`AGENTS.md`, `docs/`, `examples/*/diagrams/*.drawio`) that now contradict the actual C++/Qt6 codebase.
+The C++20 + Qt6 rewrite (`circus-qt/`) is clean, fast to build (~27 MB build directory), and passes both test suites (`circus_core_tests` and `circus_ui_tests`) with zero compiler warnings.
+
+### Resolution Status
+- **P0 (#1–#4) & P1 (#5–#6):** Resolved in `1da36bc` (blindly reviewed and verified).
+- **P2 (#7–#8) & P3 (#9–#11):** Resolved in `1da36bc` (`SvgShapeLoader`) and `df2a132` (`VcdWaveform`, `SlangFrontend`, `BlockItem` port caching).
+- **P4 (#12–#15):** Resolved in `e91b420` (added tests for all `MismatchChecker` rules, RTL path safety, Verilator cancel/missing-binary, VCD aliases/72-bit/out-of-order, `SvgShapeLoader`, and Net Tunnels/grouping/pinning).
+- **P5 (Docs & Legacy Cleanup):** Resolved in this commit (`AGENTS.md` updated for C++20 + Qt6; stale Rust/Tauri/draw.io docs and `.drawio`/`circus.toml` files removed). Splitting the 4 large UI files (`MainWindow.cpp`, `DiagramScene.cpp`, `InspectorPanel.cpp`, `DiagramItems.cpp`) is deferred to a dedicated refactor PR.
 
 ---
 
