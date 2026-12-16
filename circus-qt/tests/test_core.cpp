@@ -25,6 +25,8 @@
 #include "core/VcdWaveform.hpp"
 #include "core/VerilatorSim.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -656,6 +658,225 @@ void testTestbenchFinder(const fs::path& tmpRoot) {
     pass("TestbenchFinder: top-level and internal SV/C++ testbenches discovered deterministically");
 }
 
+void testMismatchCheckerAllRules() {
+    // Build a synthetic RtlDesign with one top module, one interface, one
+    // submodule instance, and two top ports so we can deterministically trigger
+    // all remaining finding codes: module-type-mismatch, port-dir-mismatch,
+    // interface-mismatch, and extra-top-port.
+    RtlDesign rtl;
+    rtl.topModule = "top";
+
+    auto makePort = [](const std::string& name, PortDir dir, int width,
+                       bool isIface = false, const std::string& iface = "",
+                       const std::string& modport = "") {
+        RtlPort p;
+        p.name = name;
+        p.dir = dir;
+        p.width = width;
+        p.isInterface = isIface;
+        p.interfaceName = iface;
+        p.modportName = modport;
+        return p;
+    };
+    auto makeConn = [](const std::string& portName, const std::string& netName,
+                       PortDir dir, int width, bool isIface = false,
+                       const std::string& iface = "", const std::string& modport = "") {
+        RtlConnection c;
+        c.portName = portName;
+        c.netName = netName;
+        c.dir = dir;
+        c.width = width;
+        c.isInterface = isIface;
+        c.interfaceName = iface;
+        c.modportName = modport;
+        return c;
+    };
+
+    RtlModule sub;
+    sub.name = "worker";
+    sub.ports.push_back(makePort("in_a", PortDir::Input, 8));
+    sub.ports.push_back(makePort("bus", PortDir::Inout, 1, true, "stream_if", "target"));
+
+    RtlModule top;
+    top.name = "top";
+    top.ports.push_back(makePort("clk", PortDir::Input, 1));
+    top.ports.push_back(makePort("din", PortDir::Input, 8));
+    top.ports.push_back(makePort("dout", PortDir::Output, 8));
+
+    RtlInstance inst;
+    inst.instanceName = "u_work";
+    inst.moduleName = "worker";
+    inst.connections.push_back(makeConn("in_a", "din", PortDir::Input, 8));
+    inst.connections.push_back(makeConn("bus", "u_bus", PortDir::Inout, 1, true, "stream_if", "target"));
+    top.instances.push_back(inst);
+
+    rtl.modules.push_back(top);
+    rtl.modules.push_back(sub);
+
+    const Diagram clean = diagramFromRtl(rtl);
+    check(checkDiagramAgainstRtl(clean, rtl).empty(),
+          "clean diagramFromRtl should produce zero findings");
+
+    auto hasCode = [](const std::vector<Finding>& findings, const std::string& code) {
+        for (const auto& f : findings) {
+            if (f.code == code) return true;
+        }
+        return false;
+    };
+
+    // 1. module-type-mismatch
+    {
+        Diagram mutated = clean;
+        for (auto& b : mutated.blocks) {
+            if (b.instanceName == "u_work") b.moduleName = "wrong_worker";
+        }
+        const auto findings = checkDiagramAgainstRtl(mutated, rtl);
+        check(hasCode(findings, "module-type-mismatch"),
+              "expected module-type-mismatch when block moduleName differs from RTL");
+    }
+
+    // 2. port-dir-mismatch (flip din from InputPin to OutputPin)
+    {
+        Diagram mutated = clean;
+        for (auto& b : mutated.blocks) {
+            if (b.instanceName == "din") b.kind = BlockKind::OutputPin;
+        }
+        const auto findings = checkDiagramAgainstRtl(mutated, rtl);
+        check(hasCode(findings, "port-dir-mismatch"),
+              "expected port-dir-mismatch when pin direction flips");
+    }
+
+    // 3. extra-top-port (remove dout pin from diagram)
+    {
+        Diagram mutated = clean;
+        mutated.blocks.erase(
+            std::remove_if(mutated.blocks.begin(), mutated.blocks.end(),
+                           [](const DiagramBlock& b) { return b.instanceName == "dout"; }),
+            mutated.blocks.end());
+        const auto findings = checkDiagramAgainstRtl(mutated, rtl);
+        check(hasCode(findings, "extra-top-port"),
+              "expected extra-top-port when RTL top port is omitted from diagram");
+    }
+
+    // 4. interface-mismatch (declare an interface wire with the wrong interface type)
+    {
+        Diagram mutated = clean;
+        DiagramBlock src;
+        src.id = "b_src";
+        src.kind = BlockKind::Module;
+        src.moduleName = "src_mod";
+        src.instanceName = "u_src";
+        mutated.blocks.push_back(src);
+
+        RtlInstance srcInst;
+        srcInst.instanceName = "u_src";
+        srcInst.moduleName = "src_mod";
+        srcInst.connections.push_back(
+            makeConn("bus", "u_bus", PortDir::Inout, 1, true, "stream_if", "initiator"));
+        RtlDesign rtl2 = rtl;
+        rtl2.modules[0].instances.push_back(srcInst);
+
+        DiagramWire iw;
+        iw.id = "w_iface";
+        iw.kind = WireKind::Interface;
+        iw.sourceBlockId = "b_src";
+        iw.sourcePort = "bus";
+        iw.targetBlockId = "b_u_work";
+        iw.targetPort = "bus";
+        iw.interfaceName = "wrong_if";
+        mutated.wires.push_back(iw);
+
+        const auto findings = checkDiagramAgainstRtl(mutated, rtl2);
+        check(hasCode(findings, "interface-mismatch"),
+              "expected interface-mismatch when diagram wire interfaceName differs from RTL");
+    }
+
+    pass("MismatchChecker: module-type-mismatch, port-dir-mismatch, extra-top-port, and interface-mismatch");
+}
+
+void testHardeningAndVcdEdgeCases(const fs::path& tmpRoot) {
+    // 1. RtlGenerator rejects path traversal, separators, and drive/ADS colons.
+    const fs::path genDir = tmpRoot / "rtl_safe_out";
+    for (const char* badName : {"../escape", "sub/mod", "sub\\mod", "C:evil", ".."}) {
+        Diagram bad;
+        bad.topModule = badName;
+        GenerateOptions opts;
+        opts.outputDir = genDir.string();
+        const GenerateResult res = generateRtlFromDiagram(bad, opts);
+        check(!res.ok && !res.error.empty(),
+              std::string("RtlGenerator should reject unsafe topModule name: ") + badName);
+    }
+
+    // 2. VerilatorSim handles missing binary and pre-cancelled atomic flag cleanly.
+    {
+        SimOptions opts;
+        opts.topTestbench = "tb_dummy";
+        opts.sourceFiles = {(tmpRoot / "nonexistent.sv").string()};
+        opts.workDir = (tmpRoot / "sim_missing").string();
+        opts.verilatorBinary = "no_such_verilator_binary_xyz";
+        const SimResult res = runVerilatorSimulation(opts);
+        check(!res.ok, "missing verilator binary should fail cleanly");
+    }
+    {
+        std::atomic<bool> cancel{true};
+        SimOptions opts;
+        opts.topTestbench = "tb_dummy";
+        opts.sourceFiles = {(tmpRoot / "nonexistent.sv").string()};
+        opts.workDir = (tmpRoot / "sim_cancel").string();
+        opts.cancelRequested = &cancel;
+        const SimResult res = runVerilatorSimulation(opts);
+        check(!res.ok && res.exitCode == 124,
+              "pre-cancelled simulation should short-circuit with exit code 124");
+    }
+
+    // 3. VcdWaveform: aliased signals with different widths, out-of-order
+    //    timestamps, >64-bit vectors, and rejecting a directory path.
+    const fs::path vcdPath = tmpRoot / "edge_cases.vcd";
+    {
+        std::ofstream out(vcdPath);
+        out << "$timescale 1 ns $end\n"
+            << "$scope module tb $end\n"
+            << "$var wire 1 ! clk $end\n"
+            << "$var wire 8 # wide_alias $end\n"
+            << "$var wire 4 # narrow_alias $end\n"
+            << "$var wire 72 $ bigbus $end\n"
+            << "$upscope $end\n"
+            << "$enddefinitions $end\n"
+            << "#20\n"
+            << "1!\n"
+            << "b10100101 #\n"
+            << "b111100001111000011110000111100001111000011110000111100001111000011110000 $\n"
+            << "#10\n" // Out of order!
+            << "0!\n"
+            << "b11 #\n"
+            << "#30\n"
+            << "0!\n";
+    }
+    VcdWaveform vcd;
+    std::string err;
+    check(vcd.loadFromFile(vcdPath.string(), &err), "failed to load edge_cases.vcd: " + err);
+    check(vcd.valueAtTime("tb.wide_alias", 10) == std::string("00000011"),
+          "wide alias at t=10 should zero-extend to 8 bits");
+    check(vcd.valueAtTime("tb.narrow_alias", 10) == std::string("0011"),
+          "narrow alias at t=10 should slice to 4 bits");
+    check(vcd.valueAtTime("tb.wide_alias", 20) == std::string("10100101"),
+          "wide alias at t=20 should match full 8 bits");
+    check(vcd.valueAtTime("tb.narrow_alias", 20) == std::string("0101"),
+          "narrow alias at t=20 should keep low 4 bits");
+    const auto bigVal = vcd.valueAtTime("tb.bigbus", 20);
+    check(bigVal.has_value() && bigVal->size() == 72,
+          "72-bit VCD signal should preserve all 72 bits");
+    const auto cycles = vcd.extractClockCycles("clk", true);
+    check(cycles.size() == 1 && cycles[0] == 20,
+          "out-of-order VCD should still detect rising edge at t=20");
+
+    VcdWaveform dirVcd;
+    check(!dirVcd.loadFromFile(tmpRoot.string(), &err),
+          "VcdWaveform must reject a directory path cleanly");
+
+    pass("Hardening & VCD edge cases: safe RTL paths, cancel/missing Verilator, aliased/72-bit/out-of-order VCD");
+}
+
 } // namespace
 
 int main() {
@@ -672,6 +893,8 @@ int main() {
     testIdeLauncher();
     testEditorOnOtherDisplay(tmpRoot);
     testTestbenchFinder(tmpRoot);
+    testMismatchCheckerAllRules();
+    testHardeningAndVcdEdgeCases(tmpRoot);
 
     fs::remove_all(tmpRoot, ec);
     std::cout << "\nAll " << gTestsPassed << " core tests passed.\n";

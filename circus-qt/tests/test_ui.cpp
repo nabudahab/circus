@@ -30,6 +30,7 @@
 #include "ui/DiagramScene.hpp"
 #include "ui/DiagramView.hpp"
 #include "ui/MainWindow.hpp"
+#include "ui/SvgShapeLoader.hpp"
 #include "ui/Theme.hpp"
 
 #include <QApplication>
@@ -792,6 +793,152 @@ void testViewSettings()
     pass("View settings: Light/Dark theme, UI scale, grid, and wire spotlight apply and persist");
 }
 
+// -----------------------------------------------------------------------------
+// Test 9: SvgShapeLoader (built-in EDA silhouettes + custom .svg parsing)
+// -----------------------------------------------------------------------------
+void testSvgShapeLoader()
+{
+    const QRectF box(0.0, 0.0, 180.0, 120.0);
+    for (circus::BlockShape shape : {circus::BlockShape::Rectangle, circus::BlockShape::Alu,
+                                     circus::BlockShape::Mux, circus::BlockShape::Control,
+                                     circus::BlockShape::RegFile, circus::BlockShape::FlipFlop}) {
+        const QPainterPath p = circus::ui::buildBlockShapePath(shape, box, QString(), 8.0);
+        check(!p.isEmpty(), "built-in block shape should produce a non-empty QPainterPath");
+        check(p.boundingRect().width() > 100.0 && p.boundingRect().height() > 80.0,
+              "built-in block shape should fill the requested rect");
+    }
+
+    // Valid custom SVG with M/L/H/V/C/Q/Z and <polygon>.
+    QTemporaryDir dir;
+    check(dir.isValid(), "could not create temporary dir for SVG test");
+    const QString svgPath = dir.filePath(QStringLiteral("custom_unit.svg"));
+    {
+        QFile f(svgPath);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Text), "could not write custom SVG");
+        QTextStream ts(&f);
+        ts << "<svg viewBox=\"0 0 100 100\">"
+           << "<path d=\"M 0,0 L 100,20 H 90 V 80 C 80,90 20,90 10,80 Q 0,50 0,0 Z\"/>"
+           << "<polygon points=\"10,10 20,10 15,20\"/>"
+           << "</svg>";
+    }
+    QString err;
+    const QPainterPath loaded = circus::ui::loadSvgVectorPath(svgPath, &err);
+    check(!loaded.isEmpty() && err.isEmpty(), "valid custom SVG should load cleanly");
+    check(loaded.boundingRect().width() <= 1.05 && loaded.boundingRect().height() <= 1.05,
+          "loaded SVG path should be normalized to [0,1]x[0,1]");
+
+    // Reject missing and malformed SVGs cleanly.
+    const QPainterPath missing =
+        circus::ui::loadSvgVectorPath(dir.filePath(QStringLiteral("nope.svg")), &err);
+    check(missing.isEmpty() && !err.isEmpty(), "missing SVG should fail with an error");
+
+    const QString badSvgPath = dir.filePath(QStringLiteral("bad.svg"));
+    {
+        QFile f(badSvgPath);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Text), "could not write bad SVG");
+        QTextStream ts(&f);
+        ts << "<svg><path d=\"M +-5,0\"/><path d=\"M 0,1e400\"/></svg>";
+    }
+    const QPainterPath badLoaded = circus::ui::loadSvgVectorPath(badSvgPath, &err);
+    check(badLoaded.isEmpty(), "malformed SVG with +-5 / overflow should produce an empty path");
+
+    pass("SvgShapeLoader: built-in EDA silhouettes, custom SVG parsing, and malformed input rejection");
+}
+
+// -----------------------------------------------------------------------------
+// Test 10: Undirected single-wire collapsing, Net Tunnels, Click-to-Trace & Pin
+// -----------------------------------------------------------------------------
+void testGroupingTunnelsAndPinning()
+{
+    circus::Diagram diag;
+    diag.topModule = "tunnel_test";
+
+    auto addMod = [&](const std::string& id, double x, double y) {
+        circus::DiagramBlock b;
+        b.id = id;
+        b.kind = circus::BlockKind::Module;
+        b.moduleName = id;
+        b.instanceName = id;
+        b.x = x;
+        b.y = y;
+        b.w = 180.0;
+        b.h = 100.0;
+        diag.blocks.push_back(b);
+    };
+    addMod("col0", 60.0, 100.0);
+    addMod("col1", 460.0, 100.0);
+    addMod("col2", 900.0, 100.0); // > 580px from col0 -> becomes a Net Tunnel
+
+    auto addWire = [&](const std::string& id, const std::string& src, const std::string& dst,
+                       const std::string& sig) {
+        circus::DiagramWire w;
+        w.id = id;
+        w.sourceBlockId = src;
+        w.targetBlockId = dst;
+        w.sourcePort = sig;
+        w.targetPort = sig;
+        w.signalName = sig;
+        diag.wires.push_back(w);
+    };
+    // Bidirectional pair between col0 and col1 (2 forward + 1 reverse = 3 wires).
+    addWire("w_fwd1", "col0", "col1", "sig_a");
+    addWire("w_fwd2", "col0", "col1", "sig_b");
+    addWire("w_rev1", "col1", "col0", "sig_ack");
+    // Long-range wire from col0 to col2 (> 580px span).
+    addWire("w_long", "col0", "col2", "ctrl_bus");
+
+    DiagramScene scene;
+    scene.loadDiagram(diag);
+
+    // 1. Bidirectional pair collapses to strictly ONE visible grouped wire.
+    int visiblePairWires = 0;
+    circus::ui::WireItem* bundleRep = nullptr;
+    for (circus::ui::WireItem* w : scene.wireItems()) {
+        if (w->id() == QStringLiteral("w_long")) continue;
+        if (w->isVisible()) {
+            ++visiblePairWires;
+            bundleRep = w;
+        }
+    }
+    check(visiblePairWires == 1 && bundleRep != nullptr,
+          "bidirectional pair should collapse to strictly 1 visible wire");
+    check(bundleRep->isGrouped() && bundleRep->isBidirectional(),
+          "collapsed bidirectional bundle should be marked grouped and bidirectional");
+
+    // 2. Long-range wire is a hidden Net Tunnel at rest, materializes on select,
+    //    and respects setShowAllBusWires(true).
+    circus::ui::WireItem* longWire = scene.findWireItem(QStringLiteral("w_long"));
+    check(longWire != nullptr && longWire->isBusRail(), "long-span wire should be classified as a bus rail");
+    check(longWire->isHiddenTunnel(), "bus rail should be a hidden net tunnel at rest");
+    check(longWire->shape().isEmpty(), "hidden net tunnel should not intercept clicks on empty canvas");
+
+    scene.selectElement(QStringLiteral("col0"));
+    check(!longWire->isHiddenTunnel(), "selecting col0 should spotlight its tunneled wire");
+    scene.clearSelection();
+    check(longWire->isHiddenTunnel(), "clearing selection should return bus rail to hidden tunnel");
+
+    scene.setShowAllBusWires(true);
+    check(!longWire->isHiddenTunnel(), "Show Bus Rails Always should reveal tunneled wires at rest");
+    scene.setShowAllBusWires(false);
+    check(longWire->isHiddenTunnel(), "disabling Show Bus Rails Always should re-hide tunneled wires");
+
+    // 3. Pinning a signal extracts it onto its own visible wire; unpinning collapses it back.
+    scene.setWirePinned(QStringLiteral("w_fwd2"), true);
+    int visibleAfterPin = 0;
+    for (circus::ui::WireItem* w : scene.wireItems()) {
+        if (w->id() != QStringLiteral("w_long") && w->isVisible()) ++visibleAfterPin;
+    }
+    check(visibleAfterPin == 2, "pinning one signal should yield 1 pinned wire + 1 collapsed bundle");
+    scene.setWirePinned(QStringLiteral("w_fwd2"), false);
+    int visibleAfterUnpin = 0;
+    for (circus::ui::WireItem* w : scene.wireItems()) {
+        if (w->id() != QStringLiteral("w_long") && w->isVisible()) ++visibleAfterUnpin;
+    }
+    check(visibleAfterUnpin == 1, "unpinning should collapse back to 1 wire");
+
+    pass("Grouping, Net Tunnels, Click-to-Trace, and external signal pinning");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -831,6 +978,8 @@ int main(int argc, char* argv[])
     testOpenTestbenchMenu();
     testUndoRedo();
     testViewSettings();
+    testSvgShapeLoader();
+    testGroupingTunnelsAndPinning();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;
