@@ -6,7 +6,7 @@
       "instanceName": "halted",
       "kind": "output_pin",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "file": "rtl/core_tile.sv",
         "line": 21
       },
       "w": 140,
@@ -20,7 +20,7 @@
       "instanceName": "flushed",
       "kind": "output_pin",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "file": "rtl/core_tile.sv",
         "line": 22
       },
       "w": 140,
@@ -34,7 +34,7 @@
       "instanceName": "soft_irq",
       "kind": "input_pin",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "file": "rtl/core_tile.sv",
         "line": 23
       },
       "w": 140,
@@ -48,7 +48,7 @@
       "instanceName": "timer_irq",
       "kind": "input_pin",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "file": "rtl/core_tile.sv",
         "line": 24
       },
       "w": 140,
@@ -62,7 +62,7 @@
       "instanceName": "external_irq",
       "kind": "input_pin",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "file": "rtl/core_tile.sv",
         "line": 25
       },
       "w": 140,
@@ -77,7 +77,7 @@
       "kind": "module",
       "moduleName": "datapath",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
+        "file": "rtl/datapath.sv",
         "line": 22
       },
       "w": 185,
@@ -92,7 +92,7 @@
       "kind": "module",
       "moduleName": "uncached_instruction",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/caches/uncached/rtl/uncached_instruction.sv",
+        "file": "rtl/uncached_instruction.sv",
         "line": 10
       },
       "w": 218,
@@ -107,7 +107,7 @@
       "kind": "module",
       "moduleName": "uncached_data",
       "source": {
-        "file": "/home/nabudahab/Documents/Prism/source/caches/uncached/rtl/uncached_data.sv",
+        "file": "rtl/uncached_data.sv",
         "line": 18
       },
       "w": 185,
@@ -117,10 +117,11 @@
     }
   ],
   "clockName": "clk",
+  "elaborationTop": "tb_core_tile",
   "enums": [
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 19
       },
       "name": "opcode_t",
@@ -175,7 +176,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 33
       },
       "name": "funct5_atomic_t",
@@ -194,7 +195,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 39
       },
       "name": "funct3_r_t",
@@ -237,7 +238,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 51
       },
       "name": "funct3_i_t",
@@ -280,7 +281,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 63
       },
       "name": "funct3_ld_t",
@@ -311,7 +312,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 72
       },
       "name": "funct3_s_t",
@@ -334,7 +335,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 79
       },
       "name": "funct3_b_t",
@@ -369,7 +370,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 90
       },
       "name": "funct3_system_t",
@@ -408,7 +409,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 102
       },
       "name": "funct7_r_t",
@@ -427,7 +428,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 108
       },
       "name": "funct7_sh_t",
@@ -442,7 +443,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 117
       },
       "name": "csr_addr_t",
@@ -517,7 +518,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 140
       },
       "name": "mstatus_bit_t",
@@ -620,7 +621,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 166
       },
       "name": "mstatus_mask_t",
@@ -711,7 +712,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 191
       },
       "name": "mstatush_bit_t",
@@ -746,7 +747,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 199
       },
       "name": "mstatush_mask_t",
@@ -785,7 +786,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 212
       },
       "name": "mie_bit_t",
@@ -812,7 +813,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 219
       },
       "name": "mie_mask_t",
@@ -843,7 +844,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 227
       },
       "name": "mip_bit_t",
@@ -870,7 +871,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "file": "include/riscv_pkg.vh",
         "line": 234
       },
       "name": "mip_mask_t",
@@ -901,7 +902,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/common/compressed_control/rtl/compressed_pkg.vh",
+        "file": "include/compressed_pkg.vh",
         "line": 12
       },
       "name": "compressed_opcode_t",
@@ -944,7 +945,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/core_memory_pkg.vh",
+        "file": "include/core_memory_pkg.vh",
         "line": 7
       },
       "name": "access_size_t",
@@ -967,7 +968,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/packages/core_uarch_pkg.vh",
+        "file": "include/core_uarch_pkg.vh",
         "line": 39
       },
       "name": "aluop_t",
@@ -1038,7 +1039,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/packages/control_types_pkg.vh",
+        "file": "include/control_types_pkg.vh",
         "line": 10
       },
       "name": "reg_src_t",
@@ -1065,7 +1066,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/packages/control_types_pkg.vh",
+        "file": "include/control_types_pkg.vh",
         "line": 14
       },
       "name": "pc_src_t",
@@ -1088,7 +1089,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/memory_bus_pkg.vh",
+        "file": "include/memory_bus_pkg.vh",
         "line": 13
       },
       "name": "memory_operation_t",
@@ -1115,7 +1116,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "file": "include/coherence_pkg.vh",
         "line": 24
       },
       "name": "coherence_protocol_t",
@@ -1134,7 +1135,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "file": "include/coherence_pkg.vh",
         "line": 31
       },
       "name": "cache_state_t",
@@ -1161,7 +1162,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "file": "include/coherence_pkg.vh",
         "line": 40
       },
       "name": "coherent_request_t",
@@ -1192,7 +1193,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "file": "include/coherence_pkg.vh",
         "line": 49
       },
       "name": "snoop_command_t",
@@ -1219,7 +1220,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "file": "include/coherence_pkg.vh",
         "line": 59
       },
       "name": "snoop_response_t",
@@ -1246,7 +1247,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/soc/packages/memory_map_pkg.vh",
+        "file": "include/memory_map_pkg.vh",
         "line": 30
       },
       "name": "memory_target_t",
@@ -1297,7 +1298,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
+        "file": "rtl/datapath.sv",
         "line": 125
       },
       "name": "lock_state_t",
@@ -1323,7 +1324,7 @@
     },
     {
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
+        "file": "rtl/datapath.sv",
         "line": 132
       },
       "name": "fence_state_t",
@@ -1383,12 +1384,15 @@
     }
   ],
   "formatVersion": 1,
+  "includeDirs": [
+    "include"
+  ],
   "interfaces": [
     {
       "clock": "clk",
       "initiatorModport": "icache",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/cache_fabric_if.vh",
+        "file": "include/cache_fabric_if.vh",
         "line": 40
       },
       "name": "cache_fabric_if",
@@ -1466,7 +1470,7 @@
       "clock": "clk",
       "initiatorModport": "cache",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/coherent_bus_if.vh",
+        "file": "include/coherent_bus_if.vh",
         "line": 79
       },
       "name": "coherent_bus_if",
@@ -1532,7 +1536,7 @@
       "clock": "clk",
       "initiatorModport": "producer",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/datapath_report_if.vh",
+        "file": "include/datapath_report_if.vh",
         "line": 27
       },
       "name": "datapath_report_if",
@@ -1550,7 +1554,7 @@
       "clock": "clk",
       "initiatorModport": "hart",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/icache_if.vh",
+        "file": "include/icache_if.vh",
         "line": 19
       },
       "name": "icache_if",
@@ -1598,7 +1602,7 @@
       "clock": "clk",
       "initiatorModport": "hart",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/dcache_if.vh",
+        "file": "include/dcache_if.vh",
         "line": 71
       },
       "name": "dcache_if",
@@ -1718,7 +1722,7 @@
       "clock": "clk",
       "initiatorModport": "c",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/interfaces/control_if.vh",
+        "file": "include/control_if.vh",
         "line": 9
       },
       "name": "control_if",
@@ -1741,7 +1745,7 @@
       "clock": "clk",
       "initiatorModport": "file",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/common/register_file/rtl/register_file_if.vh",
+        "file": "include/register_file_if.vh",
         "line": 21
       },
       "name": "register_file_if",
@@ -1789,7 +1793,7 @@
       "clock": "clk",
       "initiatorModport": "alu",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/interfaces/alu_if.vh",
+        "file": "include/alu_if.vh",
         "line": 11
       },
       "name": "alu_if",
@@ -1838,7 +1842,7 @@
       "clock": "clk",
       "initiatorModport": "rf",
       "location": {
-        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/interfaces/csr_file_if.vh",
+        "file": "include/csr_file_if.vh",
         "line": 17
       },
       "name": "csr_file_if",
@@ -1945,6 +1949,24 @@
   ],
   "resetActiveLow": true,
   "resetName": "n_rst",
+  "rtlFiles": [
+    "rtl/register_file.sv",
+    "rtl/compressed_control.sv",
+    "rtl/reservation_set.sv",
+    "rtl/units/alu.sv",
+    "rtl/units/branch_control.sv",
+    "rtl/units/control.sv",
+    "rtl/units/csr_file.sv",
+    "rtl/units/imm_gen.sv",
+    "rtl/datapath.sv",
+    "rtl/uncached_instruction.sv",
+    "rtl/uncached_data.sv",
+    "rtl/core_tile.sv"
+  ],
+  "simFiles": [
+    "tb/tb_core_tile.sv"
+  ],
+  "testbench": "tb_core_tile",
   "topModule": "core_tile",
   "wires": [
     {

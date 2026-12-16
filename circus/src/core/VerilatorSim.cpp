@@ -332,7 +332,8 @@ SimResult runVerilatorSimulation(const SimOptions& options) {
 
     // ---- 1. Build ------------------------------------------------------------
     std::vector<std::string> build = {
-        options.verilatorBinary, "--binary", "--trace", "--timing", "-Wno-fatal",
+        options.verilatorBinary, "--binary", "--trace", "--trace-structs", "--timing",
+        "--timescale-override", "1ns/1ps", "-Wno-fatal",
         "--Mdir", objDir.string(), "--top-module", options.topTestbench,
     };
     for (const std::string& dir : options.includeDirs) {

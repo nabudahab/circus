@@ -144,17 +144,32 @@ std::vector<Finding> checkDiagramAgainstRtl(const Diagram& diagram, const RtlDes
     const std::set<std::string> ignoredPorts = {diagram.clockName, diagram.resetName,
                                                 rtlDiagram.clockName, rtlDiagram.resetName};
 
-    // ---- instances ------------------------------------------------------------------
+    // ---- instances and inline process blocks ---------------------------------------
     std::map<std::string, const DiagramBlock*> diagramModules;
+    std::map<std::string, const DiagramBlock*> diagramInlineBlocks;
     std::map<std::string, const DiagramBlock*> diagramPins;
     for (const DiagramBlock& block : diagram.blocks) {
-        (block.kind == BlockKind::Module ? diagramModules : diagramPins)[block.instanceName] = &block;
+        if (block.kind != BlockKind::Module) {
+            diagramPins[block.instanceName] = &block;
+        } else if (isInlineProcessBlock(block)) {
+            diagramInlineBlocks[block.instanceName] = &block;
+        } else {
+            diagramModules[block.instanceName] = &block;
+        }
     }
 
     // Interface instances are drawn as wires, not blocks, so skip them here.
     std::map<std::string, const RtlInstance*> rtlInstances;
     for (const RtlInstance& inst : top->instances) {
         if (!inst.isInterface) rtlInstances[inst.instanceName] = &inst;
+    }
+
+    // Inline `always_comb` / `always_ff` blocks extracted from the top module.
+    std::map<std::string, const DiagramBlock*> rtlProcesses;
+    for (const DiagramBlock& block : rtlDiagram.blocks) {
+        if (isInlineProcessBlock(block)) {
+            rtlProcesses[block.instanceName] = &block;
+        }
     }
 
     for (const auto& [name, block] : diagramModules) {
@@ -170,6 +185,27 @@ std::vector<Finding> checkDiagramAgainstRtl(const Diagram& diagram, const RtlDes
                            "' but the RTL instantiates '" + found->second->moduleName + "'",
                        found->second->instLocation);
         }
+    }
+    for (const auto& [name, block] : diagramInlineBlocks) {
+        const auto found = rtlProcesses.find(name);
+        if (found != rtlProcesses.end()) {
+            if (found->second->moduleName != block->moduleName) {
+                addFinding(findings, FindingSeverity::Error, "module-type-mismatch", block->id,
+                           "inline block '" + name + "' is drawn as '" + block->moduleName +
+                               "' but the RTL declares '" + found->second->moduleName + "'",
+                           found->second->source);
+            }
+            continue;
+        }
+        // Continuous `assign` nets (e.g. `assign sequential_pc = pc + 4;`) may
+        // also be drawn as inline `always_comb` helper blocks.
+        if (block->moduleName == "always_comb" && top->signalTypes.count(name) > 0) {
+            continue;
+        }
+        addFinding(findings, FindingSeverity::Error, "missing-instance", block->id,
+                   "diagram has inline block '" + name + "' (" + block->moduleName +
+                       ") but top module '" + top->name + "' has no matching process or net",
+                   block->source);
     }
     for (const auto& [name, inst] : rtlInstances) {
         if (diagramModules.count(name) == 0) {
@@ -240,20 +276,28 @@ std::vector<Finding> checkDiagramAgainstRtl(const Diagram& diagram, const RtlDes
     // If an instance or pin is missing, that is already reported above, and
     // repeating it for every attached wire would only add noise.
     auto endpointInRtl = [&](const Endpoint& endpoint) {
-        return endpoint.isPin ? rtlPorts.count(endpoint.name) > 0
-                              : rtlInstances.count(endpoint.name) > 0;
+        return endpoint.isPin
+                   ? rtlPorts.count(endpoint.name) > 0
+                   : (rtlInstances.count(endpoint.name) > 0 || rtlProcesses.count(endpoint.name) > 0);
     };
+    // Extra-connection warnings compare real module instances and top-level pins
+    // (consistent with `extra-instance`, which treats inline always_comb/always_ff
+    // blocks as optional abstractions without a declared port interface). Wires the
+    // designer explicitly draws to/from inline blocks are still checked above via
+    // `endpointInRtl` for missing-connection and width-mismatch errors.
     auto endpointInDiagram = [&](const Endpoint& endpoint) {
         return endpoint.isPin ? diagramPins.count(endpoint.name) > 0
                               : diagramModules.count(endpoint.name) > 0;
     };
 
-    // Where to point the user in the RTL for a link: the instance it touches.
+    // Where to point the user in the RTL for a link: the instance or process it touches.
     auto rtlLocationOf = [&](const Link& link) {
         for (const Endpoint* endpoint : {&link.from, &link.to}) {
             if (endpoint->isPin) continue;
             const auto found = rtlInstances.find(endpoint->name);
             if (found != rtlInstances.end()) return found->second->instLocation;
+            const auto procFound = rtlProcesses.find(endpoint->name);
+            if (procFound != rtlProcesses.end()) return procFound->second->source;
         }
         return top->location;
     };

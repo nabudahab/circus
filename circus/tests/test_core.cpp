@@ -1323,6 +1323,174 @@ void testFsmGeneratorEndToEnd(const fs::path& tmpRoot) {
     pass("FSM generator: encodings, validation, JSON round-trip, 3-block HDL, slang + MismatchChecker + Verilator simulation");
 }
 
+// -----------------------------------------------------------------------------
+// Test 13: Diagram project setup fields, inline process MismatchChecker rules,
+//          and self-contained examples/prism-singlecycle elaboration & check
+// -----------------------------------------------------------------------------
+void testProjectSetupAndInlineMismatchChecker(const fs::path& tmpRoot) {
+    // 1. Round-trip project setup fields in .circus.json.
+    Diagram proj;
+    proj.topModule = "datapath";
+    proj.elaborationTop = "tb_core_tile";
+    proj.testbench = "tb_core_tile";
+    proj.vcdScope = "core";
+    proj.rtlFiles = {"rtl/datapath.sv", "rtl/core_tile.sv"};
+    proj.simFiles = {"tb/tb_core_tile.sv"};
+    proj.includeDirs = {"include"};
+
+    const std::string projFile = (tmpRoot / "proj.circus.json").string();
+    std::string err;
+    check(saveDiagramToFile(proj, projFile, &err), "save proj.circus.json failed: " + err);
+    Diagram loaded;
+    check(loadDiagramFromFile(projFile, loaded, &err), "load proj.circus.json failed: " + err);
+    check(loaded.elaborationTop == "tb_core_tile", "elaborationTop round-trip");
+    check(loaded.testbench == "tb_core_tile", "testbench round-trip");
+    check(loaded.vcdScope == "core", "vcdScope round-trip");
+    check(loaded.rtlFiles == proj.rtlFiles, "rtlFiles round-trip");
+    check(loaded.simFiles == proj.simFiles, "simFiles round-trip");
+    check(loaded.includeDirs == proj.includeDirs, "includeDirs round-trip");
+
+    // 2. Inline always_comb / always_ff MismatchChecker rules (pass + fail cases).
+    const fs::path inlineDir = tmpRoot / "inline_check";
+    const fs::path inlineSv = inlineDir / "inline_top.sv";
+    writeTextFile(inlineSv, R"(
+module inline_top (
+    input  logic       clk,
+    input  logic       rst_n,
+    input  logic [7:0] a,
+    input  logic [7:0] b,
+    output logic [7:0] y
+);
+    logic [7:0] sum;
+    assign sum = a + b;
+
+    logic [7:0] mux_out;
+    always_comb begin : pick_mux
+        mux_out = sum;
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin : out_reg
+        if (!rst_n) y <= 8'd0;
+        else        y <= mux_out;
+    end
+endmodule
+)");
+    ElaborateOptions inOpts;
+    inOpts.topModule = "inline_top";
+    inOpts.sourceFiles = {inlineSv.string()};
+    const ElaborateResult inElab = elaborateRtlWithSlang(inOpts);
+    check(inElab.ok, "slang failed on inline_top.sv: " + inElab.diagnostics);
+
+    // Passing case: imported diagram with inline always_comb/always_ff has 0 findings.
+    Diagram importedInline = diagramFromRtl(inElab.design, "inline_top");
+    auto cleanInline = checkDiagramAgainstRtl(importedInline, inElab.design);
+    check(cleanInline.empty(), "imported inline_top diagram must have 0 findings");
+
+    // Passing case: adding an inline always_comb helper for continuous assign `sum`.
+    Diagram withAssign = importedInline;
+    DiagramBlock sumHelper;
+    sumHelper.id = "b_sum";
+    sumHelper.kind = BlockKind::Module;
+    sumHelper.moduleName = "always_comb";
+    sumHelper.instanceName = "sum";
+    withAssign.blocks.push_back(sumHelper);
+    auto assignFindings = checkDiagramAgainstRtl(withAssign, inElab.design);
+    check(assignFindings.empty(), "continuous-assign always_comb helper block should pass cleanly");
+
+    // Failing case 1: wrong kind (drawing always_ff for an always_comb process).
+    Diagram wrongKind = importedInline;
+    for (auto& b : wrongKind.blocks) {
+        if (b.instanceName == "pick_mux") b.moduleName = "always_ff";
+    }
+    auto kindFindings = checkDiagramAgainstRtl(wrongKind, inElab.design);
+    bool sawTypeMismatch = false;
+    for (const auto& f : kindFindings) {
+        if (f.code == "module-type-mismatch") sawTypeMismatch = true;
+    }
+    check(sawTypeMismatch, "wrong inline process kind must trigger module-type-mismatch");
+
+    // Failing case 2: nonexistent inline process block.
+    Diagram ghostProc = importedInline;
+    DiagramBlock ghost;
+    ghost.id = "b_ghost_proc";
+    ghost.kind = BlockKind::Module;
+    ghost.moduleName = "always_comb";
+    ghost.instanceName = "nonexistent_proc";
+    ghostProc.blocks.push_back(ghost);
+    auto ghostFindings = checkDiagramAgainstRtl(ghostProc, inElab.design);
+    bool sawGhostMissing = false;
+    for (const auto& f : ghostFindings) {
+        if (f.code == "missing-instance" && f.elementId == "b_ghost_proc") sawGhostMissing = true;
+    }
+    check(sawGhostMissing, "nonexistent inline process block must trigger missing-instance");
+
+    // Passing case: omitting an internal wire to/from an inline process block does not
+    // spam extra-connection warnings, while drawing a bogus wire to it still errors.
+    std::string combBlockId;
+    std::string ffBlockId;
+    for (const auto& b : importedInline.blocks) {
+        if (b.moduleName == "always_comb") combBlockId = b.id;
+        if (b.moduleName == "always_ff") ffBlockId = b.id;
+    }
+    check(!combBlockId.empty() && !ffBlockId.empty(),
+          "importedInline should contain both always_comb and always_ff blocks");
+
+    Diagram omittedInlineWire = importedInline;
+    omittedInlineWire.wires.erase(
+        std::remove_if(omittedInlineWire.wires.begin(), omittedInlineWire.wires.end(),
+                       [&](const DiagramWire& w) {
+                           return w.sourceBlockId == combBlockId || w.targetBlockId == combBlockId;
+                       }),
+        omittedInlineWire.wires.end());
+    check(checkDiagramAgainstRtl(omittedInlineWire, inElab.design).empty(),
+          "omitted wires on inline process blocks should not produce noisy extra-connection warnings");
+
+    Diagram bogusInlineWire = importedInline;
+    DiagramWire bogusWire;
+    bogusWire.id = "w_bogus_inline";
+    bogusWire.sourceBlockId = "pin_b";
+    bogusWire.targetBlockId = ffBlockId;
+    bogusWire.targetPort = "nonexistent_sig";
+    bogusWire.signalName = "nonexistent_sig";
+    bogusWire.width = 8;
+    bogusInlineWire.wires.push_back(bogusWire);
+    bool sawInlineMissingConn = false;
+    for (const auto& f : checkDiagramAgainstRtl(bogusInlineWire, inElab.design)) {
+        if (f.code == "missing-connection" && f.elementId == "w_bogus_inline") {
+            sawInlineMissingConn = true;
+        }
+    }
+    check(sawInlineMissingConn,
+          "explicit bogus wire drawn to an inline process block must still trigger missing-connection");
+
+    // 3. Self-contained examples/prism-singlecycle elaborates and checks with 0 errors.
+    const fs::path prismDir = fs::path(CIRCUS_REPO_ROOT) / "examples" / "prism-singlecycle";
+    for (const char* nameCstr : {"core_tile.circus.json", "datapath.circus.json"}) {
+        const std::string name(nameCstr);
+        Diagram d;
+        check(loadDiagramFromFile((prismDir / name).string(), d, &err),
+              "load " + name + " failed: " + err);
+        ElaborateOptions opts;
+        opts.topModule = d.elaborationTop.empty() ? d.topModule : d.elaborationTop;
+        for (const auto& f : d.rtlFiles) opts.sourceFiles.push_back((prismDir / f).string());
+        for (const auto& f : d.simFiles) opts.sourceFiles.push_back((prismDir / f).string());
+        for (const auto& inc : d.includeDirs) opts.includeDirs.push_back((prismDir / inc).string());
+        const ElaborateResult elab = elaborateRtlWithSlang(opts);
+        check(elab.ok, "slang failed on prism-singlecycle (" + name + "): " + elab.diagnostics);
+        const auto findings = checkDiagramAgainstRtl(d, elab.design);
+        int errors = 0;
+        for (const auto& f : findings) {
+            if (f.severity == FindingSeverity::Error) {
+                ++errors;
+                std::cerr << "  unexpected error in " << name << " [" << f.code << "]: " << f.message << "\n";
+            }
+        }
+        check(errors == 0, name + " must have 0 mismatch errors");
+    }
+
+    pass("Project setup JSON round-trip, inline process MismatchChecker, and self-contained prism-singlecycle");
+}
+
 } // namespace
 
 int main() {
@@ -1343,6 +1511,7 @@ int main() {
     testHardeningAndVcdEdgeCases(tmpRoot);
     testNestedModuleSupport(tmpRoot);
     testFsmGeneratorEndToEnd(tmpRoot);
+    testProjectSetupAndInlineMismatchChecker(tmpRoot);
 
     fs::remove_all(tmpRoot, ec);
     std::cout << "\nAll " << gTestsPassed << " core tests passed.\n";

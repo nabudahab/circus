@@ -527,6 +527,24 @@ bool saveDiagramToFile(const Diagram& diagram,
     root.set("clockName", diagram.clockName);
     root.set("resetName", diagram.resetName);
     root.set("resetActiveLow", diagram.resetActiveLow);
+    if (!diagram.elaborationTop.empty()) {
+        root.set("elaborationTop", diagram.elaborationTop);
+    }
+    if (!diagram.testbench.empty()) {
+        root.set("testbench", diagram.testbench);
+    }
+    if (!diagram.vcdScope.empty()) {
+        root.set("vcdScope", diagram.vcdScope);
+    }
+    auto setStringList = [&](const char* key, const std::vector<std::string>& items) {
+        if (items.empty()) return;
+        JsonValue arr = JsonValue::makeArray();
+        for (const auto& s : items) arr.push(s);
+        root.set(key, std::move(arr));
+    };
+    setStringList("rtlFiles", diagram.rtlFiles);
+    setStringList("simFiles", diagram.simFiles);
+    setStringList("includeDirs", diagram.includeDirs);
 
     JsonValue enumsArr = JsonValue::makeArray();
     for (const auto& e : diagram.enums) {
@@ -630,6 +648,18 @@ bool loadDiagramFromFile(const std::string& filePath,
     loaded.clockName      = root.atKey("clockName").asString("clk");
     loaded.resetName      = root.atKey("resetName").asString("rst_n");
     loaded.resetActiveLow = root.atKey("resetActiveLow").asBool(true);
+    loaded.elaborationTop = root.atKey("elaborationTop").asString("");
+    loaded.testbench      = root.atKey("testbench").asString("");
+    loaded.vcdScope       = root.atKey("vcdScope").asString("");
+    auto readStringList = [&](const char* key, std::vector<std::string>& out) {
+        for (const auto& item : root.atKey(key).asArray()) {
+            const std::string s = item.asString("");
+            if (!s.empty()) out.push_back(s);
+        }
+    };
+    readStringList("rtlFiles", loaded.rtlFiles);
+    readStringList("simFiles", loaded.simFiles);
+    readStringList("includeDirs", loaded.includeDirs);
 
     for (const auto& enumObj : root.atKey("enums").asArray()) {
         loaded.enums.push_back(enumDefFromJson(enumObj));

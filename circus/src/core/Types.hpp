@@ -330,6 +330,15 @@ struct Diagram {
     std::string               clockName = "clk";
     std::string               resetName = "rst_n";
     bool                      resetActiveLow = true;
+    // Optional project setup persisted with the diagram so Check Mismatches,
+    // Run Verilator, Open Testbench, and VCD replay work out of the box.
+    // File/directory entries may be relative to the `.circus.json` folder.
+    std::string               elaborationTop; // Top module for slang when topModule has interface ports
+    std::string               testbench;      // Top testbench module name for Run Verilator / Open Testbench
+    std::string               vcdScope;       // Default VCD hierarchy scope for signal lookups
+    std::vector<std::string>  rtlFiles;       // Explicit RTL source files (overrides folder scan when set)
+    std::vector<std::string>  simFiles;       // Extra simulation/testbench files (added for Verilator/TB lookup)
+    std::vector<std::string>  includeDirs;    // Explicit -I include directories for slang and Verilator
     std::vector<DiagramBlock> blocks;
     std::vector<DiagramWire>  wires;
     std::vector<InterfaceDef> interfaces;
