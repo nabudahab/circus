@@ -139,11 +139,26 @@ BlockItem::BlockItem(const circus::DiagramBlock& block, QGraphicsItem* parent)
 
 void BlockItem::setBlock(const circus::DiagramBlock& block)
 {
+    const bool nameChanged = (block_.instanceName != block.instanceName);
     block_ = block;
     // Keep x/y in step with where the item already is on the canvas.
     block_.x = pos().x();
     block_.y = pos().y();
     refreshPorts();
+    if (nameChanged) {
+        // Grouped wires include the peer's instanceName in their port label;
+        // refresh each connected peer's cached port list so anchors stay aligned.
+        QList<BlockItem*> peers;
+        for (WireItem* wire : wires_) {
+            BlockItem* peer = (wire->sourceBlock() == this) ? wire->targetBlock() : wire->sourceBlock();
+            if (peer != nullptr && peer != this && !peers.contains(peer)) {
+                peers.append(peer);
+            }
+        }
+        for (BlockItem* peer : peers) {
+            peer->refreshPorts();
+        }
+    }
     updateToolTip();
     update();
 }
@@ -269,11 +284,16 @@ QStringList BlockItem::outputPortNames() const
 
 void BlockItem::refreshPorts()
 {
+    // Recompute and cache sorted input/output port lists once here instead of
+    // re-scanning and re-sorting `wires_` on every anchorFor() / paint() call.
+    cachedInputPorts_ = inputPortNames();
+    cachedOutputPorts_ = outputPortNames();
+
     QSizeF newSize;
     if (isPin()) {
         newSize = QSizeF(kPinWidth, kPinHeight);
     } else {
-        const int rows = std::max<qsizetype>({inputPortNames().size(), outputPortNames().size(), 1});
+        const int rows = std::max<qsizetype>({cachedInputPorts_.size(), cachedOutputPorts_.size(), 1});
         const double width = std::max(block_.w, kMinModuleWidth);
         // Compact iconic height driven by visible primary datapath + pinned
         // ports (bus-rail wires attach cleanly on the top/bottom edges instead
@@ -330,11 +350,11 @@ QPointF BlockItem::anchorFor(const WireItem* wire, bool wireLeavesHere) const
                              : (margin + usable * static_cast<double>(idx) / static_cast<double>(count - 1));
         local = QPointF(x, isTop ? 0.0 : size_.height());
     } else if (wireLeavesHere) {
-        const int row = std::max<qsizetype>(0, outputPortNames().indexOf(portNameFor(wire, true)));
+        const int row = std::max<qsizetype>(0, cachedOutputPorts_.indexOf(portNameFor(wire, true)));
         const double y = portRowY(row);
         local = QPointF(shapeEdgeX(block_.shape, bodyRect(), y, true), y);
     } else {
-        const int row = std::max<qsizetype>(0, inputPortNames().indexOf(portNameFor(wire, false)));
+        const int row = std::max<qsizetype>(0, cachedInputPorts_.indexOf(portNameFor(wire, false)));
         const double y = portRowY(row);
         local = QPointF(shapeEdgeX(block_.shape, bodyRect(), y, false), y);
     }
@@ -569,7 +589,7 @@ void BlockItem::paintModule(QPainter* painter)
         painter->drawEllipse(center, kPortDotRadius, kPortDotRadius);
     };
 
-    const QStringList inputs = inputPortNames();
+    const QStringList& inputs = cachedInputPorts_;
     for (int i = 0; i < inputs.size(); ++i) {
         const double y = portRowY(i);
         const double edgeX = shapeEdgeX(block_.shape, body, y, false);
@@ -580,7 +600,7 @@ void BlockItem::paintModule(QPainter* painter)
                           portMetrics.elidedText(inputs[i], Qt::ElideRight, labelWidth));
     }
 
-    const QStringList outputs = outputPortNames();
+    const QStringList& outputs = cachedOutputPorts_;
     for (int i = 0; i < outputs.size(); ++i) {
         const double y = portRowY(i);
         drawDot(QPointF(body.right(), y));
@@ -712,9 +732,20 @@ QVariant BlockItem::itemChange(GraphicsItemChange change, const QVariant& value)
                        std::round(requested.y() / kSnap) * kSnap);
     }
     if (change == ItemPositionHasChanged) {
-        // The block moved: record it and drag the attached wires along.
+        // The block moved: record it, refresh connected peers' Y-sorted port
+        // caches, and drag all attached wires along.
         block_.x = pos().x();
         block_.y = pos().y();
+        QList<BlockItem*> peers;
+        for (WireItem* wire : wires_) {
+            BlockItem* peer = (wire->sourceBlock() == this) ? wire->targetBlock() : wire->sourceBlock();
+            if (peer != nullptr && peer != this && !peers.contains(peer)) {
+                peers.append(peer);
+            }
+        }
+        for (BlockItem* peer : peers) {
+            peer->refreshPorts();
+        }
         for (WireItem* wire : wires_) {
             wire->updatePath();
         }

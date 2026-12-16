@@ -10,9 +10,10 @@
 // =============================================================================
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace circus {
@@ -70,10 +71,16 @@ private:
     uint64_t    maxTime_   = 0;
 
     std::vector<VcdSignal> signals_;
-    // Maps VCD short idCode -> list of signal indices sharing that alias.
-    std::unordered_map<std::string, std::vector<int>> idToSignalIndices_;
-    // Indexed by signalIndex -> chronologically sorted value changes.
-    std::vector<std::vector<VcdSample>> samples_;
+    // Maps VCD short idCode -> shared history index using transparent lookup
+    // so value-change parsing does zero per-change string allocations.
+    std::map<std::string, int, std::less<>> idToHistoryIndex_;
+    // Maps signalIndex -> shared history index in `histories_`.
+    std::vector<int> signalHistoryIndex_;
+    // One chronologically sorted value-change history per unique VCD idCode
+    // (shared across all signal aliases with the same idCode).
+    std::vector<std::vector<VcdSample>> histories_;
+    // Declared width of each unique idCode (max across its aliases).
+    std::vector<int> historyWidths_;
     // All unique timestamps encountered in the dump.
     std::vector<uint64_t> timestamps_;
 };

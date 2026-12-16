@@ -236,13 +236,28 @@ private:
     std::string path_;
 };
 
-// Reads a whole file into a string (empty string if it cannot be read).
-std::string readFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+// Reads a file into a single exact-sized string without double-buffering.
+// Caps at `maxBytes` (default 512 MiB) so runaway AST dumps fail gracefully
+// instead of exhausting system RAM.
+std::string readFile(const std::string& path,
+                     std::size_t maxBytes = 512ULL * 1024ULL * 1024ULL,
+                     bool* tooLargeOut = nullptr) {
+    if (tooLargeOut != nullptr) *tooLargeOut = false;
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return "";
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return buffer.str();
+    const std::streampos endPos = in.tellg();
+    if (endPos <= 0) return "";
+    const auto size = static_cast<std::size_t>(endPos);
+    if (size > maxBytes) {
+        if (tooLargeOut != nullptr) *tooLargeOut = true;
+        return "";
+    }
+    std::string out(size, '\0');
+    in.seekg(0, std::ios::beg);
+    if (!in.read(out.data(), static_cast<std::streamsize>(size))) {
+        return "";
+    }
+    return out;
 }
 
 struct ProcessOutcome {
@@ -1072,7 +1087,12 @@ ElaborateResult elaborateRtlWithSlang(const ElaborateOptions& options) {
         return result;
     }
 
-    const std::string jsonText = readFile(jsonFile.path());
+    bool jsonTooLarge = false;
+    const std::string jsonText = readFile(jsonFile.path(), 512ULL * 1024ULL * 1024ULL, &jsonTooLarge);
+    if (jsonTooLarge) {
+        result.diagnostics = "slang AST JSON exceeded the 512 MiB safety limit; try selecting a narrower top module.";
+        return result;
+    }
     if (jsonText.empty()) {
         result.diagnostics = "slang finished but wrote no AST JSON" +
                              (log.empty() ? "" : "\n" + log);

@@ -21,8 +21,8 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <filesystem>
 #include <fstream>
-#include <sstream>
 #include <string_view>
 
 namespace circus {
@@ -145,20 +145,32 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
         return false;
     };
 
-    std::ifstream file(filePath, std::ios::binary);
+    std::error_code fsEc;
+    if (!std::filesystem::is_regular_file(filePath, fsEc)) {
+        return fail("cannot open VCD file (not a regular file): " + filePath);
+    }
+    std::ifstream file(filePath, std::ios::binary | std::ios::ate);
     if (!file) {
         return fail("cannot open VCD file: " + filePath);
     }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    const std::string text = buffer.str();
+    const std::streampos endPos = file.tellg();
+    if (endPos < 0) {
+        return fail("cannot determine size of VCD file: " + filePath);
+    }
+    std::string text(static_cast<std::size_t>(endPos), '\0');
+    file.seekg(0, std::ios::beg);
+    if (!text.empty() && !file.read(text.data(), static_cast<std::streamsize>(text.size()))) {
+        return fail("failed reading VCD file: " + filePath);
+    }
 
     // Start from a clean state so a reload never mixes two dumps.
     timescale_ = "1ns";
     maxTime_ = 0;
     signals_.clear();
-    idToSignalIndices_.clear();
-    samples_.clear();
+    idToHistoryIndex_.clear();
+    signalHistoryIndex_.clear();
+    histories_.clear();
+    historyWidths_.clear();
     timestamps_.clear();
 
     Tokenizer tokens(text);
@@ -206,9 +218,17 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
             sig.fullName += sig.shortName;
 
             // Several $var lines may share one id code (aliases, e.g. a port and
-            // the net connected to it); every alias receives the same changes.
-            const int index = static_cast<int>(signals_.size());
-            idToSignalIndices_[sig.idCode].push_back(index);
+            // the net connected to it); they share ONE value-change history to
+            // avoid duplicating every sample in RAM.
+            auto [it, inserted] = idToHistoryIndex_.emplace(sig.idCode, static_cast<int>(histories_.size()));
+            if (inserted) {
+                histories_.emplace_back();
+                historyWidths_.push_back(sig.width);
+            } else {
+                const auto hIdx = static_cast<std::size_t>(it->second);
+                historyWidths_[hIdx] = std::max(historyWidths_[hIdx], sig.width);
+            }
+            signalHistoryIndex_.push_back(it->second);
             signals_.push_back(std::move(sig));
         } else if (tok == "$enddefinitions") {
             tokens.skipToEnd();
@@ -223,27 +243,25 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
         return fail("missing $enddefinitions in " + filePath);
     }
 
-    samples_.resize(signals_.size());
-
     uint64_t currentTime = 0;
     bool outOfOrder = false;
 
-    // Records one value change for every signal sharing `id`.
-    auto recordChange = [&](std::string_view id, const std::string& value) {
-        const auto found = idToSignalIndices_.find(std::string(id));
-        if (found == idToSignalIndices_.end()) {
+    // Records one value change into the shared history for `id` using
+    // transparent string_view lookup (zero per-change map key allocations).
+    auto recordChange = [&](std::string_view id, std::string value) {
+        const auto found = idToHistoryIndex_.find(id);
+        if (found == idToHistoryIndex_.end()) {
             return; // change for an undeclared id: ignore rather than abort
         }
-        for (int index : found->second) {
-            std::vector<VcdSample>& history = samples_[static_cast<std::size_t>(index)];
-            std::string bits = normalizeBits(value, signals_[static_cast<std::size_t>(index)].width);
-            if (!history.empty() && history.back().time == currentTime) {
-                // Several changes in one timestep: the last one is the settled value.
-                history.back().bits = std::move(bits);
-            } else if (history.empty() || history.back().bits != bits) {
-                // Skip repeats (e.g. from $dumpall) so every stored sample is a change.
-                history.push_back({currentTime, std::move(bits)});
-            }
+        const auto hIdx = static_cast<std::size_t>(found->second);
+        std::vector<VcdSample>& history = histories_[hIdx];
+        std::string bits = normalizeBits(std::move(value), historyWidths_[hIdx]);
+        if (!history.empty() && history.back().time == currentTime) {
+            // Several changes in one timestep: the last one is the settled value.
+            history.back().bits = std::move(bits);
+        } else if (history.empty() || history.back().bits != bits) {
+            // Skip repeats (e.g. from $dumpall) so every stored sample is a change.
+            history.push_back({currentTime, std::move(bits)});
         }
     };
 
@@ -290,7 +308,7 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
     if (outOfOrder) {
         std::sort(timestamps_.begin(), timestamps_.end());
         timestamps_.erase(std::unique(timestamps_.begin(), timestamps_.end()), timestamps_.end());
-        for (auto& history : samples_) {
+        for (auto& history : histories_) {
             std::stable_sort(history.begin(), history.end(),
                              [](const VcdSample& a, const VcdSample& b) { return a.time < b.time; });
         }
@@ -337,10 +355,11 @@ int VcdWaveform::findSignalIndex(const std::string& nameOrSuffix) const {
 }
 
 std::optional<std::string> VcdWaveform::valueAtTime(int signalIndex, uint64_t time) const {
-    if (signalIndex < 0 || static_cast<std::size_t>(signalIndex) >= samples_.size()) {
+    if (signalIndex < 0 || static_cast<std::size_t>(signalIndex) >= signalHistoryIndex_.size()) {
         return std::nullopt;
     }
-    const std::vector<VcdSample>& history = samples_[static_cast<std::size_t>(signalIndex)];
+    const auto hIdx = static_cast<std::size_t>(signalHistoryIndex_[static_cast<std::size_t>(signalIndex)]);
+    const std::vector<VcdSample>& history = histories_[hIdx];
 
     // upper_bound finds the first change strictly AFTER `time`; the change just
     // before it is the one in effect at `time` (a change at exactly `time`
@@ -350,7 +369,12 @@ std::optional<std::string> VcdWaveform::valueAtTime(int signalIndex, uint64_t ti
     if (after == history.begin()) {
         return std::nullopt;
     }
-    return std::prev(after)->bits;
+    const std::string& bits = std::prev(after)->bits;
+    const int width = signals_[static_cast<std::size_t>(signalIndex)].width;
+    if (static_cast<int>(bits.size()) != std::max(width, 1)) {
+        return normalizeBits(bits, width);
+    }
+    return bits;
 }
 
 std::optional<std::string> VcdWaveform::valueAtTime(const std::string& nameOrSuffix,
@@ -373,7 +397,8 @@ std::vector<uint64_t> VcdWaveform::extractClockCycles(const std::string& clockNa
     const char from = risingEdge ? '0' : '1';
     const char to = risingEdge ? '1' : '0';
     char previous = '\0';
-    for (const VcdSample& sample : samples_[static_cast<std::size_t>(index)]) {
+    const auto hIdx = static_cast<std::size_t>(signalHistoryIndex_[static_cast<std::size_t>(index)]);
+    for (const VcdSample& sample : histories_[hIdx]) {
         const char bit = sample.bits.empty() ? 'x' : sample.bits.back();
         if (previous == from && bit == to) {
             edges.push_back(sample.time);

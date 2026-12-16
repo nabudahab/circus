@@ -162,6 +162,8 @@ private:
     QString              liveValue_;
     QString              liveSource_;
     LiveState            liveState_ = LiveState::Missing;
+    QStringList          cachedInputPorts_;  // Sorted input ports cached by refreshPorts()
+    QStringList          cachedOutputPorts_; // Sorted output ports cached by refreshPorts()
     circus::ValueFormat  displayFormat_ = circus::ValueFormat::Auto;
 };
 
