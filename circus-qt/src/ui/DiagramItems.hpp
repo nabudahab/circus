@@ -220,11 +220,13 @@ public:
     bool isCollapsed() const { return collapsed_; }
 
     // Bus-rail mode: long-range (multi-column) and backward feedback wires
-    // route cleanly along top/bottom perimeter rails in a quiet dashed style
-    // so they never slash across intermediate blocks or drown out the main
-    // datapath spine. Clicking or hovering lights them up immediately.
-    void setBusRail(bool isBus, double railY = 0.0);
+    // stay tunneled (hidden at rest, indicated by a `⇄ N` badge on each block)
+    // until clicked/spotlighted, hovered, pinned, or "Show Bus Rails" is toggled.
+    void setBusRail(bool isBus, double railY = 0.0, bool topRail = true, bool sharedTrunk = false);
+    void setShowBusAtRest(bool show);
     bool isBusRail() const { return busRail_; }
+    bool isTopBusRail() const { return topBusRail_; }
+    bool isHiddenTunnel() const;
     void setSpotlighted(bool spotlighted);
 
     // Text shown in edit mode, e.g. "data [7:0]", "stream (out -> in)", or
@@ -262,6 +264,9 @@ private:
     bool                bidirectional_ = false;
     bool                collapsed_ = false;
     bool                busRail_ = false;
+    bool                topBusRail_ = true;
+    bool                sharedTrunk_ = false;
+    bool                showBusAtRest_ = false;
     double              railY_ = 0.0;
     bool                spotlighted_ = false;
     QString             groupLiveSummary_; // Compact live summary for collapsed pill

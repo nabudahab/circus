@@ -544,9 +544,12 @@ void autoLayoutDiagram(Diagram& diagram) {
                 const int maxSidePorts = std::max({inPorts, outPorts, 1});
                 const size_t titleChars = std::max(b.moduleName.size(), b.instanceName.size());
                 b.w = std::clamp(48.0 + static_cast<double>(titleChars) * 8.5, 185.0, 260.0);
-                // Match DiagramItems's compact 22px port row height + header.
+                // Compact iconic height: bus-rail wires attach on top/bottom
+                // edges instead of bloating the left/right port list, so cap
+                // auto-layout card height cleanly around 180px.
                 const double extraDesc = b.description.empty() ? 0.0 : 16.0;
-                b.h = std::max(90.0, 62.0 + extraDesc + static_cast<double>(maxSidePorts) * 22.0);
+                const int visibleRows = std::min(maxSidePorts, 5);
+                b.h = std::max(88.0, 62.0 + extraDesc + static_cast<double>(visibleRows) * 22.0);
                 moduleLocalIndex[i] = static_cast<int>(modules.size());
                 modules.push_back(i);
                 break;

@@ -139,6 +139,17 @@ DiagramScene::DiagramScene(QObject* parent) : QGraphicsScene(parent)
     });
 }
 
+DiagramScene::~DiagramScene()
+{
+    // Suppress selectionChanged / changed handlers while ~QGraphicsScene()
+    // deletes child items one by one, preventing dangling-pointer access in
+    // applyWireSpotlight() or refreshSceneRect().
+    loading_ = true;
+    disconnect(this, nullptr, this, nullptr);
+    blocks_.clear();
+    wires_.clear();
+}
+
 // ============================================================================
 // Load and save
 // ============================================================================
@@ -903,10 +914,10 @@ void DiagramScene::rebuildWireGrouping()
     }
 
     // Classify visible unpinned submodule-to-submodule wires into primary
-    // adjacent-stage datapath wires vs. Top/Bottom Perimeter Bus Rails
-    // (long multi-column jumps and backward feedback arcs). Routing long-range
-    // and feedback connections along outer perimeter rails keeps the interior
-    // of the datapath clean and legible.
+    // adjacent-stage datapath wires vs. Top/Bottom Shared Perimeter Bus Rails
+    // (long multi-column jumps and backward feedback arcs). All bus wires
+    // leaving the same source block on the same rail side share ONE horizontal
+    // track with T-junction dots (like the Control bus in textbook schematics).
     double minBlockY = std::numeric_limits<double>::max();
     double maxBlockY = std::numeric_limits<double>::lowest();
     for (const BlockItem* block : blocks_) {
@@ -915,16 +926,22 @@ void DiagramScene::rebuildWireGrouping()
         maxBlockY = std::max(maxBlockY, r.bottom());
     }
     const double midY = (minBlockY < maxBlockY) ? (minBlockY + maxBlockY) * 0.5 : 0.0;
-    int topRailTrack = 0;
-    int botRailTrack = 0;
+
+    struct BusEntry {
+        WireItem* wire;
+        QString   sourceId;
+        bool      isTop;
+    };
+    QList<BusEntry> busEntries;
+    std::map<std::pair<QString, bool>, int> trunkCounts;
     for (WireItem* w : wires_) {
         if (!w->isVisible() || w->sourceBlock() == nullptr || w->targetBlock() == nullptr) {
-            w->setBusRail(false, 0.0);
+            w->setBusRail(false, 0.0, true, false);
             continue;
         }
         const bool touchesPin = w->sourceBlock()->isPin() || w->targetBlock()->isPin();
         if (touchesPin || w->wire().pinned) {
-            w->setBusRail(false, 0.0);
+            w->setBusRail(false, 0.0, true, false);
             continue;
         }
         const double srcX = w->sourceBlock()->sceneBoundingRect().center().x();
@@ -936,24 +953,68 @@ void DiagramScene::rebuildWireGrouping()
                                  w->targetBlock()->sceneBoundingRect().center().y()) *
                                 0.5;
             const bool isControl = w->sourceBlock()->block().shape == circus::BlockShape::Control;
-            if (isControl || avgY < midY) {
-                const double railY = minBlockY - 30.0 - static_cast<double>(topRailTrack % 18) * 7.0;
-                ++topRailTrack;
-                w->setBusRail(true, railY);
-            } else {
-                const double railY = maxBlockY + 30.0 + static_cast<double>(botRailTrack % 18) * 7.0;
-                ++botRailTrack;
-                w->setBusRail(true, railY);
-            }
+            const bool isTop = isControl || avgY < midY;
+            const QString srcId = w->sourceBlock()->id();
+            busEntries.append({w, srcId, isTop});
+            ++trunkCounts[{srcId, isTop}];
         } else {
-            w->setBusRail(false, 0.0);
+            w->setBusRail(false, 0.0, true, false);
         }
     }
 
-    // Recompute block heights & port rows from ONLY the currently visible wires
-    // (which also calls updatePath() on every wire with its new rail assignment).
+    // First mark which wires are bus rails so blocks can compute their compact
+    // iconic heights (excluding bus-rail wires from the left/right port list).
+    for (const BusEntry& entry : busEntries) {
+        const bool sharedTrunk = trunkCounts[{entry.sourceId, entry.isTop}] > 1;
+        entry.wire->setBusRail(true, 0.0, entry.isTop, sharedTrunk);
+    }
     for (BlockItem* block : blocks_) {
         block->refreshPorts();
+    }
+
+    // Re-measure vertical bounds on the compact block heights so the shared
+    // top/bottom perimeter rails hug the schematic tightly.
+    minBlockY = std::numeric_limits<double>::max();
+    maxBlockY = std::numeric_limits<double>::lowest();
+    for (const BlockItem* block : blocks_) {
+        const QRectF r = block->sceneBoundingRect();
+        minBlockY = std::min(minBlockY, r.top());
+        maxBlockY = std::max(maxBlockY, r.bottom());
+    }
+
+    // Assign one shared horizontal railY track per (sourceBlock, top/bottom).
+    std::map<QString, double> topRailBySource;
+    std::map<QString, double> botRailBySource;
+    int topTrack = 0;
+    int botTrack = 0;
+    for (const BusEntry& entry : busEntries) {
+        double railY = 0.0;
+        if (entry.isTop) {
+            auto it = topRailBySource.find(entry.sourceId);
+            if (it == topRailBySource.end()) {
+                railY = minBlockY - 28.0 - static_cast<double>(topTrack) * 14.0;
+                topRailBySource[entry.sourceId] = railY;
+                ++topTrack;
+            } else {
+                railY = it->second;
+            }
+        } else {
+            auto it = botRailBySource.find(entry.sourceId);
+            if (it == botRailBySource.end()) {
+                railY = maxBlockY + 28.0 + static_cast<double>(botTrack) * 14.0;
+                botRailBySource[entry.sourceId] = railY;
+                ++botTrack;
+            } else {
+                railY = it->second;
+            }
+        }
+        const bool sharedTrunk = trunkCounts[{entry.sourceId, entry.isTop}] > 1;
+        entry.wire->setShowBusAtRest(showAllBusWires_);
+        entry.wire->setBusRail(true, railY, entry.isTop, sharedTrunk);
+        entry.wire->updatePath();
+    }
+    for (BlockItem* block : blocks_) {
+        block->update();
     }
 }
 
@@ -1184,6 +1245,20 @@ void DiagramScene::setSpotlightWires(bool enabled)
     applyWireSpotlight();
 }
 
+void DiagramScene::setShowAllBusWires(bool enabled)
+{
+    if (showAllBusWires_ == enabled) {
+        return;
+    }
+    showAllBusWires_ = enabled;
+    for (WireItem* w : wires_) {
+        w->setShowBusAtRest(enabled);
+    }
+    for (BlockItem* b : blocks_) {
+        b->update();
+    }
+}
+
 void DiagramScene::applyWireSpotlight()
 {
     const QList<QGraphicsItem*> sel = selectedItems();
@@ -1192,6 +1267,9 @@ void DiagramScene::applyWireSpotlight()
             w->setSpotlighted(false);
             w->setOpacity(1.0);
             w->setZValue(w->isBusRail() ? -0.5 : 0.0);
+        }
+        for (BlockItem* b : blocks_) {
+            b->update();
         }
         return;
     }
@@ -1207,6 +1285,9 @@ void DiagramScene::applyWireSpotlight()
         w->setSpotlighted(focus);
         w->setOpacity(focus ? 1.0 : 0.12);
         w->setZValue(focus ? 5.0 : -1.0);
+    }
+    for (BlockItem* b : blocks_) {
+        b->update();
     }
 }
 

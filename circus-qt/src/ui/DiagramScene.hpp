@@ -46,6 +46,7 @@ class DiagramScene : public QGraphicsScene {
 
 public:
     explicit DiagramScene(QObject* parent = nullptr);
+    ~DiagramScene() override;
 
     // ---- Whole-diagram load and save ------------------------------------------
 

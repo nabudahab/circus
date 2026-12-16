@@ -86,7 +86,7 @@
       "y": 80
     },
     {
-      "h": 90,
+      "h": 88,
       "id": "b_instruction_cache",
       "instanceName": "instruction_cache",
       "kind": "module",

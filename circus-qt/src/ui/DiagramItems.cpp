@@ -208,7 +208,7 @@ QStringList BlockItem::inputPortNames() const
     };
     QList<Entry> entries;
     for (const WireItem* wire : wires_) {
-        if (!wire->isVisible() || wire->targetBlock() != this) {
+        if (!wire->isVisible() || wire->isBusRail() || wire->targetBlock() != this) {
             continue;
         }
         const QString name = portNameFor(wire, false);
@@ -242,7 +242,7 @@ QStringList BlockItem::outputPortNames() const
     };
     QList<Entry> entries;
     for (const WireItem* wire : wires_) {
-        if (!wire->isVisible() || wire->sourceBlock() != this) {
+        if (!wire->isVisible() || wire->isBusRail() || wire->sourceBlock() != this) {
             continue;
         }
         const QString name = portNameFor(wire, true);
@@ -275,8 +275,11 @@ void BlockItem::refreshPorts()
     } else {
         const int rows = std::max<qsizetype>({inputPortNames().size(), outputPortNames().size(), 1});
         const double width = std::max(block_.w, kMinModuleWidth);
-        const double height =
-            std::max(block_.h, headerAreaHeight() + rows * kPortRowHeight + kBottomPadding);
+        // Compact iconic height driven by visible primary datapath + pinned
+        // ports (bus-rail wires attach cleanly on the top/bottom edges instead
+        // of bloating the card vertically).
+        const double portHeight = headerAreaHeight() + rows * kPortRowHeight + kBottomPadding;
+        const double height = std::max(88.0, portHeight);
         newSize = QSizeF(width, height);
     }
 
@@ -301,6 +304,31 @@ QPointF BlockItem::anchorFor(const WireItem* wire, bool wireLeavesHere) const
         // the left edge for wires arriving.
         local = wireLeavesHere ? QPointF(size_.width(), size_.height() / 2.0)
                                : QPointF(0.0, size_.height() / 2.0);
+    } else if (wire != nullptr && wire->isBusRail()) {
+        // 4-sided anchoring: Top Control Rail wires attach along the top edge,
+        // Bottom Feedback Rail wires attach along the bottom edge, sorted by
+        // peer X so vertical stems never cross.
+        const bool isTop = wire->isTopBusRail();
+        QList<const WireItem*> edgeWires;
+        for (const WireItem* w : wires_) {
+            if (w->isVisible() && w->isBusRail() && w->isTopBusRail() == isTop) {
+                edgeWires.append(w);
+            }
+        }
+        auto peerX = [this](const WireItem* w) {
+            const BlockItem* peer = (w->sourceBlock() == this) ? w->targetBlock() : w->sourceBlock();
+            return peer != nullptr ? peer->sceneBoundingRect().center().x() : 0.0;
+        };
+        std::stable_sort(edgeWires.begin(), edgeWires.end(),
+                         [&](const WireItem* a, const WireItem* b) { return peerX(a) < peerX(b); });
+        const int idx = std::max<qsizetype>(0, edgeWires.indexOf(wire));
+        const int count = std::max<qsizetype>(1, edgeWires.size());
+        const double margin = std::min(28.0, size_.width() * 0.22);
+        const double usable = std::max(10.0, size_.width() - 2.0 * margin);
+        const double x = (count == 1)
+                             ? (size_.width() * 0.5)
+                             : (margin + usable * static_cast<double>(idx) / static_cast<double>(count - 1));
+        local = QPointF(x, isTop ? 0.0 : size_.height());
     } else if (wireLeavesHere) {
         const int row = std::max<qsizetype>(0, outputPortNames().indexOf(portNameFor(wire, true)));
         const double y = portRowY(row);
@@ -562,6 +590,30 @@ void BlockItem::paintModule(QPainter* painter)
                           Qt::AlignVCenter | Qt::AlignRight,
                           portMetrics.elidedText(outputs[i], Qt::ElideRight, labelWidth));
     }
+
+    // 10. Subtle Net-Tunnel badge ("⇄ N") in the bottom-right corner when this
+    //     block has long-range / control / feedback bus connections hidden at
+    //     rest. Clicking the block immediately traces all of them live.
+    int hiddenBuses = 0;
+    for (const WireItem* w : wires_) {
+        if (w->isVisible() && w->isHiddenTunnel()) {
+            ++hiddenBuses;
+        }
+    }
+    if (hiddenBuses > 0) {
+        const QFont badgeFont = monospaceFont(7.5);
+        const QFontMetricsF bm(badgeFont);
+        const QString text = QStringLiteral("⇄ %1").arg(hiddenBuses);
+        const double bw = bm.horizontalAdvance(text) + 10.0;
+        const double bh = bm.height() + 4.0;
+        const QRectF pill(body.right() - bw - 6.0, body.bottom() - bh - 5.0, bw, bh);
+        painter->setPen(QPen(QColor(0x4a, 0x67, 0x7c), 1.0));
+        painter->setBrush(QColor(0x16, 0x20, 0x2a, 220));
+        painter->drawRoundedRect(pill, bh / 2.0, bh / 2.0);
+        painter->setFont(badgeFont);
+        painter->setPen(QColor(0x7c, 0xa8, 0xc2));
+        painter->drawText(pill, Qt::AlignCenter, text);
+    }
 }
 
 void BlockItem::paintPin(QPainter* painter)
@@ -765,16 +817,13 @@ void WireItem::updatePath()
     const size_t wireHash = std::hash<std::string>{}(wire_.id);
 
     if (busRail_) {
-        // Long-range (multi-column) or backward feedback wire: route cleanly
-        // along the assigned Top Control Rail or Bottom Feedback Rail outside
-        // the block bounding box so it never slashes across intermediate blocks.
-        const double outStub = stub + static_cast<double>(srcHash % 5) * 10.0;
-        const double inStub = stub + static_cast<double>(wireHash % 5) * 10.0;
+        // Long-range (multi-column) or backward feedback wire: start and end
+        // sit on the top/bottom edges of their blocks, so the wire goes
+        // straight up/down to the shared perimeter bus rail, horizontally along
+        // railY_, and straight into the target's top/bottom edge.
         points = {start,
-                  QPointF(start.x() + outStub, start.y()),
-                  QPointF(start.x() + outStub, railY_),
-                  QPointF(end.x() - inStub, railY_),
-                  QPointF(end.x() - inStub, end.y()),
+                  QPointF(start.x(), railY_),
+                  QPointF(end.x(), railY_),
                   end};
     } else if (end.x() - start.x() >= 2 * stub) {
         // Primary adjacent-column datapath wire: all wires fanning out from the
@@ -868,16 +917,34 @@ void WireItem::setCollapsed(bool collapsed)
     update();
 }
 
-void WireItem::setBusRail(bool isBus, double railY)
+void WireItem::setBusRail(bool isBus, double railY, bool topRail, bool sharedTrunk)
 {
-    if (busRail_ == isBus && railY_ == railY) {
+    if (busRail_ == isBus && railY_ == railY && topBusRail_ == topRail && sharedTrunk_ == sharedTrunk) {
         return;
     }
     busRail_ = isBus;
     railY_ = railY;
+    topBusRail_ = topRail;
+    sharedTrunk_ = sharedTrunk;
     setZValue(busRail_ ? -0.5 : 0.0);
     updateLabelGeometry();
     update();
+}
+
+void WireItem::setShowBusAtRest(bool show)
+{
+    if (showBusAtRest_ == show) {
+        return;
+    }
+    showBusAtRest_ = show;
+    updateLabelGeometry();
+    update();
+}
+
+bool WireItem::isHiddenTunnel() const
+{
+    return busRail_ && !showBusAtRest_ && !wire_.pinned && !isSelected() && !hovered_ && !spotlighted_ &&
+           !flagged_;
 }
 
 void WireItem::setSpotlighted(bool spotlighted)
@@ -1015,7 +1082,7 @@ void WireItem::updateLabelGeometry()
     // The label rectangle is part of boundingRect(), so warn the scene first.
     prepareGeometryChange();
 
-    if (path().isEmpty()) {
+    if (path().isEmpty() || isHiddenTunnel()) {
         labelRect_ = QRectF();
         return;
     }
@@ -1107,6 +1174,11 @@ QRectF WireItem::boundingRect() const
 
 QPainterPath WireItem::shape() const
 {
+    // Hidden net-tunnel wires do not intercept clicks on empty canvas;
+    // clicking either endpoint block spotlights them immediately.
+    if (isHiddenTunnel()) {
+        return QPainterPath();
+    }
     // A 12px-wide band around the route plus the label pill is clickable,
     // so thin wires are still easy to select.
     QPainterPathStroker stroker;
@@ -1120,6 +1192,9 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
 {
     Q_UNUSED(option);
     Q_UNUSED(widget);
+    if (isHiddenTunnel()) {
+        return;
+    }
     painter->setRenderHint(QPainter::Antialiasing, true);
 
     const bool isInterface = wire_.kind == circus::WireKind::Interface;
@@ -1175,24 +1250,45 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         painter->drawPath(route);
     }
 
-    // 3. Arrowhead at the target (and at the source when a collapsed bundle
-    //    carries signals in both directions). Keep quiet bus arrows subtle.
-    if (!route.isEmpty()) {
-        const QPointF tip = route.currentPosition();
-        const double size = isInterface ? 7.0 : (quietBus ? 4.2 : 5.2);
-        QPolygonF arrow;
-        arrow << tip << QPointF(tip.x() - 1.7 * size, tip.y() - size)
-              << QPointF(tip.x() - 1.7 * size, tip.y() + size);
+    // 2b. T-junction dots where shared-trunk bus wires tap into their common
+    //     horizontal perimeter rail.
+    if (busRail_ && sharedTrunk_ && source_ != nullptr && target_ != nullptr) {
+        const QPointF startPt = route.pointAtPercent(0.0);
+        const QPointF endPt = route.currentPosition();
         painter->setPen(Qt::NoPen);
         painter->setBrush(stroke);
-        painter->drawPolygon(arrow);
+        const double dotR = highlighted ? 3.2 : 2.3;
+        painter->drawEllipse(QPointF(startPt.x(), railY_), dotR, dotR);
+        painter->drawEllipse(QPointF(endPt.x(), railY_), dotR, dotR);
+    }
+
+    // 3. Directional arrowhead at the target (and at the source when a
+    //    collapsed bundle carries signals in both directions). Supports all
+    //    4 port orientations (left/right datapath + top/bottom bus rails).
+    if (!route.isEmpty()) {
+        auto drawArrow = [&](const QPointF& tip, const QPointF& dir, double size) {
+            const double len = std::hypot(dir.x(), dir.y());
+            if (len < 1e-3) return;
+            const QPointF u(dir.x() / len, dir.y() / len);
+            const QPointF n(-u.y(), u.x());
+            QPolygonF arrow;
+            arrow << tip
+                  << (tip - u * (1.7 * size) + n * size)
+                  << (tip - u * (1.7 * size) - n * size);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(stroke);
+            painter->drawPolygon(arrow);
+        };
+
+        const double size = isInterface ? 7.0 : (quietBus ? 4.2 : 5.2);
+        const QPointF tip = route.currentPosition();
+        const QPointF beforeTip = route.pointAtPercent(0.98);
+        drawArrow(tip, tip - beforeTip, size);
 
         if (bidirectional_ && isGrouped()) {
             const QPointF startTip = route.pointAtPercent(0.0);
-            QPolygonF revArrow;
-            revArrow << startTip << QPointF(startTip.x() + 1.7 * size, startTip.y() - size)
-                     << QPointF(startTip.x() + 1.7 * size, startTip.y() + size);
-            painter->drawPolygon(revArrow);
+            const QPointF afterStart = route.pointAtPercent(0.02);
+            drawArrow(startTip, startTip - afterStart, size);
         }
     }
 
