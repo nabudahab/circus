@@ -132,6 +132,27 @@ std::string summarizeOutputs(const std::vector<std::string>& outputs) {
     return text;
 }
 
+// Chooses a default hardware silhouette from the module/instance names.
+// Purely visual: users can override any block's shape in the Inspector.
+BlockShape inferDefaultShape(const std::string& moduleName, const std::string& instanceName) {
+    const std::string m = lowered(moduleName);
+    const std::string i = lowered(instanceName);
+    if (m == "always_ff") return BlockShape::FlipFlop;
+    if (m.find("alu") != std::string::npos || i == "alu") return BlockShape::Alu;
+    if (m.find("mux") != std::string::npos || i.find("mux") != std::string::npos) {
+        return BlockShape::Mux;
+    }
+    if (m.find("register_file") != std::string::npos || m.find("regfile") != std::string::npos ||
+        i.find("registerfile") != std::string::npos || i.find("regfile") != std::string::npos) {
+        return BlockShape::RegFile;
+    }
+    if (m.find("control") != std::string::npos || m.find("decode") != std::string::npos ||
+        i.find("control") != std::string::npos) {
+        return BlockShape::Control;
+    }
+    return BlockShape::Rectangle;
+}
+
 } // namespace
 
 Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName) {
@@ -199,6 +220,7 @@ Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName
         DiagramBlock block;
         block.id = "b_" + inst.instanceName;
         block.kind = BlockKind::Module;
+        block.shape = inferDefaultShape(inst.moduleName, inst.instanceName);
         block.moduleName = inst.moduleName;
         block.instanceName = inst.instanceName;
         // Prefer where the module is declared: that is the file a designer opens.
@@ -242,6 +264,7 @@ Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName
         DiagramBlock block;
         block.id = "proc_" + uniqueName;
         block.kind = BlockKind::Module;
+        block.shape = inferDefaultShape(proc.kind, uniqueName);
         block.moduleName = proc.kind; // "always_comb" or "always_ff"
         block.instanceName = uniqueName;
         block.description = summarizeOutputs(proc.outputs);
@@ -476,6 +499,27 @@ Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName
     // Give every block clean, non-overlapping coordinates right away.
     autoLayoutDiagram(diagram);
     return diagram;
+}
+
+// Chooses a default hardware silhouette from the module/instance names.
+// Purely visual: users can override any block's shape in the Inspector.
+BlockShape inferDefaultShape(const std::string& moduleName, const std::string& instanceName) {
+    const std::string m = lowered(moduleName);
+    const std::string i = lowered(instanceName);
+    if (m == "always_ff") return BlockShape::FlipFlop;
+    if (m.find("alu") != std::string::npos || i == "alu") return BlockShape::Alu;
+    if (m.find("mux") != std::string::npos || i.find("mux") != std::string::npos) {
+        return BlockShape::Mux;
+    }
+    if (m.find("register_file") != std::string::npos || m.find("regfile") != std::string::npos ||
+        i.find("registerfile") != std::string::npos || i.find("regfile") != std::string::npos) {
+        return BlockShape::RegFile;
+    }
+    if (m.find("control") != std::string::npos || m.find("decode") != std::string::npos ||
+        i.find("control") != std::string::npos) {
+        return BlockShape::Control;
+    }
+    return BlockShape::Rectangle;
 }
 
 } // namespace circus

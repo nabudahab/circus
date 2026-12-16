@@ -16,11 +16,14 @@
 #include "core/ValueFormatter.hpp"
 #include "ui/DiagramItems.hpp"
 #include "ui/DiagramScene.hpp"
+#include "ui/SvgShapeLoader.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -584,8 +587,30 @@ QWidget* InspectorPanel::buildModulePage()
     // Text edits default to an Expanding vertical policy, which would make
     // the whole group grow with the panel. Keep it fixed-height.
     descriptionEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    // Visual block silhouette selector (purely cosmetic, saved in .circus.json).
+    moduleShapeCombo_ = new QComboBox;
+    moduleShapeCombo_->addItem(tr("Rectangle"),            static_cast<int>(circus::BlockShape::Rectangle));
+    moduleShapeCombo_->addItem(tr("ALU"),                  static_cast<int>(circus::BlockShape::Alu));
+    moduleShapeCombo_->addItem(tr("Mux"),                  static_cast<int>(circus::BlockShape::Mux));
+    moduleShapeCombo_->addItem(tr("Control / Decoder"),    static_cast<int>(circus::BlockShape::Control));
+    moduleShapeCombo_->addItem(tr("Register File"),        static_cast<int>(circus::BlockShape::RegFile));
+    moduleShapeCombo_->addItem(tr("Flip-Flop / Register"), static_cast<int>(circus::BlockShape::FlipFlop));
+    moduleShapeCombo_->addItem(tr("Custom SVG..."),        static_cast<int>(circus::BlockShape::CustomSvg));
+
+    customSvgRow_ = new QWidget;
+    auto* svgLayout = new QHBoxLayout(customSvgRow_);
+    svgLayout->setContentsMargins(0, 0, 0, 0);
+    customSvgLabel_ = makeHint(tr("(no SVG chosen)"));
+    browseSvgButton_ = new QPushButton(tr("Browse SVG..."));
+    svgLayout->addWidget(customSvgLabel_, 1);
+    svgLayout->addWidget(browseSvgButton_);
+    customSvgRow_->setVisible(false);
+
     form->addRow(tr("Module"), moduleNameEdit_);
     form->addRow(tr("Instance"), instanceEdit_);
+    form->addRow(tr("Shape"), moduleShapeCombo_);
+    form->addRow(QString(), customSvgRow_);
     form->addRow(tr("Description"), descriptionEdit_);
     layout->addWidget(group);
 
@@ -608,6 +633,26 @@ QWidget* InspectorPanel::buildModulePage()
 
     connect(moduleNameEdit_, &QLineEdit::editingFinished, this, &InspectorPanel::applyModuleEdits);
     connect(instanceEdit_, &QLineEdit::editingFinished, this, &InspectorPanel::applyModuleEdits);
+    connect(moduleShapeCombo_, &QComboBox::activated, this, &InspectorPanel::applyModuleEdits);
+    connect(browseSvgButton_, &QPushButton::clicked, this, [this]() {
+        BlockItem* item = currentBlock();
+        if (item == nullptr) return;
+        const QString file = QFileDialog::getOpenFileName(
+            this, tr("Choose Custom Block Shape SVG"), QString(), tr("SVG Files (*.svg)"));
+        if (file.isEmpty()) return;
+        QString err;
+        if (loadSvgVectorPath(file, &err).isEmpty()) {
+            QMessageBox::warning(this, tr("Custom SVG Shape"), err);
+            return;
+        }
+        circus::DiagramBlock block = item->block();
+        block.shape = circus::BlockShape::CustomSvg;
+        block.customSvgPath = file.toStdString();
+        scene_->updateBlock(block);
+        populating_ = true;
+        showModule(item);
+        populating_ = false;
+    });
     // QPlainTextEdit has no editingFinished: apply on every change.
     connect(descriptionEdit_, &QPlainTextEdit::textChanged, this, &InspectorPanel::applyModuleEdits);
     connect(openHdlButton_, &QPushButton::clicked, this, [this]() {
@@ -898,6 +943,13 @@ void InspectorPanel::showModule(const BlockItem* item)
     moduleTitle_->setText(tr("Module  %1").arg(toQ(block.instanceName)));
     moduleNameEdit_->setText(toQ(block.moduleName));
     instanceEdit_->setText(toQ(block.instanceName));
+    moduleShapeCombo_->setCurrentIndex(
+        std::max(0, moduleShapeCombo_->findData(static_cast<int>(block.shape))));
+    customSvgRow_->setVisible(block.shape == circus::BlockShape::CustomSvg);
+    customSvgLabel_->setText(block.customSvgPath.empty()
+                                 ? tr("(no SVG chosen)")
+                                 : QFileInfo(toQ(block.customSvgPath)).fileName());
+    customSvgLabel_->setToolTip(toQ(block.customSvgPath));
     descriptionEdit_->setPlainText(toQ(block.description));
     if (block.source.isValid()) {
         moduleSourceLabel_->setText(
@@ -1063,13 +1115,16 @@ void InspectorPanel::applyModuleEdits()
     const std::string moduleName = toStd(moduleNameEdit_->text());
     const std::string instanceName = toStd(instanceEdit_->text());
     const std::string description = descriptionEdit_->toPlainText().toStdString();
+    const auto shape = static_cast<circus::BlockShape>(moduleShapeCombo_->currentData().toInt());
+    customSvgRow_->setVisible(shape == circus::BlockShape::CustomSvg);
     if (moduleName == block.moduleName && instanceName == block.instanceName &&
-        description == block.description) {
+        description == block.description && shape == block.shape) {
         return;
     }
     block.moduleName = moduleName;
     block.instanceName = instanceName;
     block.description = description;
+    block.shape = shape;
     scene_->updateBlock(block);
     moduleTitle_->setText(tr("Module  %1").arg(toQ(block.instanceName)));
 }

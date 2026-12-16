@@ -87,6 +87,7 @@ if(Qt6_FOUND)
     # into both the application and its UI tests.
     add_library(circus_ui STATIC
         src/ui/Theme.cpp
+        src/ui/SvgShapeLoader.cpp
         src/ui/DiagramItems.cpp
         src/ui/DiagramScene.cpp
         src/ui/DiagramView.cpp

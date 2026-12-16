@@ -136,6 +136,10 @@ private:
     QLabel*         moduleTitle_ = nullptr;
     QLineEdit*      moduleNameEdit_ = nullptr;
     QLineEdit*      instanceEdit_ = nullptr;
+    QComboBox*      moduleShapeCombo_ = nullptr;
+    QWidget*        customSvgRow_ = nullptr;
+    QLabel*         customSvgLabel_ = nullptr;
+    QPushButton*    browseSvgButton_ = nullptr;
     QPlainTextEdit* descriptionEdit_ = nullptr;
     QLabel*         moduleSourceLabel_ = nullptr;
     QPushButton*    openHdlButton_ = nullptr;

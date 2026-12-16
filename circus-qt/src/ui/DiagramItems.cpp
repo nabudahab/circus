@@ -14,6 +14,7 @@
 #include "ui/DiagramItems.hpp"
 
 #include "ui/DiagramScene.hpp"
+#include "ui/SvgShapeLoader.hpp"
 #include "ui/Theme.hpp"
 
 #include <QFontMetricsF>
@@ -267,10 +268,12 @@ QPointF BlockItem::anchorFor(const WireItem* wire, bool wireLeavesHere) const
                                : QPointF(0.0, size_.height() / 2.0);
     } else if (wireLeavesHere) {
         const int row = std::max<qsizetype>(0, outputPortNames().indexOf(portNameFor(wire, true)));
-        local = QPointF(size_.width(), portRowY(row));
+        const double y = portRowY(row);
+        local = QPointF(shapeEdgeX(block_.shape, bodyRect(), y, true), y);
     } else {
         const int row = std::max<qsizetype>(0, inputPortNames().indexOf(portNameFor(wire, false)));
-        local = QPointF(0.0, portRowY(row));
+        const double y = portRowY(row);
+        local = QPointF(shapeEdgeX(block_.shape, bodyRect(), y, false), y);
     }
     // mapToScene converts from this item's local coordinates to the scene.
     return mapToScene(local);
@@ -342,10 +345,13 @@ QRectF BlockItem::boundingRect() const
 
 QPainterPath BlockItem::shape() const
 {
-    // The clickable area: the card itself, not the glow margin.
-    QPainterPath path;
-    path.addRoundedRect(bodyRect(), kCornerRadius, kCornerRadius);
-    return path;
+    if (isPin()) {
+        QPainterPath path;
+        path.addRoundedRect(bodyRect(), kCornerRadius, kCornerRadius);
+        return path;
+    }
+    return buildBlockShapePath(block_.shape, bodyRect(),
+                               QString::fromStdString(block_.customSvgPath), kCornerRadius);
 }
 
 void BlockItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option,
@@ -365,24 +371,63 @@ void BlockItem::paintModule(QPainter* painter)
 {
     const QRectF body = bodyRect();
     const bool selected = isSelected();
+    const QPainterPath card = buildBlockShapePath(
+        block_.shape, body, QString::fromStdString(block_.customSvgPath), kCornerRadius);
 
     // 1. Outer glow for selection or a mismatch finding.
     if (flagged_ || selected) {
-        painter->setPen(QPen(flagged_ ? colors::errorSoft() : colors::accentSoft(), 6.0));
+        QPen glow(flagged_ ? colors::errorSoft() : colors::accentSoft(), 6.0);
+        glow.setJoinStyle(Qt::RoundJoin);
+        painter->setPen(glow);
         painter->setBrush(Qt::NoBrush);
-        painter->drawRoundedRect(body, kCornerRadius, kCornerRadius);
+        painter->drawPath(card);
     }
 
-    // 2. Card body.
-    QPainterPath card;
-    card.addRoundedRect(body, kCornerRadius, kCornerRadius);
+    // 2. Card body fill.
     painter->fillPath(card, colors::cardFill());
 
-    // 3. Header strip, clipped to the card's rounded top corners.
+    // 3. Header strip, clipped to the silhouette's top region.
+    //    Give each hardware block archetype a subtle, readable header tint.
     QPainterPath headerBox;
     headerBox.addRect(QRectF(body.left(), body.top(), body.width(), kHeaderHeight));
-    const QColor headerColor = flagged_ ? colors::error().darker(260) : colors::moduleHeader();
+    QColor headerColor = colors::moduleHeader();
+    if (flagged_) {
+        headerColor = colors::error().darker(260);
+    } else if (block_.shape == circus::BlockShape::FlipFlop) {
+        headerColor = QColor(0x28, 0x3b, 0x38); // Subtle teal-slate for registers
+    } else if (block_.shape == circus::BlockShape::Alu) {
+        headerColor = QColor(0x3a, 0x2f, 0x4b); // Subtle indigo for ALU
+    } else if (block_.shape == circus::BlockShape::Mux) {
+        headerColor = QColor(0x3c, 0x35, 0x24); // Subtle warm amber-slate for Mux
+    } else if (block_.shape == circus::BlockShape::Control) {
+        headerColor = QColor(0x3b, 0x28, 0x3a); // Subtle plum for Control/Decoder
+    } else if (block_.shape == circus::BlockShape::RegFile) {
+        headerColor = QColor(0x22, 0x38, 0x48); // Deep blue for Register File
+    }
     painter->fillPath(card.intersected(headerBox), headerColor);
+
+    // 3b. Shape-specific internal visual cues (purely decorative):
+    //     - RegFile: subtle horizontal memory-bank divider lines.
+    //     - FlipFlop: classic clock-edge triangle notch at bottom center.
+    if (block_.shape == circus::BlockShape::RegFile) {
+        painter->save();
+        painter->setClipPath(card);
+        QPen bankPen(colors::cardBorder(), 1.0, Qt::DashLine);
+        painter->setPen(bankPen);
+        const double startY = body.top() + kHeaderHeight + kSubtitleHeight + 10.0;
+        for (double y = startY; y < body.bottom() - 8.0; y += 18.0) {
+            painter->drawLine(QPointF(body.left() + 8.0, y), QPointF(body.right() - 8.0, y));
+        }
+        painter->restore();
+    } else if (block_.shape == circus::BlockShape::FlipFlop) {
+        const double cx = body.center().x();
+        const double by = body.bottom();
+        QPolygonF clkTri;
+        clkTri << QPointF(cx - 8.0, by) << QPointF(cx, by - 10.0) << QPointF(cx + 8.0, by);
+        painter->setPen(QPen(colors::accent().darker(120), 1.4));
+        painter->setBrush(colors::canvas());
+        painter->drawPolygon(clkTri);
+    }
 
     // 4. Card outline: red when flagged, cyan when selected, lighter on hover.
     QColor border = colors::cardBorder();
@@ -396,7 +441,9 @@ void BlockItem::paintModule(QPainter* painter)
     } else if (hovered_) {
         border = colors::cardHover();
     }
-    painter->setPen(QPen(border, borderWidth));
+    QPen borderPen(border, borderWidth);
+    borderPen.setJoinStyle(Qt::RoundJoin);
+    painter->setPen(borderPen);
     painter->setBrush(Qt::NoBrush);
     painter->drawPath(card);
 
@@ -462,9 +509,10 @@ void BlockItem::paintModule(QPainter* painter)
     const QStringList inputs = inputPortNames();
     for (int i = 0; i < inputs.size(); ++i) {
         const double y = portRowY(i);
-        drawDot(QPointF(body.left(), y));
+        const double edgeX = shapeEdgeX(block_.shape, body, y, false);
+        drawDot(QPointF(edgeX, y));
         painter->setPen(colors::textMuted());
-        painter->drawText(QRectF(body.left() + 10, y - kPortRowHeight / 2, labelWidth, kPortRowHeight),
+        painter->drawText(QRectF(edgeX + 10, y - kPortRowHeight / 2, labelWidth, kPortRowHeight),
                           Qt::AlignVCenter | Qt::AlignLeft,
                           portMetrics.elidedText(inputs[i], Qt::ElideRight, labelWidth));
     }

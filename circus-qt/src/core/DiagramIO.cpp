@@ -237,6 +237,12 @@ JsonValue blockToJson(const DiagramBlock& b) {
     obj.set("y", b.y);
     obj.set("w", b.w);
     obj.set("h", b.h);
+    if (b.shape != BlockShape::Rectangle) {
+        obj.set("shape", blockShapeToString(b.shape));
+    }
+    if (!b.customSvgPath.empty()) {
+        obj.set("customSvgPath", b.customSvgPath);
+    }
     if (b.source.isValid()) {
         obj.set("source", sourceLocationToJson(b.source));
     }
@@ -245,9 +251,11 @@ JsonValue blockToJson(const DiagramBlock& b) {
 
 DiagramBlock blockFromJson(const JsonValue& obj) {
     DiagramBlock b;
-    b.id           = obj.atKey("id").asString();
-    b.kind         = blockKindFromString(obj.atKey("kind").asString("module"));
-    b.moduleName   = obj.atKey("moduleName").asString();
+    b.id            = obj.atKey("id").asString();
+    b.kind          = blockKindFromString(obj.atKey("kind").asString("module"));
+    b.shape         = blockShapeFromString(obj.atKey("shape").asString("rectangle"));
+    b.customSvgPath = obj.atKey("customSvgPath").asString();
+    b.moduleName    = obj.atKey("moduleName").asString();
     b.instanceName = obj.atKey("instanceName").asString();
     b.width        = std::max(1, static_cast<int>(obj.atKey("width").asInt(1)));
     b.enumType     = obj.atKey("enumType").asString();

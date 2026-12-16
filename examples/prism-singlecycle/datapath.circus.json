@@ -76,6 +76,7 @@
       "instanceName": "control",
       "kind": "module",
       "moduleName": "control",
+      "shape": "control",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/control.sv",
         "line": 7
@@ -91,6 +92,7 @@
       "instanceName": "registerFile",
       "kind": "module",
       "moduleName": "register_file",
+      "shape": "regfile",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/common/register_file/rtl/register_file.sv",
         "line": 13
@@ -106,6 +108,7 @@
       "instanceName": "alu",
       "kind": "module",
       "moduleName": "alu",
+      "shape": "alu",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/alu.sv",
         "line": 8
@@ -136,6 +139,7 @@
       "instanceName": "branch_control",
       "kind": "module",
       "moduleName": "branch_control",
+      "shape": "control",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/branch_control.sv",
         "line": 4
@@ -215,6 +219,7 @@
       "instanceName": "pc_mux",
       "kind": "module",
       "moduleName": "always_comb",
+      "shape": "mux",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 328
@@ -263,6 +268,7 @@
       "instanceName": "writeback_mux",
       "kind": "module",
       "moduleName": "always_comb",
+      "shape": "mux",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 384
@@ -295,6 +301,7 @@
       "instanceName": "reg_held_instruction",
       "kind": "module",
       "moduleName": "always_ff",
+      "shape": "flipflop",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 550
@@ -311,6 +318,7 @@
       "instanceName": "reg_fence_state",
       "kind": "module",
       "moduleName": "always_ff",
+      "shape": "flipflop",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 604
@@ -343,6 +351,7 @@
       "instanceName": "straddle_capture",
       "kind": "module",
       "moduleName": "always_ff",
+      "shape": "flipflop",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 703
@@ -359,6 +368,7 @@
       "instanceName": "architectural_boundary",
       "kind": "module",
       "moduleName": "always_ff",
+      "shape": "flipflop",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 720
@@ -391,6 +401,7 @@
       "instanceName": "retirement_observation",
       "kind": "module",
       "moduleName": "always_ff",
+      "shape": "flipflop",
       "source": {
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 776

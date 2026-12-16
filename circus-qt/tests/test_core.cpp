@@ -199,9 +199,9 @@ void testGenerateRtlAndSimulate(const fs::path& tmpRoot) {
     };
     d.interfaces.push_back(stream);
 
-    d.blocks.push_back({"b_src", BlockKind::Module, "src_mod", "u_src", 1, "", "", 100, 100, 180, 90, {}});
-    d.blocks.push_back({"b_dst", BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 400, 100, 180, 90, {}});
-    d.blocks.push_back({"p_out", BlockKind::OutputPin, "", "result", 8, "", "", 700, 120, 120, 40, {}});
+    d.blocks.push_back({"b_src", BlockKind::Module, "src_mod", "u_src", 1, "", "", 100, 100, 180, 90, {}, BlockShape::Rectangle, ""});
+    d.blocks.push_back({"b_dst", BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 400, 100, 180, 90, {}, BlockShape::Rectangle, ""});
+    d.blocks.push_back({"p_out", BlockKind::OutputPin, "", "result", 8, "", "", 700, 120, 120, 40, {}, BlockShape::Rectangle, ""});
 
     DiagramWire wIf;
     wIf.id = "w_stream";
@@ -323,7 +323,7 @@ void testImportPipeAndMismatchChecker() {
     // and corrupt a pin's bit width -> MismatchChecker MUST catch all three!
     Diagram broken = imported;
     broken.wires.pop_back();
-    broken.blocks.push_back({"b_ghost", BlockKind::Module, "ghost", "u_ghost", 1, "", "", 0, 0, 180, 90, {}});
+    broken.blocks.push_back({"b_ghost", BlockKind::Module, "ghost", "u_ghost", 1, "", "", 0, 0, 180, 90, {}, BlockShape::Rectangle, ""});
     for (auto& b : broken.blocks) {
         if (b.kind == BlockKind::OutputPin && b.instanceName == "total") {
             b.width = 8; // RTL has 16 bits!

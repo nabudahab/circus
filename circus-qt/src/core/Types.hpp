@@ -109,6 +109,41 @@ enum class BlockKind {
     OutputPin  // Top-level output port of the design
 };
 
+// Visual silhouette for a Module block on the canvas. Purely visual — never
+// alters RTL generation, elaboration, or mismatch checking.
+enum class BlockShape {
+    Rectangle, // Default rounded module card
+    Alu,       // Classic V-notched ALU trapezoid
+    Mux,       // Trapezoid multiplexer
+    Control,   // Chamfered/octagonal control or decoder unit
+    RegFile,   // Register file / memory bank card with slot lines
+    FlipFlop,  // Register / flip-flop with bottom clock triangle notch
+    CustomSvg  // Vector silhouette loaded from a user-supplied .svg file
+};
+
+inline std::string blockShapeToString(BlockShape shape) {
+    switch (shape) {
+        case BlockShape::Rectangle: return "rectangle";
+        case BlockShape::Alu:       return "alu";
+        case BlockShape::Mux:       return "mux";
+        case BlockShape::Control:   return "control";
+        case BlockShape::RegFile:   return "regfile";
+        case BlockShape::FlipFlop:  return "flipflop";
+        case BlockShape::CustomSvg: return "custom_svg";
+    }
+    return "rectangle";
+}
+
+inline BlockShape blockShapeFromString(const std::string& s) {
+    if (s == "alu")        return BlockShape::Alu;
+    if (s == "mux")        return BlockShape::Mux;
+    if (s == "control")    return BlockShape::Control;
+    if (s == "regfile")    return BlockShape::RegFile;
+    if (s == "flipflop")   return BlockShape::FlipFlop;
+    if (s == "custom_svg") return BlockShape::CustomSvg;
+    return BlockShape::Rectangle;
+}
+
 struct DiagramBlock {
     std::string    id;           // Stable unique ID (e.g. "b_alu")
     BlockKind      kind = BlockKind::Module;
@@ -122,6 +157,8 @@ struct DiagramBlock {
     double         w = 180.0;    // Canvas width
     double         h = 90.0;     // Canvas height
     SourceLocation source;       // Linked HDL file:line (filled by slang/generator)
+    BlockShape     shape = BlockShape::Rectangle; // Visual silhouette (modules)
+    std::string    customSvgPath; // Path to .svg when shape == CustomSvg
 };
 
 // What a wire carries between two blocks on the diagram.
