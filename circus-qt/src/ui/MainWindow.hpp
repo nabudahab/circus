@@ -35,6 +35,7 @@
 // =============================================================================
 
 #include "core/IdeLauncher.hpp"
+#include "core/TestbenchFinder.hpp"
 #include "core/Types.hpp"
 #include "core/VcdWaveform.hpp"
 
@@ -50,8 +51,10 @@ class QDockWidget;
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
+class QMenu;
 class QPlainTextEdit;
 class QThread;
+class QToolButton;
 
 namespace circus::ui {
 
@@ -142,6 +145,14 @@ private:
     void populateIdes();
     circus::IdeInfo currentIde() const;
     void openBlockSource(const QString& blockId);
+    void openTopTestbench();
+    void openBlockTestbench(const QString& blockId);
+    void openModuleTestbench(const std::string& moduleName,
+                             const circus::SourceLocation& moduleSource = {});
+    void populateTestbenchMenu();
+    std::vector<circus::TestbenchMatch> discoverTestbenches() const;
+    std::vector<std::string> testbenchSearchDirs(
+        const circus::SourceLocation& extraSource = {}) const;
     void openLocation(const circus::SourceLocation& location);
 
     // ---- Problems and log ----
@@ -173,6 +184,7 @@ private:
     QListWidget*    problemsList_ = nullptr;
     QPlainTextEdit* logView_ = nullptr;
     QComboBox*      ideCombo_ = nullptr;
+    QToolButton*    openTestbenchButton_ = nullptr;
     QLabel*         zoomLabel_ = nullptr;
 
     // ---- Actions (menu and toolbar entries) ----
@@ -196,6 +208,8 @@ private:
     QAction* checkAction_ = nullptr;
     QAction* runSimAction_ = nullptr;
     QAction* loadVcdAction_ = nullptr;
+    QAction* openTopTbAction_ = nullptr;
+    QMenu*   openTestbenchMenu_ = nullptr;
     QAction* controlsAction_ = nullptr;
     QAction* aboutAction_ = nullptr;
     // Actions disabled while a background task runs.

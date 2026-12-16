@@ -67,6 +67,10 @@ public:
 Q_SIGNALS:
     // The user pressed "Open HDL in <IDE>" for block `blockId`.
     void openSourceRequested(const QString& blockId);
+    // The user pressed "Open Testbench in <IDE>" for block `blockId`.
+    void openTestbenchRequested(const QString& blockId);
+    // The user pressed "Open Top Testbench in <IDE>" on the Diagram page.
+    void openTopTestbenchRequested();
 
 private:
     // ---- Page construction (called once from the constructor) ----
@@ -122,6 +126,7 @@ private:
     QLineEdit*   clockEdit_ = nullptr;
     QLineEdit*   resetEdit_ = nullptr;
     QCheckBox*   resetLowCheck_ = nullptr;
+    QPushButton* openTopTbButton_ = nullptr;
     QListWidget* interfaceList_ = nullptr;
     QListWidget* enumList_ = nullptr;
     QLabel*      diagramStats_ = nullptr;
@@ -134,6 +139,7 @@ private:
     QPlainTextEdit* descriptionEdit_ = nullptr;
     QLabel*         moduleSourceLabel_ = nullptr;
     QPushButton*    openHdlButton_ = nullptr;
+    QPushButton*    openModuleTbButton_ = nullptr;
 
     // Pin page
     QWidget*   pinPage_ = nullptr;

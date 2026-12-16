@@ -141,6 +141,8 @@ Q_SIGNALS:
     void settingsChanged();
     // A block asked to open its HDL source (double-click or context menu).
     void openSourceRequested(const QString& blockId);
+    // A block asked to open its testbench (context menu).
+    void openTestbenchRequested(const QString& blockId);
     // Wire mode turned on or off (also when the user presses Escape).
     void wireModeChanged(bool enabled);
     // Live values were recomputed (the Inspector refreshes its readout).

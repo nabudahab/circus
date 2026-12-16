@@ -47,6 +47,7 @@ add_library(circus_core STATIC
     src/core/VcdWaveform.cpp
     src/core/ValueFormatter.cpp
     src/core/IdeLauncher.cpp
+    src/core/TestbenchFinder.cpp
 )
 
 target_include_directories(circus_core PUBLIC

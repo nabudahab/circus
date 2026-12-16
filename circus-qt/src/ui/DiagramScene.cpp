@@ -308,6 +308,7 @@ BlockItem* DiagramScene::addBlockItem(const circus::DiagramBlock& block)
 
     // Signal-to-signal connection: forward the block's request unchanged.
     connect(item, &BlockItem::openSourceRequested, this, &DiagramScene::openSourceRequested);
+    connect(item, &BlockItem::openTestbenchRequested, this, &DiagramScene::openTestbenchRequested);
     // Queued: the item must not be deleted inside its own context menu
     // handler, so the deletion runs after that handler returns.
     connect(

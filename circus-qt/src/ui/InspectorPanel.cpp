@@ -473,6 +473,8 @@ void InspectorPanel::setIdeName(const QString& name)
 {
     ideName_ = name;
     openHdlButton_->setText(tr("Open HDL in %1").arg(name));
+    openModuleTbButton_->setText(tr("Open Testbench in %1").arg(name));
+    openTopTbButton_->setText(tr("Open Top Testbench in %1").arg(name));
 }
 
 // -----------------------------------------------------------------------------
@@ -500,6 +502,10 @@ QWidget* InspectorPanel::buildDiagramPage()
     form->addRow(tr("Clock"), clockEdit_);
     form->addRow(tr("Reset"), resetEdit_);
     form->addRow(QString(), resetLowCheck_);
+    openTopTbButton_ = new QPushButton(tr("Open Top Testbench in %1").arg(ideName_));
+    openTopTbButton_->setObjectName(QStringLiteral("openTopTbButton"));
+    openTopTbButton_->setMinimumHeight(30);
+    form->addRow(openTopTbButton_);
     layout->addWidget(topGroup);
 
     // editingFinished fires on Enter or when the field loses focus.
@@ -507,6 +513,7 @@ QWidget* InspectorPanel::buildDiagramPage()
         connect(edit, &QLineEdit::editingFinished, this, &InspectorPanel::applyDiagramEdits);
     }
     connect(resetLowCheck_, &QCheckBox::toggled, this, &InspectorPanel::applyDiagramEdits);
+    connect(openTopTbButton_, &QPushButton::clicked, this, &InspectorPanel::openTopTestbenchRequested);
 
     // A list with New / Edit / Remove buttons, used for interfaces and enums.
     auto makeListGroup = [this, layout](const QString& title, QListWidget*& list,
@@ -592,6 +599,10 @@ QWidget* InspectorPanel::buildModulePage()
     openHdlButton_->setProperty("accent", true);
     openHdlButton_->setMinimumHeight(34);
     hdlLayout->addWidget(openHdlButton_);
+    openModuleTbButton_ = new QPushButton(tr("Open Testbench in %1").arg(ideName_));
+    openModuleTbButton_->setObjectName(QStringLiteral("openModuleTbButton"));
+    openModuleTbButton_->setMinimumHeight(30);
+    hdlLayout->addWidget(openModuleTbButton_);
     layout->addWidget(hdlGroup);
     layout->addStretch();
 
@@ -602,6 +613,11 @@ QWidget* InspectorPanel::buildModulePage()
     connect(openHdlButton_, &QPushButton::clicked, this, [this]() {
         if (!currentId_.isEmpty()) {
             Q_EMIT openSourceRequested(currentId_);
+        }
+    });
+    connect(openModuleTbButton_, &QPushButton::clicked, this, [this]() {
+        if (!currentId_.isEmpty()) {
+            Q_EMIT openTestbenchRequested(currentId_);
         }
     });
     return page;

@@ -626,6 +626,8 @@ void BlockItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
     QMenu menu;
     QAction* openAction = menu.addAction(tr("Open HDL in IDE"));
     openAction->setEnabled(!isPin() || block_.source.isValid());
+    QAction* openTbAction = menu.addAction(tr("Open Testbench in IDE"));
+    openTbAction->setEnabled(!isPin());
     menu.addSeparator();
     QAction* deleteAction = menu.addAction(tr("Delete"));
 
@@ -633,6 +635,8 @@ void BlockItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
     QAction* chosen = menu.exec(event->screenPos());
     if (chosen == openAction) {
         Q_EMIT openSourceRequested(id());
+    } else if (chosen == openTbAction) {
+        Q_EMIT openTestbenchRequested(id());
     } else if (chosen == deleteAction) {
         Q_EMIT deleteRequested(id());
     }

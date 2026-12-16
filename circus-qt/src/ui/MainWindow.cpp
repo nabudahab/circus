@@ -50,6 +50,7 @@
 #include <QThread>
 #include <QTime>
 #include <QToolBar>
+#include <QToolButton>
 
 #include <memory>
 
@@ -182,6 +183,9 @@ void MainWindow::createActions()
                                tr("Simulate the testbench with Verilator and load the waveform"));
     loadVcdAction_ = makeAction(tr("&Load VCD..."), QKeySequence(Qt::CTRL | Qt::Key_L),
                                 tr("Open an existing VCD waveform"));
+    openTopTbAction_ = makeAction(tr("Open &Top Testbench"), QKeySequence(Qt::CTRL | Qt::Key_T),
+                                  tr("Open the top-level module's testbench in the chosen IDE"));
+    openTopTbAction_->setObjectName(QStringLiteral("openTopTbAction"));
 
     // ---- Help ----
     controlsAction_ = makeAction(tr("Canvas &Controls"), QKeySequence(), tr("Mouse and keyboard controls"));
@@ -220,6 +224,10 @@ void MainWindow::createMenus()
 
     QMenu* sim = menuBar()->addMenu(tr("&Simulation"));
     sim->addActions({runSimAction_, loadVcdAction_});
+    sim->addSeparator();
+    sim->addAction(openTopTbAction_);
+    openTestbenchMenu_ = sim->addMenu(tr("Open &Testbench"));
+    openTestbenchMenu_->setObjectName(QStringLiteral("openTestbenchMenu"));
 
     // The View menu is filled in createDocks() with each dock's toggle.
     menuBar()->addMenu(tr("&View"))->setObjectName(QStringLiteral("viewMenu"));
@@ -256,12 +264,25 @@ void MainWindow::createToolbars()
     importFilesAction_->setIconText(tr("Import RTL"));
     checkAction_->setIconText(tr("Check"));
 
-    // An expanding blank widget pushes the IDE selector to the right edge.
+    // An expanding blank widget pushes Open Testbench and the IDE selector
+    // to the right edge of the main toolbar.
     auto* spacer = new QWidget(main);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     main->addWidget(spacer);
 
-    auto* ideLabel = new QLabel(tr("Open HDL in "), main);
+    openTestbenchButton_ = new QToolButton(main);
+    openTestbenchButton_->setObjectName(QStringLiteral("openTestbenchButton"));
+    openTestbenchButton_->setText(tr("Open Testbench"));
+    openTestbenchButton_->setProperty("accent", true);
+    openTestbenchButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    openTestbenchButton_->setPopupMode(QToolButton::MenuButtonPopup);
+    openTestbenchButton_->setMenu(openTestbenchMenu_);
+    openTestbenchButton_->setToolTip(
+        tr("Open the top-level testbench (Ctrl+T), or click the arrow to pick an internal module testbench"));
+    main->addWidget(openTestbenchButton_);
+
+    auto* ideLabel = new QLabel(tr("IDE "), main);
+    ideLabel->setContentsMargins(6, 0, 0, 0);
     main->addWidget(ideLabel);
     ideCombo_ = new QComboBox(main);
     ideCombo_->setObjectName(QStringLiteral("ideCombo"));
@@ -387,6 +408,9 @@ void MainWindow::connectSignals()
     // ---- Simulation ----
     connect(runSimAction_, &QAction::triggered, this, &MainWindow::runVerilator);
     connect(loadVcdAction_, &QAction::triggered, this, &MainWindow::loadVcdDialog);
+    connect(openTopTbAction_, &QAction::triggered, this, &MainWindow::openTopTestbench);
+    connect(openTestbenchMenu_, &QMenu::aboutToShow, this, &MainWindow::populateTestbenchMenu);
+    connect(openTestbenchButton_, &QToolButton::clicked, this, &MainWindow::openTopTestbench);
     connect(simToolbar_, &SimToolbar::runVerilatorRequested, this, &MainWindow::runVerilator);
     connect(simToolbar_, &SimToolbar::loadVcdRequested, this, &MainWindow::loadVcdDialog);
     connect(simToolbar_, &SimToolbar::clockSignalChanged, this, &MainWindow::recomputeCycles);
@@ -397,7 +421,10 @@ void MainWindow::connectSignals()
     connect(scene_, &DiagramScene::statusMessage, this,
             [this](const QString& message) { statusBar()->showMessage(message, 6000); });
     connect(scene_, &DiagramScene::openSourceRequested, this, &MainWindow::openBlockSource);
+    connect(scene_, &DiagramScene::openTestbenchRequested, this, &MainWindow::openBlockTestbench);
     connect(inspector_, &InspectorPanel::openSourceRequested, this, &MainWindow::openBlockSource);
+    connect(inspector_, &InspectorPanel::openTestbenchRequested, this, &MainWindow::openBlockTestbench);
+    connect(inspector_, &InspectorPanel::openTopTestbenchRequested, this, &MainWindow::openTopTestbench);
 
     // ---- Problems ----
     connect(problemsList_, &QListWidget::itemClicked, this, &MainWindow::onProblemClicked);
@@ -421,7 +448,8 @@ void MainWindow::connectSignals()
                "Middle-drag, or Space + drag: pan from anywhere\n"
                "Shift + drag on empty canvas: select several items\n"
                "Double-click a module: open its HDL in the chosen IDE\n"
-               "Right-click a block: open HDL or delete\n"
+               "Right-click a block: open HDL, open testbench, or delete\n"
+               "Ctrl+T: open the top-level testbench in the chosen IDE\n"
                "W: draw wires (click source, then target); Esc: stop\n"
                "M / I / O: add module / input pin / output pin\n"
                "Delete or Backspace: delete the selection\n"
@@ -1181,6 +1209,121 @@ void MainWindow::openBlockSource(const QString& blockId)
         return;
     }
     openLocation(location);
+}
+
+std::vector<std::string> MainWindow::testbenchSearchDirs(
+    const circus::SourceLocation& extraSource) const
+{
+    std::vector<std::string> dirs;
+    if (extraSource.isValid()) {
+        for (const std::string& d : circus::deriveSearchDirsFromSource(extraSource.file)) {
+            dirs.push_back(d);
+        }
+    }
+    if (!currentFile_.isEmpty()) {
+        dirs.push_back(QFileInfo(currentFile_).absolutePath().toStdString());
+    }
+    if (!rtlFiles_.isEmpty()) {
+        for (const std::string& d :
+             circus::deriveSearchDirsFromSource(rtlFiles_.first().toStdString())) {
+            dirs.push_back(d);
+        }
+    }
+    return dirs;
+}
+
+std::vector<circus::TestbenchMatch> MainWindow::discoverTestbenches() const
+{
+    return circus::findTestbenchesForDiagram(scene_->diagram(), rtlFilesAsStd(),
+                                             testbenchSearchDirs());
+}
+
+void MainWindow::openTopTestbench()
+{
+    const std::string top = scene_->settings().topModule;
+    if (top.empty()) {
+        QMessageBox::information(this, tr("Open Testbench"),
+                                 tr("This diagram has no top module name set."));
+        return;
+    }
+    openModuleTestbench(top);
+}
+
+void MainWindow::openBlockTestbench(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || item->isPin()) {
+        return;
+    }
+    openModuleTestbench(item->block().moduleName, item->block().source);
+}
+
+void MainWindow::openModuleTestbench(const std::string& moduleName,
+                                     const circus::SourceLocation& moduleSource)
+{
+    if (moduleName.empty()) {
+        return;
+    }
+    std::vector<std::string> dirs = testbenchSearchDirs(moduleSource);
+    // Also include directories derived from any linked block in the diagram so
+    // a top-level testbench next to the RTL is found even when the diagram
+    // JSON lives in another folder.
+    for (const BlockItem* item : scene_->blockItems()) {
+        if (item->block().source.isValid()) {
+            for (const std::string& d :
+                 circus::deriveSearchDirsFromSource(item->block().source.file)) {
+                dirs.push_back(d);
+            }
+        }
+    }
+    const circus::TestbenchMatch match =
+        circus::findTestbenchForModule(moduleName, rtlFilesAsStd(), dirs);
+    if (!match.isValid()) {
+        QMessageBox::information(
+            this, tr("Open Testbench"),
+            tr("No testbench was found for module \"%1\".\n\n"
+               "Circus looks for tb_%1, %1_tb, testbench_%1, %1_testbench, test_%1, or sim_%1 "
+               "(.sv, .v, .cpp, .py) in the design's RTL sources and nearby folders.\n\n"
+               "Use RTL > Generate RTL to create a top-level testbench, or add your testbench "
+               "files via File > Set RTL Sources.")
+                .arg(toQ(moduleName)));
+        return;
+    }
+    openLocation(match.location);
+}
+
+void MainWindow::populateTestbenchMenu()
+{
+    openTestbenchMenu_->clear();
+    const std::vector<circus::TestbenchMatch> matches = discoverTestbenches();
+    if (matches.empty()) {
+        QAction* emptyAction = openTestbenchMenu_->addAction(tr("No testbenches found"));
+        emptyAction->setEnabled(false);
+        openTestbenchMenu_->addSeparator();
+        openTestbenchMenu_->addAction(rtlSourcesAction_);
+        return;
+    }
+
+    bool addedTop = false;
+    bool addedSeparator = false;
+    for (const circus::TestbenchMatch& match : matches) {
+        if (match.isTopLevel) {
+            addedTop = true;
+        } else if (addedTop && !addedSeparator) {
+            openTestbenchMenu_->addSeparator();
+            addedSeparator = true;
+        }
+        const QString label = match.isTopLevel
+                                  ? tr("%1  (top: %2)")
+                                        .arg(toQ(match.testbenchName), toQ(match.moduleName))
+                                  : tr("%1  (%2)")
+                                        .arg(toQ(match.testbenchName), toQ(match.moduleName));
+        QAction* action = openTestbenchMenu_->addAction(label);
+        action->setData(toQ(match.location.file));
+        action->setToolTip(describeLocation(match.location));
+        const circus::SourceLocation loc = match.location;
+        connect(action, &QAction::triggered, this, [this, loc]() { openLocation(loc); });
+    }
 }
 
 void MainWindow::openLocation(const circus::SourceLocation& location)

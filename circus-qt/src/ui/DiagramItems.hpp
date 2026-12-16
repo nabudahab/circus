@@ -119,6 +119,8 @@ public:
 Q_SIGNALS:
     // Double-click or "Open HDL in IDE" from the context menu.
     void openSourceRequested(const QString& blockId);
+    // "Open Testbench in IDE" from the context menu.
+    void openTestbenchRequested(const QString& blockId);
     // "Delete" from the context menu. The scene deletes us later (queued),
     // because an item must not be deleted inside its own event handler.
     void deleteRequested(const QString& blockId);

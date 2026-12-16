@@ -34,11 +34,16 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWheelEvent>
@@ -556,6 +561,90 @@ void testEditorPickerAlwaysVisible()
          std::to_string(window.minimumWidth()) + " px) up");
 }
 
+// -----------------------------------------------------------------------------
+// Test 6: Open Testbench menu & buttons discover top + internal testbenches
+// -----------------------------------------------------------------------------
+void testOpenTestbenchMenu()
+{
+    QTemporaryDir tmp;
+    check(tmp.isValid(), "could not create temporary project dir for testbench UI test");
+    const QDir root(tmp.path());
+    check(root.mkpath(QStringLiteral("rtl")) && root.mkpath(QStringLiteral("tb")),
+          "could not create rtl/ and tb/ subdirs");
+
+    auto writeFile = [](const QString& path, const QString& text) {
+        QFile f(path);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Text),
+              "could not write " + path.toStdString());
+        QTextStream(&f) << text;
+    };
+
+    const QString socSv = root.filePath(QStringLiteral("rtl/soc.sv"));
+    const QString aluSv = root.filePath(QStringLiteral("rtl/alu.sv"));
+    const QString tbSoc = root.filePath(QStringLiteral("tb/tb_soc.sv"));
+    const QString tbAlu = root.filePath(QStringLiteral("tb/alu_tb.sv"));
+    writeFile(socSv, QStringLiteral("module soc; endmodule\n"));
+    writeFile(aluSv, QStringLiteral("module alu; endmodule\n"));
+    writeFile(tbSoc, QStringLiteral("module tb_soc;\nendmodule\n"));
+    writeFile(tbAlu, QStringLiteral("module alu_tb;\nendmodule\n"));
+
+    circus::Diagram diagram;
+    diagram.topModule = "soc";
+    circus::DiagramBlock alu;
+    alu.id = "b_alu";
+    alu.kind = circus::BlockKind::Module;
+    alu.moduleName = "alu";
+    alu.instanceName = "u_alu";
+    alu.source = {aluSv.toStdString(), 1};
+    diagram.blocks.push_back(alu);
+
+    circus::DiagramBlock dec;
+    dec.id = "b_dec";
+    dec.kind = circus::BlockKind::Module;
+    dec.moduleName = "decoder";
+    dec.instanceName = "u_dec";
+    diagram.blocks.push_back(dec);
+
+    const QString diagPath = root.filePath(QStringLiteral("soc.circus.json"));
+    std::string error;
+    check(circus::saveDiagramToFile(diagram, diagPath.toStdString(), &error),
+          "could not save test diagram: " + error);
+
+    circus::ui::MainWindow window;
+    check(window.openPath(diagPath), "MainWindow::openPath failed on test diagram");
+
+    auto* tbMenu = window.findChild<QMenu*>(QStringLiteral("openTestbenchMenu"));
+    auto* mainTbBtn = window.findChild<QToolButton*>(QStringLiteral("openTestbenchButton"));
+    auto* topTbBtn = window.findChild<QPushButton*>(QStringLiteral("openTopTbButton"));
+    auto* modTbBtn = window.findChild<QPushButton*>(QStringLiteral("openModuleTbButton"));
+    check(tbMenu != nullptr && mainTbBtn != nullptr && topTbBtn != nullptr && modTbBtn != nullptr,
+          "expected Open Testbench menu and buttons to exist");
+    check(mainTbBtn->menu() == tbMenu,
+          "Main toolbar Open Testbench button should share openTestbenchMenu");
+
+    // Trigger dynamic menu population just like Qt does right before showing it.
+    Q_EMIT tbMenu->aboutToShow();
+    QList<QAction*> nonSep;
+    for (QAction* a : tbMenu->actions()) {
+        if (!a->isSeparator()) {
+            nonSep << a;
+        }
+    }
+    check(nonSep.size() == 2,
+          "expected 2 testbench entries (top soc + internal alu), got " +
+              std::to_string(nonSep.size()));
+    check(nonSep[0]->text().contains(QStringLiteral("tb_soc")) &&
+              nonSep[0]->text().contains(QStringLiteral("top: soc")),
+          "first testbench menu item should be top-level tb_soc, got: " +
+              nonSep[0]->text().toStdString());
+    check(nonSep[1]->text().contains(QStringLiteral("alu_tb")) &&
+              nonSep[1]->text().contains(QStringLiteral("alu")),
+          "second testbench menu item should be internal alu_tb, got: " +
+              nonSep[1]->text().toStdString());
+
+    pass("Open Testbench menu lists top-level and existing internal module testbenches");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -592,6 +681,7 @@ int main(int argc, char* argv[])
     }
 
     testEditorPickerAlwaysVisible();
+    testOpenTestbenchMenu();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;

@@ -19,6 +19,7 @@
 #include "core/MismatchChecker.hpp"
 #include "core/RtlGenerator.hpp"
 #include "core/SlangFrontend.hpp"
+#include "core/TestbenchFinder.hpp"
 #include "core/Types.hpp"
 #include "core/ValueFormatter.hpp"
 #include "core/VcdWaveform.hpp"
@@ -569,6 +570,92 @@ void testEditorOnOtherDisplay(const fs::path& tmpRoot) {
     pass("Req #4: an editor already running on another display is detected");
 }
 
+// =============================================================================
+// Test 8: Testbench discovery for top-level and internal modules
+// =============================================================================
+void testTestbenchFinder(const fs::path& tmpRoot) {
+    const fs::path proj = tmpRoot / "tb_finder_proj";
+    fs::create_directories(proj / "rtl" / "units");
+    fs::create_directories(proj / "tb");
+    fs::create_directories(proj / "sim");
+    fs::create_directories(proj / "build");
+
+    auto writeText = [](const fs::path& p, const std::string& content) {
+        std::ofstream out(p);
+        out << content;
+    };
+
+    const fs::path socSv = proj / "rtl" / "soc.sv";
+    const fs::path aluSv = proj / "rtl" / "units" / "alu.sv";
+    const fs::path rfSv  = proj / "rtl" / "units" / "regfile.sv";
+    const fs::path decSv = proj / "rtl" / "units" / "decoder.sv";
+    const fs::path tbSoc = proj / "tb" / "tb_soc.sv";
+    const fs::path tbAlu = proj / "tb" / "alu_tb.sv";
+    const fs::path tbRf  = proj / "sim" / "tb_regfile.cpp";
+    const fs::path tbDecSkipped = proj / "build" / "tb_decoder.sv";
+
+    writeText(socSv, "module soc; endmodule\n");
+    writeText(aluSv, "module alu; endmodule\n");
+    writeText(rfSv,  "module regfile; endmodule\n");
+    writeText(decSv, "module decoder; endmodule\n");
+    writeText(tbSoc, "// Top testbench\n// comment\nmodule tb_soc;\nendmodule\n");
+    writeText(tbAlu, "// ALU unit testbench\nmodule automatic alu_tb;\nendmodule\n");
+    writeText(tbRf,  "// Verilator C++ harness for regfile\nint main() { return 0; }\n");
+    writeText(tbDecSkipped, "module tb_decoder;\nendmodule\n");
+
+    // 1. Direct module lookups using search dir.
+    const auto socMatch = findTestbenchForModule("soc", {}, {proj.string()});
+    check(socMatch.isValid(), "should find tb_soc.sv");
+    check(socMatch.testbenchName == "tb_soc", "expected testbenchName tb_soc");
+    check(socMatch.location.line == 3, "expected module tb_soc on line 3");
+
+    const auto aluMatch = findTestbenchForModule("alu", {}, {proj.string()});
+    check(aluMatch.isValid(), "should find alu_tb.sv");
+    check(aluMatch.testbenchName == "alu_tb", "expected testbenchName alu_tb");
+    check(aluMatch.location.line == 2, "expected module alu_tb on line 2");
+
+    const auto rfMatch = findTestbenchForModule("regfile", {}, {proj.string()});
+    check(rfMatch.isValid(), "should find Verilator C++ tb_regfile.cpp");
+    check(rfMatch.location.line == 1, "C++ testbench should default to line 1");
+
+    const auto decMatch = findTestbenchForModule("decoder", {}, {proj.string()});
+    check(!decMatch.isValid(), "testbenches inside build/ must be skipped");
+
+    const auto combMatch = findTestbenchForModule("always_comb", {}, {proj.string()});
+    check(!combMatch.isValid(), "synthetic always_comb blocks have no testbench");
+
+    // 2. Diagram-level discovery using only linked block sources (no rtlFiles
+    //    or extraSearchDirs): walks up from rtl/units/ to find sibling tb/ and sim/.
+    Diagram diag;
+    diag.topModule = "soc";
+    auto addMod = [&](const std::string& id, const std::string& mod, const std::string& inst,
+                      const fs::path& src) {
+        DiagramBlock b;
+        b.id = id;
+        b.kind = BlockKind::Module;
+        b.moduleName = mod;
+        b.instanceName = inst;
+        b.source = {src.string(), 1};
+        diag.blocks.push_back(b);
+    };
+    addMod("b_alu1", "alu", "u_alu0", aluSv);
+    addMod("b_alu2", "alu", "u_alu1", aluSv); // duplicate module type
+    addMod("b_rf",   "regfile", "u_rf", rfSv);
+    addMod("b_dec",  "decoder", "u_dec", decSv);
+    addMod("b_comb", "always_comb", "always_comb_0", socSv);
+
+    const auto all = findTestbenchesForDiagram(diag, {}, {});
+    check(all.size() == 3, "expected 3 testbenches (top soc + internal alu, regfile)");
+    check(all[0].isTopLevel && all[0].moduleName == "soc" && all[0].location.line == 3,
+          "first match should be top-level soc");
+    check(!all[1].isTopLevel && all[1].moduleName == "alu" && all[1].location.line == 2,
+          "second match should be internal alu (sorted)");
+    check(!all[2].isTopLevel && all[2].moduleName == "regfile",
+          "third match should be internal regfile (sorted)");
+
+    pass("TestbenchFinder: top-level and internal SV/C++ testbenches discovered deterministically");
+}
+
 } // namespace
 
 int main() {
@@ -584,6 +671,7 @@ int main() {
     testAluEnumCyclePlayback(tmpRoot);
     testIdeLauncher();
     testEditorOnOtherDisplay(tmpRoot);
+    testTestbenchFinder(tmpRoot);
 
     fs::remove_all(tmpRoot, ec);
     std::cout << "\nAll " << gTestsPassed << " core tests passed.\n";

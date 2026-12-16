@@ -114,6 +114,15 @@ QToolButton:hover { background: #222935; border-color: #343e4e; }
 QToolButton:pressed { background: #1a2230; }
 QToolButton:checked { background: #13344a; border-color: #38bdf8; color: #e0f4ff; }
 QToolButton:disabled { color: #5a6474; }
+QToolButton[accent="true"] { background: #0e4a6e; border: 1px solid #38bdf8; color: #f0f8ff;
+                             font-weight: 600; padding: 4px 10px; }
+QToolButton[accent="true"]:hover { background: #135f8c; }
+QToolButton[accent="true"]:pressed { background: #0b3c5a; }
+QToolButton[accent="true"][popupMode="1"] { padding-right: 22px; }
+QToolButton[accent="true"]::menu-button { border-left: 1px solid #38bdf8; width: 18px;
+                                          border-top-right-radius: 4px;
+                                          border-bottom-right-radius: 4px; }
+QToolButton[accent="true"]::menu-button:hover { background: #135f8c; }
 
 /* ---- Push buttons; set property accent="true" for the primary action ------- */
 QPushButton { background: #222935; border: 1px solid #343e4e; border-radius: 5px;
