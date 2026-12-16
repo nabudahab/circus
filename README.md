@@ -2,8 +2,8 @@
 
 # Circus
 
-Circus is a native **C++20 + Qt6** desktop application for designing, checking,
-and debugging SystemVerilog RTL as interactive functional block diagrams.
+Circus is a desktop application for designing, checking, and debugging
+SystemVerilog RTL as interactive functional block diagrams.
 
 ![Circus live demo: cycle-by-cycle PWM debugging, visual FSM state replay with SystemVerilog-2012 codegen, 3-Block HDL view, and an RV32I core datapath](assets/circus-demo.gif)
 
