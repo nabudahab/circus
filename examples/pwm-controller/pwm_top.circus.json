@@ -1,0 +1,435 @@
+{
+  "blocks": [
+    {
+      "description": "Enable PWM output (0 holds FSM in OFF)",
+      "h": 58.0,
+      "id": "pin_enable",
+      "instanceName": "enable",
+      "kind": "input_pin",
+      "moduleName": "",
+      "shape": "rectangle",
+      "source": {
+        "file": "rtl/pwm_top.sv",
+        "line": 10
+      },
+      "w": 150.0,
+      "width": 1,
+      "x": 20.0,
+      "y": 115.0
+    },
+    {
+      "description": "Pulse high for 1 cycle to step duty cycle",
+      "h": 58.0,
+      "id": "pin_btn_step",
+      "instanceName": "btn_step",
+      "kind": "input_pin",
+      "moduleName": "",
+      "shape": "rectangle",
+      "source": {
+        "file": "rtl/pwm_top.sv",
+        "line": 11
+      },
+      "w": 150.0,
+      "width": 1,
+      "x": 20.0,
+      "y": 215.0
+    },
+    {
+      "description": "4-state duty-cycle FSM (double-click to edit)",
+      "fsm": {
+        "encoding": "binary",
+        "inputs": [
+          {
+            "dir": "input",
+            "name": "enable",
+            "width": 1
+          },
+          {
+            "dir": "input",
+            "name": "btn_step",
+            "width": 1
+          }
+        ],
+        "outputs": [
+          {
+            "defaultValue": "MODE_OFF",
+            "dir": "output",
+            "enumType": "pwm_mode_t",
+            "name": "mode",
+            "width": 2
+          },
+          {
+            "defaultValue": "1'b0",
+            "dir": "output",
+            "name": "run_en",
+            "width": 1
+          }
+        ],
+        "resetKind": "async",
+        "resetStateId": "st_off",
+        "showOutputsOnStates": true,
+        "stateTypeName": "pwm_state_t",
+        "states": [
+          {
+            "id": "st_off",
+            "name": "OFF",
+            "radius": 58.0,
+            "x": -350.0,
+            "y": 0.0
+          },
+          {
+            "color": "#1b3a2b",
+            "id": "st_25",
+            "name": "DUTY_25",
+            "outputs": [
+              {
+                "signal": "mode",
+                "value": "MODE_DUTY_25"
+              },
+              {
+                "signal": "run_en",
+                "value": "1'b1"
+              }
+            ],
+            "radius": 74.0,
+            "x": 0.0,
+            "y": -200.0
+          },
+          {
+            "color": "#263c59",
+            "id": "st_50",
+            "name": "DUTY_50",
+            "outputs": [
+              {
+                "signal": "mode",
+                "value": "MODE_DUTY_50"
+              },
+              {
+                "signal": "run_en",
+                "value": "1'b1"
+              }
+            ],
+            "radius": 74.0,
+            "x": 350.0,
+            "y": 0.0
+          },
+          {
+            "color": "#423118",
+            "id": "st_75",
+            "name": "DUTY_75",
+            "outputs": [
+              {
+                "signal": "mode",
+                "value": "MODE_DUTY_75"
+              },
+              {
+                "signal": "run_en",
+                "value": "1'b1"
+              }
+            ],
+            "radius": 74.0,
+            "x": 0.0,
+            "y": 200.0
+          }
+        ],
+        "transitions": [
+          {
+            "condition": "enable",
+            "fromStateId": "st_off",
+            "id": "tr_off_25",
+            "priority": 0,
+            "toStateId": "st_25"
+          },
+          {
+            "condition": "!enable",
+            "fromStateId": "st_25",
+            "id": "tr_25_off",
+            "priority": 0,
+            "toStateId": "st_off"
+          },
+          {
+            "condition": "btn_step",
+            "fromStateId": "st_25",
+            "id": "tr_25_50",
+            "priority": 1,
+            "toStateId": "st_50"
+          },
+          {
+            "condition": "!enable",
+            "ctrlOffsetY": 65.0,
+            "fromStateId": "st_50",
+            "id": "tr_50_off",
+            "priority": 0,
+            "toStateId": "st_off"
+          },
+          {
+            "condition": "btn_step",
+            "fromStateId": "st_50",
+            "id": "tr_50_75",
+            "priority": 1,
+            "toStateId": "st_75"
+          },
+          {
+            "condition": "!enable",
+            "fromStateId": "st_75",
+            "id": "tr_75_off",
+            "priority": 0,
+            "toStateId": "st_off"
+          },
+          {
+            "condition": "btn_step",
+            "ctrlOffsetX": -75.0,
+            "fromStateId": "st_75",
+            "id": "tr_75_25",
+            "priority": 1,
+            "toStateId": "st_25"
+          }
+        ]
+      },
+      "h": 110.0,
+      "id": "u_fsm",
+      "instanceName": "u_fsm",
+      "kind": "module",
+      "moduleName": "mode_fsm",
+      "shape": "control",
+      "source": {
+        "file": "rtl/mode_fsm.sv",
+        "line": 4
+      },
+      "w": 200.0,
+      "width": 1,
+      "x": 330.0,
+      "y": 140.0
+    },
+    {
+      "description": "Maps mode to fixed period & duty threshold",
+      "h": 100.0,
+      "id": "u_dec",
+      "instanceName": "u_dec",
+      "kind": "module",
+      "moduleName": "duty_decoder",
+      "shape": "rectangle",
+      "source": {
+        "file": "rtl/duty_decoder.sv",
+        "line": 17
+      },
+      "w": 200.0,
+      "width": 1,
+      "x": 750.0,
+      "y": 55.0
+    },
+    {
+      "description": "Period counter / clock divider (0..period)",
+      "h": 105.0,
+      "id": "u_cnt",
+      "instanceName": "u_cnt",
+      "kind": "module",
+      "moduleName": "pwm_counter",
+      "shape": "flip_flop",
+      "source": {
+        "file": "rtl/pwm_counter.sv",
+        "line": 4
+      },
+      "w": 200.0,
+      "width": 1,
+      "x": 1070.0,
+      "y": 240.0
+    },
+    {
+      "description": "High while cnt < threshold",
+      "h": 100.0,
+      "id": "u_cmp",
+      "instanceName": "u_cmp",
+      "kind": "module",
+      "moduleName": "duty_compare",
+      "shape": "alu",
+      "source": {
+        "file": "rtl/duty_compare.sv",
+        "line": 4
+      },
+      "w": 195.0,
+      "width": 1,
+      "x": 1370.0,
+      "y": 75.0
+    },
+    {
+      "description": "PWM output pulse",
+      "h": 58.0,
+      "id": "pin_pwm_out",
+      "instanceName": "pwm_out",
+      "kind": "output_pin",
+      "moduleName": "",
+      "shape": "rectangle",
+      "source": {
+        "file": "rtl/pwm_top.sv",
+        "line": 12
+      },
+      "w": 150.0,
+      "width": 1,
+      "x": 1730.0,
+      "y": 95.0
+    },
+    {
+      "description": "Pulses high once per PWM period",
+      "h": 58.0,
+      "id": "pin_wrap",
+      "instanceName": "wrap",
+      "kind": "output_pin",
+      "moduleName": "",
+      "shape": "rectangle",
+      "source": {
+        "file": "rtl/pwm_top.sv",
+        "line": 13
+      },
+      "w": 150.0,
+      "width": 1,
+      "x": 1730.0,
+      "y": 265.0
+    }
+  ],
+  "clockName": "clk",
+  "enums": [
+    {
+      "name": "pwm_mode_t",
+      "values": [
+        {
+          "name": "MODE_OFF",
+          "value": 0
+        },
+        {
+          "name": "MODE_DUTY_25",
+          "value": 1
+        },
+        {
+          "name": "MODE_DUTY_50",
+          "value": 2
+        },
+        {
+          "name": "MODE_DUTY_75",
+          "value": 3
+        }
+      ],
+      "width": 2
+    }
+  ],
+  "interfaces": [],
+  "resetActiveLow": true,
+  "resetName": "rst_n",
+  "rtlFiles": [
+    "rtl/pwm_top_pkg.sv",
+    "rtl/mode_fsm.sv",
+    "rtl/duty_decoder.sv",
+    "rtl/pwm_counter.sv",
+    "rtl/duty_compare.sv",
+    "rtl/pwm_top.sv"
+  ],
+  "simFiles": [
+    "tb/tb_pwm_top.sv"
+  ],
+  "testbench": "tb_pwm_top",
+  "topModule": "pwm_top",
+  "vcdScope": "dut",
+  "wires": [
+    {
+      "displayFormat": "Auto",
+      "id": "w_enable",
+      "kind": "signal",
+      "signalName": "enable",
+      "sourceBlockId": "pin_enable",
+      "targetBlockId": "u_fsm",
+      "targetPort": "enable",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_btn_step",
+      "kind": "signal",
+      "signalName": "btn_step",
+      "sourceBlockId": "pin_btn_step",
+      "targetBlockId": "u_fsm",
+      "targetPort": "btn_step",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "enumType": "pwm_mode_t",
+      "id": "w_mode",
+      "kind": "signal",
+      "pinned": true,
+      "signalName": "mode",
+      "sourceBlockId": "u_fsm",
+      "sourcePort": "mode",
+      "targetBlockId": "u_dec",
+      "targetPort": "mode",
+      "width": 2
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_run_en",
+      "kind": "signal",
+      "pinned": true,
+      "signalName": "run_en",
+      "sourceBlockId": "u_fsm",
+      "sourcePort": "run_en",
+      "targetBlockId": "u_cnt",
+      "targetPort": "run_en",
+      "width": 1
+    },
+    {
+      "displayFormat": "Unsigned",
+      "id": "w_threshold",
+      "kind": "signal",
+      "pinned": true,
+      "signalName": "threshold",
+      "sourceBlockId": "u_dec",
+      "sourcePort": "threshold",
+      "targetBlockId": "u_cmp",
+      "targetPort": "threshold",
+      "width": 4
+    },
+    {
+      "displayFormat": "Unsigned",
+      "id": "w_period",
+      "kind": "signal",
+      "pinned": true,
+      "signalName": "period",
+      "sourceBlockId": "u_dec",
+      "sourcePort": "period",
+      "targetBlockId": "u_cnt",
+      "targetPort": "period",
+      "width": 4
+    },
+    {
+      "displayFormat": "Unsigned",
+      "id": "w_cnt",
+      "kind": "signal",
+      "pinned": true,
+      "signalName": "cnt",
+      "sourceBlockId": "u_cnt",
+      "sourcePort": "cnt",
+      "targetBlockId": "u_cmp",
+      "targetPort": "cnt",
+      "width": 4
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_pwm_out",
+      "kind": "signal",
+      "signalName": "pwm_out",
+      "sourceBlockId": "u_cmp",
+      "sourcePort": "pwm_out",
+      "targetBlockId": "pin_pwm_out",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_wrap",
+      "kind": "signal",
+      "signalName": "wrap",
+      "sourceBlockId": "u_cnt",
+      "sourcePort": "wrap",
+      "targetBlockId": "pin_wrap",
+      "width": 1
+    }
+  ]
+}
