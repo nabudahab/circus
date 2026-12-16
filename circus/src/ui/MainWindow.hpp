@@ -165,6 +165,7 @@ private:
 
     void enterSubdiagram(const QString& blockId, const circus::Diagram& childDiagram,
                          const QString& childFilePath, bool markChildModified);
+    bool confirmDiscardModifiedAncestors(size_t fromDepth, const QString& actionText);
     void clearHierarchyStack();
     void updateBreadcrumbBar();
     void refreshSubdiagramBadges();
@@ -301,7 +302,6 @@ private:
     std::vector<HierarchyFrame>     hierarchyStack_;
     std::optional<circus::RtlDesign> cachedRtlDesign_;
     QStringList                     cachedRtlFiles_;
-    std::string                     cachedRtlTop_;
     std::vector<circus::IdeInfo>    ides_;
     circus::VcdWaveform          waveform_;     // The scene keeps a pointer to it
     bool                         waveformLoaded_ = false;

@@ -118,7 +118,7 @@ bool parseUint64(std::string_view text, uint64_t& out) {
 // True if `fullName` ends with `suffix` and the match starts at a hierarchy
 // boundary, so "u_alu.op" matches "tb.dut.u_alu.op" but "op" never matches
 // "tb.stop".
-bool isBoundarySuffix(const std::string& fullName, const std::string& suffix) {
+bool isBoundarySuffix(std::string_view fullName, std::string_view suffix) {
     if (suffix.empty() || suffix.size() > fullName.size()) {
         return false;
     }
@@ -413,7 +413,7 @@ int VcdWaveform::findSignalIndexInScope(const std::string& nameOrSuffix,
             continue;
         }
         scopePresent = true;
-        const std::string relName = candidate.fullName.substr(*relPos);
+        const std::string_view relName = std::string_view(candidate.fullName).substr(*relPos);
         if (!isBoundarySuffix(relName, nameOrSuffix)) {
             continue;
         }

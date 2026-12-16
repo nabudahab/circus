@@ -124,9 +124,6 @@ public:
     void setWirePinned(const QString& wireId, bool pinned);
     void rebuildWireGrouping();
 
-    // Updates whether a block shows the nested-subdiagram badge.
-    void setBlockHasSubdiagram(const QString& blockId, bool has);
-
     // ---- Simulation and checks ----------------------------------------------------
 
     // Sets the dot-separated VCD instance scope for live value lookups (empty

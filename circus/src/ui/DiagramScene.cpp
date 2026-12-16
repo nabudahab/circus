@@ -1102,13 +1102,6 @@ void DiagramScene::markModified()
 // Simulation values and findings
 // ============================================================================
 
-void DiagramScene::setBlockHasSubdiagram(const QString& blockId, bool has)
-{
-    if (BlockItem* item = findBlockItem(blockId)) {
-        item->setHasSubdiagram(has);
-    }
-}
-
 void DiagramScene::setWaveformScopePath(const std::string& scopePath)
 {
     if (waveformScopePath_ == scopePath) {

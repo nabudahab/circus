@@ -524,7 +524,10 @@ void MainWindow::connectSignals()
     // ---- Edit ----
     connect(undoAction_, &QAction::triggered, this, &MainWindow::undoEdit);
     connect(redoAction_, &QAction::triggered, this, &MainWindow::redoEdit);
-    connect(scene_, &DiagramScene::undoRedoChanged, this, &MainWindow::updateUndoRedoActions);
+    connect(scene_, &DiagramScene::undoRedoChanged, this, [this]() {
+        updateUndoRedoActions();
+        refreshSubdiagramBadges();
+    });
     connect(deleteAction_, &QAction::triggered, scene_, &DiagramScene::deleteSelection);
     connect(selectAllAction_, &QAction::triggered, this, [this]() {
         for (QGraphicsItem* item : scene_->items()) {
@@ -572,10 +575,7 @@ void MainWindow::connectSignals()
     connect(simToolbar_, &SimToolbar::cycleChanged, this, &MainWindow::onCycleChanged);
 
     // ---- Scene and Inspector ----
-    connect(scene_, &DiagramScene::diagramModified, this, [this]() {
-        setWindowModified(true);
-        refreshSubdiagramBadges();
-    });
+    connect(scene_, &DiagramScene::diagramModified, this, [this]() { setWindowModified(true); });
     connect(scene_, &DiagramScene::settingsChanged, this, [this]() { updateBreadcrumbBar(); });
     connect(scene_, &DiagramScene::statusMessage, this,
             [this](const QString& message) { statusBar()->showMessage(message, 6000); });
@@ -690,7 +690,7 @@ bool MainWindow::openPath(const QString& path)
 
 void MainWindow::newDiagram()
 {
-    if (!maybeSave()) {
+    if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("start a new diagram"))) {
         return;
     }
     clearHierarchyStack();
@@ -698,7 +698,6 @@ void MainWindow::newDiagram()
     rtlFiles_.clear();
     cachedRtlDesign_.reset();
     cachedRtlFiles_.clear();
-    cachedRtlTop_.clear();
     setCurrentFile(QString());
     refreshSubdiagramBadges();
     view_->resetZoom();
@@ -709,7 +708,7 @@ void MainWindow::newDiagram()
 
 void MainWindow::openDiagram()
 {
-    if (!maybeSave()) {
+    if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("open another diagram"))) {
         return;
     }
     const QString path = QFileDialog::getOpenFileName(
@@ -1135,7 +1134,7 @@ void MainWindow::importFromRtlFolder()
 
 void MainWindow::importFromRtl(const QStringList& files)
 {
-    if (!maybeSave()) {
+    if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("import from RTL"))) {
         return;
     }
     bool ok = false;
@@ -1184,7 +1183,6 @@ void MainWindow::importFromRtl(const QStringList& files)
             rtlFiles_ = files;
             cachedRtlDesign_ = job->result.design;
             cachedRtlFiles_ = files;
-            cachedRtlTop_ = job->diagram.topModule;
             setCurrentFile(QString());
             setWindowModified(true); // A new, unsaved diagram
             refreshSubdiagramBadges();
@@ -1243,7 +1241,6 @@ void MainWindow::checkMismatches()
             }
             cachedRtlDesign_ = job->result.design;
             cachedRtlFiles_ = rtlFiles_;
-            cachedRtlTop_ = job->diagram.topModule;
             scene_->setRtlEnums(job->result.design.enums);
             scene_->setFindings(job->findings);
             showFindings(job->findings);
@@ -1858,6 +1855,8 @@ void MainWindow::setBusy(bool busy, const QString& text)
     for (QAction* action : busyActions_) {
         action->setEnabled(!busy);
     }
+    navigateUpAction_->setEnabled(!busy && !hierarchyStack_.empty());
+    breadcrumbBar_->setEnabled(!busy);
     if (busy) {
         QApplication::setOverrideCursor(Qt::BusyCursor);
         statusBar()->showMessage(text);
@@ -1882,23 +1881,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
             worker_->wait();
         }
     }
-    if (!maybeSave()) {
+    if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("quit"))) {
         event->ignore();
         return;
-    }
-    const bool ancestorModified = std::any_of(
-        hierarchyStack_.begin(), hierarchyStack_.end(),
-        [](const HierarchyFrame& frame) { return frame.modified; });
-    if (ancestorModified) {
-        const auto answer = QMessageBox::question(
-            this, tr("Unsaved Parent Diagram"),
-            tr("A parent diagram in the module hierarchy has unsaved changes.\n\n"
-               "Discard those changes and quit?"),
-            QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
-        if (answer != QMessageBox::Discard) {
-            event->ignore();
-            return;
-        }
     }
     event->accept();
 }
@@ -1936,8 +1921,28 @@ void MainWindow::invalidateRtlCacheIfStale()
     if (cachedRtlDesign_.has_value() && cachedRtlFiles_ != rtlFiles_) {
         cachedRtlDesign_.reset();
         cachedRtlFiles_.clear();
-        cachedRtlTop_.clear();
     }
+}
+
+bool MainWindow::confirmDiscardModifiedAncestors(size_t fromDepth, const QString& actionText)
+{
+    bool anyModified = false;
+    for (size_t i = fromDepth; i < hierarchyStack_.size(); ++i) {
+        if (hierarchyStack_[i].modified) {
+            anyModified = true;
+            break;
+        }
+    }
+    if (!anyModified) {
+        return true;
+    }
+    const auto answer = QMessageBox::question(
+        this, tr("Unsaved Parent Diagram"),
+        tr("An ancestor diagram in the module hierarchy has unsaved changes.\n\n"
+           "Discard those changes and %1?")
+            .arg(actionText),
+        QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+    return answer == QMessageBox::Discard;
 }
 
 void MainWindow::clearHierarchyStack()
@@ -1958,7 +1963,6 @@ void MainWindow::refreshSubdiagramBadges()
         const std::string resolved = circus::resolveChildDiagramPath(item->block(), basePath);
         item->setHasSubdiagram(!resolved.empty());
     }
-    inspector_->refresh();
 }
 
 void MainWindow::updateBreadcrumbBar()
@@ -2078,6 +2082,10 @@ void MainWindow::enterSubdiagram(const QString& blockId, const circus::Diagram& 
 
 bool MainWindow::openSubdiagram(const QString& blockId, bool interactive)
 {
+    if (worker_ != nullptr) {
+        statusBar()->showMessage(tr("Wait for the running task to finish before navigating."), 4000);
+        return false;
+    }
     BlockItem* item = scene_->findBlockItem(blockId);
     if (item == nullptr || !item->isSubmodule()) {
         return false;
@@ -2170,6 +2178,10 @@ bool MainWindow::openSubdiagram(const QString& blockId, bool interactive)
 
 bool MainWindow::createBlankSubdiagram(const QString& blockId)
 {
+    if (worker_ != nullptr) {
+        statusBar()->showMessage(tr("Wait for the running task to finish before navigating."), 4000);
+        return false;
+    }
     BlockItem* item = scene_->findBlockItem(blockId);
     if (item == nullptr || !item->isSubmodule()) {
         return false;
@@ -2275,6 +2287,10 @@ QStringList MainWindow::gatherRtlFilesForBlock(const circus::DiagramBlock& block
 
 void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
 {
+    if (worker_ != nullptr) {
+        statusBar()->showMessage(tr("Another task is still running."), 4000);
+        return;
+    }
     BlockItem* item = scene_->findBlockItem(blockId);
     if (item == nullptr || !item->isSubmodule()) {
         return;
@@ -2376,8 +2392,12 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
 
             cachedRtlDesign_ = job->result.design;
             cachedRtlFiles_ = files;
-            cachedRtlTop_ = job->result.design.topModule;
 
+            if (scene_->findBlockItem(blockId) == nullptr) {
+                log(tr("Generated subdiagram for %1, but the target block is no longer on the canvas.")
+                        .arg(toQ(job->targetModule)));
+                return;
+            }
             enterSubdiagram(blockId, job->diagram, QString(), true);
             scene_->setRtlEnums(job->result.design.enums);
             log(tr("Generated subdiagram for %1: %2 blocks, %3 wires.")
@@ -2401,10 +2421,16 @@ bool MainWindow::navigateUp()
 
 bool MainWindow::navigateToHierarchyDepth(int targetDepth)
 {
+    if (worker_ != nullptr) {
+        statusBar()->showMessage(tr("Wait for the running task to finish before navigating."), 4000);
+        return false;
+    }
     if (targetDepth < 0 || targetDepth >= static_cast<int>(hierarchyStack_.size())) {
         return false;
     }
-    if (!maybeSave()) {
+    if (!maybeSave() ||
+        !confirmDiscardModifiedAncestors(static_cast<size_t>(targetDepth) + 1,
+                                         tr("jump to the selected parent diagram"))) {
         return false;
     }
 
@@ -2462,6 +2488,7 @@ void MainWindow::linkSubdiagram(const QString& blockId)
     updated.childDiagram = stored.toStdString();
     scene_->updateBlock(updated);
     refreshSubdiagramBadges();
+    inspector_->refresh();
     log(tr("Linked subdiagram for %1 -> %2").arg(toQ(updated.instanceName), stored));
 }
 
@@ -2475,6 +2502,7 @@ void MainWindow::clearSubdiagram(const QString& blockId)
     updated.childDiagram.clear();
     scene_->updateBlock(updated);
     refreshSubdiagramBadges();
+    inspector_->refresh();
 }
 
 } // namespace circus::ui
