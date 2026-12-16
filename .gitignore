@@ -10,5 +10,5 @@
 !/viewer/test/fixtures/**/*.vcd
 __pycache__/
 /examples/*/build/
-/circus-qt/build/
+/circus/build/
 view.html

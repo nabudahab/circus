@@ -48,6 +48,18 @@ public:
     // Returns -1 if no signal matches.
     int findSignalIndex(const std::string& nameOrSuffix) const;
 
+    // Returns true if the waveform contains any signal inside the dot-separated
+    // instance scope `scopePath` (e.g., "core" or "core.u_alu").
+    bool hasScope(const std::string& scopePath) const;
+
+    // Finds a signal within `scopePath` (when non-empty). Prefers a direct
+    // `<scopePath>.<nameOrSuffix>` match, then any boundary-aligned suffix
+    // inside `scopePath`. If `hasScope(scopePath)` is true, never leaks a match
+    // from a sibling instance; if the waveform has no such scope at all (e.g. a
+    // unit-level VCD for the child module), falls back to `findSignalIndex`.
+    int findSignalIndexInScope(const std::string& nameOrSuffix,
+                               const std::string& scopePath) const;
+
     // Returns the bit string (MSB-first, e.g. "0101" or "x") of `signalIndex`
     // at simulation timestamp `time`. Returns std::nullopt if no value exists
     // at or before `time`.

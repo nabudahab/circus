@@ -124,7 +124,15 @@ public:
     void setWirePinned(const QString& wireId, bool pinned);
     void rebuildWireGrouping();
 
+    // Updates whether a block shows the nested-subdiagram badge.
+    void setBlockHasSubdiagram(const QString& blockId, bool has);
+
     // ---- Simulation and checks ----------------------------------------------------
+
+    // Sets the dot-separated VCD instance scope for live value lookups (empty
+    // at the root diagram; e.g. "core" or "core.u_alu" when drilled down).
+    void setWaveformScopePath(const std::string& scopePath);
+    const std::string& waveformScopePath() const { return waveformScopePath_; }
 
     // Shows the value of every wire and pin at simulation time `time`.
     // The scene remembers `waveform` (owned by the caller, who must keep it
@@ -161,6 +169,8 @@ Q_SIGNALS:
     void undoRedoChanged();
     // Settings (interfaces, enums, top/clock/reset) changed.
     void settingsChanged();
+    // A submodule block asked to open (or generate) its nested subdiagram.
+    void openSubdiagramRequested(const QString& blockId);
     // A block asked to open its HDL source (double-click or context menu).
     void openSourceRequested(const QString& blockId);
     // A block asked to open its testbench (context menu).
@@ -221,6 +231,7 @@ private:
 
     const circus::VcdWaveform* waveform_ = nullptr; // Not owned
     uint64_t                   liveTime_ = 0;
+    std::string                waveformScopePath_;  // Active instance scope when drilled in
     QSet<QString>              expandedGroups_;     // Pair keys currently expanded on canvas
 
     std::vector<circus::Diagram> undoStack_;

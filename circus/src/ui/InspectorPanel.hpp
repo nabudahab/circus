@@ -65,6 +65,12 @@ public:
     void refreshLiveValue();
 
 Q_SIGNALS:
+    // The user pressed "Open Subdiagram" for submodule `blockId`.
+    void openSubdiagramRequested(const QString& blockId);
+    // The user pressed "Link Existing..." to attach a subdiagram path.
+    void linkSubdiagramRequested(const QString& blockId);
+    // The user pressed "Clear Link" to remove an explicit childDiagram path.
+    void clearSubdiagramRequested(const QString& blockId);
     // The user pressed "Open HDL in <IDE>" for block `blockId`.
     void openSourceRequested(const QString& blockId);
     // The user pressed "Open Testbench in <IDE>" for block `blockId`.
@@ -141,6 +147,11 @@ private:
     QLabel*         customSvgLabel_ = nullptr;
     QPushButton*    browseSvgButton_ = nullptr;
     QPlainTextEdit* descriptionEdit_ = nullptr;
+    QGroupBox*      subdiagramGroup_ = nullptr;
+    QLabel*         subdiagramLabel_ = nullptr;
+    QPushButton*    openSubdiagramButton_ = nullptr;
+    QPushButton*    linkSubdiagramButton_ = nullptr;
+    QPushButton*    clearSubdiagramButton_ = nullptr;
     QLabel*         moduleSourceLabel_ = nullptr;
     QPushButton*    openHdlButton_ = nullptr;
     QPushButton*    openModuleTbButton_ = nullptr;

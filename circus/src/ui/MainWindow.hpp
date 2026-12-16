@@ -44,18 +44,21 @@
 #include <QStringList>
 
 #include <atomic>
-
 #include <functional>
+#include <optional>
 #include <vector>
 
 class QAction;
 class QComboBox;
 class QDockWidget;
+class QFrame;
+class QHBoxLayout;
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class QMenu;
 class QPlainTextEdit;
+class QPushButton;
 class QThread;
 class QToolButton;
 
@@ -85,12 +88,30 @@ public:
     // Selects a block or wire by its ID (e.g. `w_alu_op` or `b_alu`).
     void selectElement(const QString& id);
 
+    // ---- Nested module drill-down ----
+    // Opens the subdiagram for submodule `blockId`. When no existing file is
+    // found and `interactive` is true, asks whether to generate from RTL, link
+    // an existing file, create a blank subdiagram, or open HDL in the IDE.
+    bool openSubdiagram(const QString& blockId, bool interactive = true);
+    // Creates a blank subdiagram for `blockId`, seeded with parent-connected pins.
+    bool createBlankSubdiagram(const QString& blockId);
+    // Generates a subdiagram for `blockId` from RTL via slang (background thread).
+    void generateSubdiagramFromRtl(const QString& blockId);
+    // Navigates up one level in the module hierarchy.
+    bool navigateUp();
+    // Navigates back to `targetDepth` (0 = root diagram).
+    bool navigateToHierarchyDepth(int targetDepth);
+    int hierarchyDepth() const { return static_cast<int>(hierarchyStack_.size()); }
+    QString activeWaveformScopePath() const;
+    QString currentTopModule() const;
+
 protected:
     // Asks to save unsaved changes and waits for a running task on close.
     void closeEvent(QCloseEvent* event) override;
 
 private:
     // ---- Window construction ----
+    void createCentralArea();
     void createActions();
     void createMenus();
     void createToolbars();
@@ -129,6 +150,29 @@ private:
     void undoEdit();
     void redoEdit();
     void updateUndoRedoActions();
+
+    // ---- Hierarchy navigation ----
+    struct HierarchyFrame {
+        circus::Diagram diagram;
+        QString         filePath;
+        bool            modified = false;
+        QStringList     rtlFiles;
+        QString         selectedBlockId;
+        std::string     instanceName;
+        std::string     moduleName;
+        std::string     parentTopModule;
+    };
+
+    void enterSubdiagram(const QString& blockId, const circus::Diagram& childDiagram,
+                         const QString& childFilePath, bool markChildModified);
+    void clearHierarchyStack();
+    void updateBreadcrumbBar();
+    void refreshSubdiagramBadges();
+    void linkSubdiagram(const QString& blockId);
+    void clearSubdiagram(const QString& blockId);
+    std::string subdiagramLookupBasePath() const;
+    QStringList gatherRtlFilesForBlock(const circus::DiagramBlock& block) const;
+    void invalidateRtlCacheIfStale();
 
     // ---- Canvas ----
     QPointF nextBlockCenter() const;
@@ -192,6 +236,10 @@ private:
     // ---- Widgets (all owned through Qt parent-child relationships) ----
     DiagramScene*   scene_ = nullptr;
     DiagramView*    view_ = nullptr;
+    QFrame*         breadcrumbBar_ = nullptr;
+    QPushButton*    breadcrumbUpButton_ = nullptr;
+    QHBoxLayout*    breadcrumbTrailLayout_ = nullptr;
+    QLabel*         breadcrumbScopeLabel_ = nullptr;
     InspectorPanel* inspector_ = nullptr;
     SimToolbar*     simToolbar_ = nullptr;
     QDockWidget*    inspectorDock_ = nullptr;
@@ -223,6 +271,7 @@ private:
     QAction* wireModeAction_ = nullptr;
     QAction* fitViewAction_ = nullptr;
     QAction* resetZoomAction_ = nullptr;
+    QAction* navigateUpAction_ = nullptr;
     QAction* generateAction_ = nullptr;
     QAction* importFilesAction_ = nullptr;
     QAction* importFolderAction_ = nullptr;
@@ -247,9 +296,13 @@ private:
     QList<QAction*> busyActions_;
 
     // ---- Application state ----
-    QString                      currentFile_;  // Empty for an unsaved diagram
-    QStringList                  rtlFiles_;     // RTL sources for check and simulation
-    std::vector<circus::IdeInfo> ides_;
+    QString                         currentFile_;  // Empty for an unsaved diagram
+    QStringList                     rtlFiles_;     // RTL sources for check and simulation
+    std::vector<HierarchyFrame>     hierarchyStack_;
+    std::optional<circus::RtlDesign> cachedRtlDesign_;
+    QStringList                     cachedRtlFiles_;
+    std::string                     cachedRtlTop_;
+    std::vector<circus::IdeInfo>    ides_;
     circus::VcdWaveform          waveform_;     // The scene keeps a pointer to it
     bool                         waveformLoaded_ = false;
     QString                      vcdPath_;

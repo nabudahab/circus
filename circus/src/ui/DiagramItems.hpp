@@ -75,6 +75,11 @@ public:
     const circus::DiagramBlock& block() const { return block_; }
     QString id() const { return QString::fromStdString(block_.id); }
     bool isPin() const { return block_.kind != circus::BlockKind::Module; }
+    bool isSubmodule() const { return circus::isSubmoduleBlock(block_); }
+
+    // Visual badge indicating that a nested subdiagram exists for this module.
+    void setHasSubdiagram(bool has);
+    bool hasSubdiagram() const { return hasSubdiagram_; }
 
     // Replaces the block data (after an Inspector edit) and repaints.
     void setBlock(const circus::DiagramBlock& block);
@@ -117,7 +122,9 @@ public:
                QWidget* widget) override;
 
 Q_SIGNALS:
-    // Double-click or "Open HDL in IDE" from the context menu.
+    // Double-click on a submodule block or "Open Subdiagram" from context menu.
+    void openSubdiagramRequested(const QString& blockId);
+    // Double-click on an inline process/pin or "Open HDL in IDE" from the context menu.
     void openSourceRequested(const QString& blockId);
     // "Open Testbench in IDE" from the context menu.
     void openTestbenchRequested(const QString& blockId);
@@ -158,6 +165,7 @@ private:
     QSizeF               size_;          // Current card size (grows with ports)
     bool                 hovered_ = false;
     bool                 flagged_ = false;
+    bool                 hasSubdiagram_ = false;
     QString              flagMessage_;
     QString              liveValue_;
     QString              liveSource_;

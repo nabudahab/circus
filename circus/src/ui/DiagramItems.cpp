@@ -370,6 +370,16 @@ void BlockItem::setFlagged(bool flagged, const QString& message)
     update();
 }
 
+void BlockItem::setHasSubdiagram(bool has)
+{
+    if (hasSubdiagram_ == has) {
+        return;
+    }
+    hasSubdiagram_ = has;
+    updateToolTip();
+    update();
+}
+
 void BlockItem::setLiveValue(const QString& value, LiveState state, const QString& source)
 {
     liveValue_ = value;
@@ -399,10 +409,19 @@ void BlockItem::updateToolTip()
         lines << QStringLiteral("%1 %2").arg(QString::fromStdString(block_.moduleName),
                                              QString::fromStdString(block_.instanceName));
     }
+    if (isSubmodule()) {
+        if (!block_.childDiagram.empty()) {
+            lines << tr("Subdiagram: %1").arg(QString::fromStdString(block_.childDiagram));
+        }
+        lines << (hasSubdiagram_ ? tr("Double-click to open subdiagram")
+                                 : tr("Double-click to open or generate subdiagram"));
+    }
     if (block_.source.isValid()) {
         lines << tr("HDL: %1:%2").arg(QString::fromStdString(block_.source.file))
                      .arg(block_.source.line);
-        lines << tr("Double-click to open in your IDE");
+        if (!isSubmodule()) {
+            lines << tr("Double-click to open in your IDE");
+        }
     } else if (!isPin()) {
         lines << tr("No HDL linked yet (Generate RTL or Import from RTL)");
     }
@@ -536,17 +555,31 @@ void BlockItem::paintModule(QPainter* painter)
     titleFont.setBold(true);
     painter->setFont(titleFont);
     painter->setPen(colors::textPrimary());
-    const QRectF titleRect(body.left() + 10, body.top(), body.width() - 44, kHeaderHeight);
+    const double badgeReserve = (hasSubdiagram_ ? 22.0 : 0.0) + (block_.source.isValid() ? 30.0 : 0.0) + 14.0;
+    const QRectF titleRect(body.left() + 10, body.top(), std::max(24.0, body.width() - badgeReserve), kHeaderHeight);
     const QString title = QFontMetricsF(titleFont).elidedText(
         QString::fromStdString(block_.moduleName.empty() ? "(module)" : block_.moduleName),
         Qt::ElideRight, titleRect.width());
     painter->drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft, title);
 
-    // 6. "</>" badge in the header when an HDL file is linked.
+    // 6. Header badges: nested-subdiagram icon and/or "</>" HDL badge.
+    double rightCursor = body.right() - 8.0;
+    if (hasSubdiagram_) {
+        // Two overlapping rounded mini-cards signifying a drillable subdiagram.
+        const double cy = body.top() + kHeaderHeight * 0.5;
+        const QRectF backCard(rightCursor - 10.0, cy - 6.0, 9.0, 7.0);
+        const QRectF frontCard(rightCursor - 13.0, cy - 2.0, 9.0, 7.0);
+        painter->setPen(QPen(colors::accent(), 1.2));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(backCard, 1.5, 1.5);
+        painter->setBrush(headerColor);
+        painter->drawRoundedRect(frontCard, 1.5, 1.5);
+        rightCursor -= 18.0;
+    }
     if (block_.source.isValid()) {
         painter->setFont(monospaceFont(7.5));
         painter->setPen(colors::accent());
-        const QRectF badgeRect(body.right() - 34, body.top(), 26, kHeaderHeight);
+        const QRectF badgeRect(rightCursor - 26.0, body.top(), 26.0, kHeaderHeight);
         painter->drawText(badgeRect, Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("</>"));
     }
 
@@ -773,8 +806,14 @@ void BlockItem::hoverLeaveEvent(QGraphicsSceneHoverEvent* event)
 
 void BlockItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event)
 {
-    // Double-click a block to open its HDL source in the chosen IDE.
-    Q_EMIT openSourceRequested(id());
+    // Submodule blocks drill into (or offer to generate) their nested diagram;
+    // inline process blocks (`always_comb`/`always_ff`) and pins jump straight
+    // to their HDL source in the chosen IDE.
+    if (isSubmodule()) {
+        Q_EMIT openSubdiagramRequested(id());
+    } else {
+        Q_EMIT openSourceRequested(id());
+    }
     event->accept();
 }
 
@@ -790,6 +829,12 @@ void BlockItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
     }
 
     QMenu menu;
+    QAction* subdiagramAction = nullptr;
+    if (isSubmodule()) {
+        subdiagramAction = menu.addAction(
+            hasSubdiagram_ ? tr("Open Subdiagram") : tr("Open / Generate Subdiagram..."));
+        menu.addSeparator();
+    }
     QAction* openAction = menu.addAction(tr("Open HDL in IDE"));
     openAction->setEnabled(!isPin() || block_.source.isValid());
     QAction* openTbAction = menu.addAction(tr("Open Testbench in IDE"));
@@ -799,7 +844,9 @@ void BlockItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
 
     // exec() shows the menu at the mouse and blocks until the user picks.
     QAction* chosen = menu.exec(event->screenPos());
-    if (chosen == openAction) {
+    if (chosen != nullptr && chosen == subdiagramAction) {
+        Q_EMIT openSubdiagramRequested(id());
+    } else if (chosen == openAction) {
         Q_EMIT openSourceRequested(id());
     } else if (chosen == openTbAction) {
         Q_EMIT openTestbenchRequested(id());

@@ -36,6 +36,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
@@ -44,6 +46,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStatusBar>
@@ -53,7 +56,9 @@
 #include <QTime>
 #include <QToolBar>
 #include <QToolButton>
+#include <QVBoxLayout>
 
+#include <map>
 #include <memory>
 
 namespace circus::ui {
@@ -90,7 +95,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     // parent makes Qt delete them together with the window.
     scene_ = new DiagramScene(this);
     view_ = new DiagramView(scene_, this);
-    setCentralWidget(view_);
+    createCentralArea();
 
     createActions();
     createMenus();
@@ -121,6 +126,47 @@ MainWindow::~MainWindow()
         scene_->disconnect();
         scene_->clearLiveValues();
     }
+}
+
+void MainWindow::createCentralArea()
+{
+    auto* container = new QWidget(this);
+    auto* layout = new QVBoxLayout(container);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    // Hierarchy breadcrumb bar: shown only while drilled into a submodule.
+    breadcrumbBar_ = new QFrame(container);
+    breadcrumbBar_->setObjectName(QStringLiteral("hierarchyBreadcrumbBar"));
+    breadcrumbBar_->setFrameShape(QFrame::StyledPanel);
+    auto* barLayout = new QHBoxLayout(breadcrumbBar_);
+    barLayout->setContentsMargins(8, 4, 8, 4);
+    barLayout->setSpacing(6);
+
+    breadcrumbUpButton_ = new QPushButton(tr("← Up"), breadcrumbBar_);
+    breadcrumbUpButton_->setObjectName(QStringLiteral("breadcrumbUpButton"));
+    breadcrumbUpButton_->setProperty("secondary", true);
+    breadcrumbUpButton_->setToolTip(tr("Return to the parent module diagram (Alt+Up)"));
+    barLayout->addWidget(breadcrumbUpButton_);
+
+    auto* trailHost = new QWidget(breadcrumbBar_);
+    breadcrumbTrailLayout_ = new QHBoxLayout(trailHost);
+    breadcrumbTrailLayout_->setContentsMargins(0, 0, 0, 0);
+    breadcrumbTrailLayout_->setSpacing(4);
+    barLayout->addWidget(trailHost);
+
+    barLayout->addStretch(1);
+
+    breadcrumbScopeLabel_ = new QLabel(breadcrumbBar_);
+    breadcrumbScopeLabel_->setObjectName(QStringLiteral("breadcrumbScopeLabel"));
+    breadcrumbScopeLabel_->setFont(monospaceFont(8.5));
+    breadcrumbScopeLabel_->setVisible(false);
+    barLayout->addWidget(breadcrumbScopeLabel_);
+
+    breadcrumbBar_->setVisible(false);
+    layout->addWidget(breadcrumbBar_);
+    layout->addWidget(view_, 1);
+    setCentralWidget(container);
 }
 
 void MainWindow::createActions()
@@ -184,6 +230,11 @@ void MainWindow::createActions()
     wireModeAction_->setCheckable(true); // Toggle: stays pressed while active
     fitViewAction_ = makeAction(tr("&Fit View"), QKeySequence(Qt::Key_F), tr("Zoom to show the whole diagram"));
     resetZoomAction_ = makeAction(tr("&Reset Zoom"), QKeySequence(Qt::CTRL | Qt::Key_0), tr("Zoom to 100%"));
+    navigateUpAction_ = makeAction(tr("Navigate &Up to Parent Module"),
+                                   QKeySequence(Qt::ALT | Qt::Key_Up),
+                                   tr("Return to the parent module diagram"));
+    navigateUpAction_->setObjectName(QStringLiteral("navigateUpAction"));
+    navigateUpAction_->setEnabled(false);
 
     // ---- RTL & verification ----
     generateAction_ = makeAction(tr("&Generate RTL..."), QKeySequence(Qt::CTRL | Qt::Key_G),
@@ -282,6 +333,8 @@ void MainWindow::createMenus()
     canvas->addAction(wireModeAction_);
     canvas->addSeparator();
     canvas->addActions({fitViewAction_, resetZoomAction_});
+    canvas->addSeparator();
+    canvas->addAction(navigateUpAction_);
 
     QMenu* rtl = menuBar()->addMenu(tr("&RTL"));
     rtl->addAction(generateAction_);
@@ -494,6 +547,8 @@ void MainWindow::connectSignals()
     connect(scene_, &DiagramScene::wireModeChanged, this, &MainWindow::onWireModeChanged);
     connect(fitViewAction_, &QAction::triggered, view_, &DiagramView::fitDiagramInView);
     connect(resetZoomAction_, &QAction::triggered, view_, &DiagramView::resetZoom);
+    connect(navigateUpAction_, &QAction::triggered, this, &MainWindow::navigateUp);
+    connect(breadcrumbUpButton_, &QPushButton::clicked, this, &MainWindow::navigateUp);
     connect(view_, &DiagramView::zoomChanged, this, [this](double factor) {
         zoomLabel_->setText(QStringLiteral("%1%").arg(qRound(factor * 100.0)));
     });
@@ -517,11 +572,21 @@ void MainWindow::connectSignals()
     connect(simToolbar_, &SimToolbar::cycleChanged, this, &MainWindow::onCycleChanged);
 
     // ---- Scene and Inspector ----
-    connect(scene_, &DiagramScene::diagramModified, this, [this]() { setWindowModified(true); });
+    connect(scene_, &DiagramScene::diagramModified, this, [this]() {
+        setWindowModified(true);
+        refreshSubdiagramBadges();
+    });
+    connect(scene_, &DiagramScene::settingsChanged, this, [this]() { updateBreadcrumbBar(); });
     connect(scene_, &DiagramScene::statusMessage, this,
             [this](const QString& message) { statusBar()->showMessage(message, 6000); });
+    connect(scene_, &DiagramScene::openSubdiagramRequested, this,
+            [this](const QString& blockId) { openSubdiagram(blockId, true); });
     connect(scene_, &DiagramScene::openSourceRequested, this, &MainWindow::openBlockSource);
     connect(scene_, &DiagramScene::openTestbenchRequested, this, &MainWindow::openBlockTestbench);
+    connect(inspector_, &InspectorPanel::openSubdiagramRequested, this,
+            [this](const QString& blockId) { openSubdiagram(blockId, true); });
+    connect(inspector_, &InspectorPanel::linkSubdiagramRequested, this, &MainWindow::linkSubdiagram);
+    connect(inspector_, &InspectorPanel::clearSubdiagramRequested, this, &MainWindow::clearSubdiagram);
     connect(inspector_, &InspectorPanel::openSourceRequested, this, &MainWindow::openBlockSource);
     connect(inspector_, &InspectorPanel::openTestbenchRequested, this, &MainWindow::openBlockTestbench);
     connect(inspector_, &InspectorPanel::openTopTestbenchRequested, this, &MainWindow::openTopTestbench);
@@ -572,8 +637,10 @@ void MainWindow::connectSignals()
                "Drag on empty canvas: pan\n"
                "Middle-drag, or Space + drag: pan from anywhere\n"
                "Shift + drag on empty canvas: select several items\n"
-               "Double-click a module: open its HDL in the chosen IDE\n"
-               "Right-click a block: open HDL, open testbench, or delete\n"
+               "Double-click a module: open (or generate) its nested subdiagram\n"
+               "Double-click an always_comb / always_ff block or pin: open its HDL in the IDE\n"
+               "Alt+Up: return to the parent module diagram\n"
+               "Right-click a block: open subdiagram, open HDL, open testbench, or delete\n"
                "Ctrl+T: open the top-level testbench in the chosen IDE\n"
                "W: draw wires (click source, then target); Esc: stop\n"
                "M / R / C / I / O: add module / register / combinational / input / output\n"
@@ -626,9 +693,14 @@ void MainWindow::newDiagram()
     if (!maybeSave()) {
         return;
     }
+    clearHierarchyStack();
     scene_->loadDiagram(circus::Diagram{});
     rtlFiles_.clear();
+    cachedRtlDesign_.reset();
+    cachedRtlFiles_.clear();
+    cachedRtlTop_.clear();
     setCurrentFile(QString());
+    refreshSubdiagramBadges();
     view_->resetZoom();
     view_->centerOn(0, 0);
     showProblemsNote(tr("Check not run yet."), false);
@@ -657,11 +729,14 @@ bool MainWindow::loadDiagramFile(const QString& path)
                              tr("Could not open %1:\n%2").arg(path, toQ(error)));
         return false;
     }
+    clearHierarchyStack();
     scene_->loadDiagram(diagram);
     setCurrentFile(path);
 
     // Pick up the RTL that lives next to the diagram.
     rtlFiles_ = collectRtlFiles(QFileInfo(path).absolutePath());
+    invalidateRtlCacheIfStale();
+    refreshSubdiagramBadges();
     log(tr("Opened %1 (%2 blocks, %3 wires). RTL sources: %4 file(s).")
             .arg(path)
             .arg(diagram.blocks.size())
@@ -711,6 +786,8 @@ bool MainWindow::writeDiagramFile(const QString& path)
         return false;
     }
     setCurrentFile(path);
+    refreshSubdiagramBadges();
+    updateBreadcrumbBar();
     statusBar()->showMessage(tr("Saved %1").arg(path), 4000);
     log(tr("Saved %1").arg(path));
     return true;
@@ -744,6 +821,13 @@ QString MainWindow::projectDir() const
     if (!currentFile_.isEmpty()) {
         return QFileInfo(currentFile_).absolutePath();
     }
+    // When viewing an unsaved drilled-down subdiagram, default to the nearest
+    // ancestor diagram's folder so Save puts `<module>.circus.json` beside it.
+    for (auto it = hierarchyStack_.rbegin(); it != hierarchyStack_.rend(); ++it) {
+        if (!it->filePath.isEmpty()) {
+            return QFileInfo(it->filePath).absolutePath();
+        }
+    }
     if (!rtlFiles_.isEmpty()) {
         return QFileInfo(rtlFiles_.first()).absolutePath();
     }
@@ -763,6 +847,7 @@ void MainWindow::chooseRtlSources()
         return;
     }
     rtlFiles_ = orderRtlFiles(files);
+    invalidateRtlCacheIfStale();
     log(tr("RTL sources set (%1 file(s)):\n  %2").arg(rtlFiles_.size()).arg(rtlFiles_.join(QStringLiteral("\n  "))));
     statusBar()->showMessage(tr("%1 RTL file(s) selected.").arg(rtlFiles_.size()), 4000);
 }
@@ -1093,11 +1178,16 @@ void MainWindow::importFromRtl(const QStringList& files)
             if (!job->result.diagnostics.empty()) {
                 logBlock(tr("slang messages"), toQ(job->result.diagnostics));
             }
+            clearHierarchyStack();
             scene_->loadDiagram(job->diagram);
             scene_->setRtlEnums(job->result.design.enums);
             rtlFiles_ = files;
+            cachedRtlDesign_ = job->result.design;
+            cachedRtlFiles_ = files;
+            cachedRtlTop_ = job->diagram.topModule;
             setCurrentFile(QString());
             setWindowModified(true); // A new, unsaved diagram
+            refreshSubdiagramBadges();
             view_->fitDiagramInView();
             showProblemsNote(tr("Imported from RTL. Check not run yet."), false);
             log(tr("Imported top module %1: %2 blocks, %3 wires, %4 interfaces, %5 enums.")
@@ -1151,6 +1241,9 @@ void MainWindow::checkMismatches()
                 showLog();
                 return;
             }
+            cachedRtlDesign_ = job->result.design;
+            cachedRtlFiles_ = rtlFiles_;
+            cachedRtlTop_ = job->diagram.topModule;
             scene_->setRtlEnums(job->result.design.enums);
             scene_->setFindings(job->findings);
             showFindings(job->findings);
@@ -1275,6 +1368,7 @@ bool MainWindow::loadVcd(const QString& path)
             .arg(path)
             .arg(waveform_.signals().size())
             .arg(toQ(waveform_.timescale())));
+    updateBreadcrumbBar();
     recomputeCycles();
     return true;
 }
@@ -1792,7 +1886,595 @@ void MainWindow::closeEvent(QCloseEvent* event)
         event->ignore();
         return;
     }
+    const bool ancestorModified = std::any_of(
+        hierarchyStack_.begin(), hierarchyStack_.end(),
+        [](const HierarchyFrame& frame) { return frame.modified; });
+    if (ancestorModified) {
+        const auto answer = QMessageBox::question(
+            this, tr("Unsaved Parent Diagram"),
+            tr("A parent diagram in the module hierarchy has unsaved changes.\n\n"
+               "Discard those changes and quit?"),
+            QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (answer != QMessageBox::Discard) {
+            event->ignore();
+            return;
+        }
+    }
     event->accept();
+}
+
+// =============================================================================
+// Nested module drill-down & hierarchy navigation
+// =============================================================================
+
+QString MainWindow::activeWaveformScopePath() const
+{
+    QStringList parts;
+    for (const HierarchyFrame& frame : hierarchyStack_) {
+        if (!frame.instanceName.empty()) {
+            parts << toQ(frame.instanceName);
+        }
+    }
+    return parts.join(QLatin1Char('.'));
+}
+
+QString MainWindow::currentTopModule() const
+{
+    return toQ(scene_->settings().topModule);
+}
+
+std::string MainWindow::subdiagramLookupBasePath() const
+{
+    if (!currentFile_.isEmpty()) {
+        return currentFile_.toStdString();
+    }
+    return projectDir().toStdString();
+}
+
+void MainWindow::invalidateRtlCacheIfStale()
+{
+    if (cachedRtlDesign_.has_value() && cachedRtlFiles_ != rtlFiles_) {
+        cachedRtlDesign_.reset();
+        cachedRtlFiles_.clear();
+        cachedRtlTop_.clear();
+    }
+}
+
+void MainWindow::clearHierarchyStack()
+{
+    hierarchyStack_.clear();
+    scene_->setWaveformScopePath({});
+    updateBreadcrumbBar();
+}
+
+void MainWindow::refreshSubdiagramBadges()
+{
+    const std::string basePath = subdiagramLookupBasePath();
+    for (BlockItem* item : scene_->blockItems()) {
+        if (!item->isSubmodule()) {
+            item->setHasSubdiagram(false);
+            continue;
+        }
+        const std::string resolved = circus::resolveChildDiagramPath(item->block(), basePath);
+        item->setHasSubdiagram(!resolved.empty());
+    }
+    inspector_->refresh();
+}
+
+void MainWindow::updateBreadcrumbBar()
+{
+    const bool drilledIn = !hierarchyStack_.empty();
+    navigateUpAction_->setEnabled(drilledIn);
+    breadcrumbBar_->setVisible(drilledIn);
+
+    // Clear previous breadcrumb widgets.
+    while (QLayoutItem* child = breadcrumbTrailLayout_->takeAt(0)) {
+        if (QWidget* w = child->widget()) {
+            w->deleteLater();
+        }
+        delete child;
+    }
+
+    if (!drilledIn) {
+        breadcrumbScopeLabel_->setVisible(false);
+        return;
+    }
+
+    // Add clickable buttons for each ancestor level.
+    for (int depth = 0; depth < static_cast<int>(hierarchyStack_.size()); ++depth) {
+        const HierarchyFrame& frame = hierarchyStack_[static_cast<size_t>(depth)];
+        QString label;
+        if (depth == 0) {
+            label = toQ(frame.parentTopModule.empty() ? "top" : frame.parentTopModule);
+        } else {
+            const HierarchyFrame& prev = hierarchyStack_[static_cast<size_t>(depth - 1)];
+            label = tr("%1 (%2)").arg(toQ(prev.instanceName), toQ(prev.moduleName));
+        }
+
+        auto* btn = new QPushButton(label, breadcrumbBar_);
+        btn->setFlat(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setObjectName(QStringLiteral("breadcrumbDepth_%1").arg(depth));
+        connect(btn, &QPushButton::clicked, this, [this, depth]() {
+            navigateToHierarchyDepth(depth);
+        });
+        breadcrumbTrailLayout_->addWidget(btn);
+
+        auto* sep = new QLabel(QStringLiteral("›"), breadcrumbBar_);
+        breadcrumbTrailLayout_->addWidget(sep);
+    }
+
+    // Current (leaf) level shown as bold text.
+    const HierarchyFrame& parent = hierarchyStack_.back();
+    const QString curLabel = tr("%1 (%2)").arg(
+        toQ(parent.instanceName.empty() ? scene_->settings().topModule : parent.instanceName),
+        toQ(scene_->settings().topModule.empty() ? parent.moduleName : scene_->settings().topModule));
+    auto* currentLbl = new QLabel(curLabel, breadcrumbBar_);
+    currentLbl->setObjectName(QStringLiteral("breadcrumbCurrentLabel"));
+    QFont f = currentLbl->font();
+    f.setBold(true);
+    currentLbl->setFont(f);
+    breadcrumbTrailLayout_->addWidget(currentLbl);
+
+    const QString scope = activeWaveformScopePath();
+    if (waveformLoaded_ && !scope.isEmpty()) {
+        breadcrumbScopeLabel_->setText(tr("VCD scope: %1").arg(scope));
+        breadcrumbScopeLabel_->setVisible(true);
+    } else {
+        breadcrumbScopeLabel_->setVisible(false);
+    }
+}
+
+void MainWindow::enterSubdiagram(const QString& blockId, const circus::Diagram& childDiagram,
+                                 const QString& childFilePath, bool markChildModified)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr) {
+        return;
+    }
+    const circus::DiagramBlock block = item->block();
+
+    HierarchyFrame frame;
+    frame.diagram = scene_->diagram();
+    frame.filePath = currentFile_;
+    frame.modified = isWindowModified();
+    frame.rtlFiles = rtlFiles_;
+    frame.selectedBlockId = blockId;
+    frame.instanceName = block.instanceName;
+    frame.moduleName = block.moduleName.empty() ? block.instanceName : block.moduleName;
+    frame.parentTopModule = frame.diagram.topModule;
+    hierarchyStack_.push_back(std::move(frame));
+
+    // Merge any RTL files next to the child diagram with the parent's RTL list
+    // so mismatch checking and further drill-downs keep full design visibility.
+    if (!childFilePath.isEmpty()) {
+        QStringList merged = rtlFiles_;
+        for (const QString& f : collectRtlFiles(QFileInfo(childFilePath).absolutePath())) {
+            if (!merged.contains(f)) {
+                merged << f;
+            }
+        }
+        rtlFiles_ = orderRtlFiles(merged);
+        invalidateRtlCacheIfStale();
+    }
+
+    scene_->loadDiagram(childDiagram);
+    setCurrentFile(childFilePath);
+    if (markChildModified) {
+        setWindowModified(true);
+    }
+
+    const std::string scopePath = activeWaveformScopePath().toStdString();
+    scene_->setWaveformScopePath(scopePath);
+    if (waveformLoaded_) {
+        scene_->updateLiveValues(waveform_, simToolbar_->currentTime());
+    }
+
+    refreshSubdiagramBadges();
+    updateBreadcrumbBar();
+    showProblemsNote(tr("Check not run yet. Use RTL > Check Mismatches."), false);
+    view_->fitDiagramInView();
+}
+
+bool MainWindow::openSubdiagram(const QString& blockId, bool interactive)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || !item->isSubmodule()) {
+        return false;
+    }
+
+    const circus::DiagramBlock block = item->block();
+    const std::string resolvedPath =
+        circus::resolveChildDiagramPath(block, subdiagramLookupBasePath());
+
+    if (!resolvedPath.empty()) {
+        circus::Diagram child;
+        std::string error;
+        if (!circus::loadDiagramFromFile(resolvedPath, child, &error)) {
+            if (interactive) {
+                QMessageBox::warning(this, tr("Open Subdiagram"),
+                                     tr("Could not open %1:\n%2").arg(toQ(resolvedPath), toQ(error)));
+            }
+            return false;
+        }
+        enterSubdiagram(blockId, child, toQ(resolvedPath), false);
+        const QString scope = activeWaveformScopePath();
+        log(tr("Drilled into %1 (%2) -> %3 (VCD scope: %4).")
+                .arg(toQ(block.instanceName), toQ(block.moduleName), toQ(resolvedPath),
+                     scope.isEmpty() ? tr("<root>") : scope));
+        statusBar()->showMessage(
+            tr("Opened %1 (%2). Press Alt+Up or click the breadcrumb to return.")
+                .arg(toQ(block.instanceName), QFileInfo(toQ(resolvedPath)).fileName()),
+            5000);
+        return true;
+    }
+
+    if (!interactive) {
+        return false;
+    }
+
+    // No subdiagram found on disk: ask the user how to proceed.
+    const QString modName = toQ(block.moduleName.empty() ? block.instanceName : block.moduleName);
+    const QString instName = toQ(block.instanceName);
+
+    QMessageBox box(this);
+    box.setWindowTitle(tr("Subdiagram for %1").arg(modName));
+    box.setIcon(QMessageBox::Question);
+    box.setText(tr("No diagram was found for module \"%1\" (instance \"%2\").").arg(modName, instName));
+    box.setInformativeText(
+        tr("Would you like to generate its diagram from RTL, open an existing .circus.json file, "
+           "create a blank subdiagram, or open its HDL in %1?")
+            .arg(toQ(currentIde().displayName)));
+
+    QPushButton* generateBtn = box.addButton(tr("Generate from RTL"), QMessageBox::AcceptRole);
+    QPushButton* openExistingBtn = box.addButton(tr("Open Existing..."), QMessageBox::ActionRole);
+    QPushButton* blankBtn = box.addButton(tr("Create Blank"), QMessageBox::ActionRole);
+    QPushButton* openHdlBtn =
+        box.addButton(tr("Open HDL in %1").arg(toQ(currentIde().displayName)), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(generateBtn);
+
+    box.exec();
+    QAbstractButton* clicked = box.clickedButton();
+    if (clicked == generateBtn) {
+        generateSubdiagramFromRtl(blockId);
+        return true;
+    }
+    if (clicked == openExistingBtn) {
+        const QString chosen = QFileDialog::getOpenFileName(
+            this, tr("Choose Subdiagram for %1").arg(modName), projectDir(),
+            tr("Circus diagrams (*%1);;JSON files (*.json);;All files (*)").arg(kDiagramSuffix));
+        if (chosen.isEmpty()) {
+            return false;
+        }
+        circus::Diagram child;
+        std::string error;
+        if (!circus::loadDiagramFromFile(chosen.toStdString(), child, &error)) {
+            QMessageBox::warning(this, tr("Open Subdiagram"),
+                                 tr("Could not open %1:\n%2").arg(chosen, toQ(error)));
+            return false;
+        }
+        enterSubdiagram(blockId, child, chosen, false);
+        log(tr("Drilled into %1 (%2) -> %3.").arg(instName, modName, chosen));
+        return true;
+    }
+    if (clicked == blankBtn) {
+        return createBlankSubdiagram(blockId);
+    }
+    if (clicked == openHdlBtn) {
+        openBlockSource(blockId);
+        return false;
+    }
+    return false;
+}
+
+bool MainWindow::createBlankSubdiagram(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || !item->isSubmodule()) {
+        return false;
+    }
+
+    const circus::Diagram parent = scene_->diagram();
+    const circus::DiagramBlock block = item->block();
+
+    circus::Diagram child;
+    child.topModule = block.moduleName.empty() ? block.instanceName : block.moduleName;
+    child.clockName = parent.clockName;
+    child.resetName = parent.resetName;
+    child.resetActiveLow = parent.resetActiveLow;
+    child.interfaces = parent.interfaces;
+    child.enums = parent.enums;
+
+    // Seed input and output pins from the parent wires touching this block
+    // (sorted deterministically by port name).
+    struct PinSpec {
+        int         width = 1;
+        std::string enumType;
+    };
+    std::map<std::string, PinSpec> inPins;
+    std::map<std::string, PinSpec> outPins;
+    for (const circus::DiagramWire& w : parent.wires) {
+        if (w.kind != circus::WireKind::Signal) {
+            continue;
+        }
+        if (w.targetBlockId == block.id) {
+            const std::string name = !w.targetPort.empty() ? w.targetPort : w.signalName;
+            if (!name.empty()) {
+                inPins.try_emplace(name, PinSpec{std::max(1, w.width), w.enumType});
+            }
+        }
+        if (w.sourceBlockId == block.id) {
+            const std::string name = !w.sourcePort.empty() ? w.sourcePort : w.signalName;
+            if (!name.empty()) {
+                outPins.try_emplace(name, PinSpec{std::max(1, w.width), w.enumType});
+            }
+        }
+    }
+
+    for (const auto& [name, spec] : inPins) {
+        circus::DiagramBlock pin;
+        pin.id = "pin_in_" + name;
+        pin.kind = circus::BlockKind::InputPin;
+        pin.instanceName = name;
+        pin.width = spec.width;
+        pin.enumType = spec.enumType;
+        pin.w = 140.0;
+        pin.h = 44.0;
+        child.blocks.push_back(std::move(pin));
+    }
+    for (const auto& [name, spec] : outPins) {
+        circus::DiagramBlock pin;
+        pin.id = "pin_out_" + name;
+        pin.kind = circus::BlockKind::OutputPin;
+        pin.instanceName = name;
+        pin.width = spec.width;
+        pin.enumType = spec.enumType;
+        pin.w = 140.0;
+        pin.h = 44.0;
+        child.blocks.push_back(std::move(pin));
+    }
+
+    circus::autoLayoutDiagram(child);
+    enterSubdiagram(blockId, child, QString(), true);
+    log(tr("Created blank subdiagram for %1 (%2 pins seeded from parent).")
+            .arg(toQ(child.topModule))
+            .arg(child.blocks.size()));
+    statusBar()->showMessage(
+        tr("Created subdiagram for %1. Press Ctrl+S to save as %1%2.")
+            .arg(toQ(child.topModule), kDiagramSuffix),
+        6000);
+    return true;
+}
+
+QStringList MainWindow::gatherRtlFilesForBlock(const circus::DiagramBlock& block) const
+{
+    QStringList files;
+    for (const QString& f : rtlFiles_) {
+        if (QFileInfo::exists(f) && !files.contains(f)) {
+            files << f;
+        }
+    }
+    if (block.source.isValid()) {
+        const QString srcFile = QFileInfo(toQ(block.source.file)).absoluteFilePath();
+        if (QFileInfo::exists(srcFile)) {
+            if (!files.contains(srcFile)) {
+                files << srcFile;
+            }
+            if (files.size() <= 1) {
+                for (const QString& sibling : collectRtlFiles(QFileInfo(srcFile).absolutePath())) {
+                    if (!files.contains(sibling)) {
+                        files << sibling;
+                    }
+                }
+            }
+        }
+    }
+    return orderRtlFiles(files);
+}
+
+void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || !item->isSubmodule()) {
+        return;
+    }
+
+    const circus::DiagramBlock block = item->block();
+    const std::string targetModule =
+        block.moduleName.empty() ? block.instanceName : block.moduleName;
+    const std::string parentTop = scene_->settings().topModule;
+
+    QStringList files = gatherRtlFilesForBlock(block);
+    if (files.isEmpty()) {
+        if (!ensureRtlSources()) {
+            return;
+        }
+        files = gatherRtlFilesForBlock(block);
+    }
+    if (files.isEmpty()) {
+        return;
+    }
+    rtlFiles_ = files;
+
+    // Fast path: reuse the already-elaborated RTL design if it matches and
+    // already contains the requested submodule.
+    if (cachedRtlDesign_.has_value() && cachedRtlFiles_ == files &&
+        cachedRtlDesign_->findModule(targetModule) != nullptr) {
+        const circus::Diagram child = circus::diagramFromRtl(*cachedRtlDesign_, targetModule);
+        enterSubdiagram(blockId, child, QString(), true);
+        scene_->setRtlEnums(cachedRtlDesign_->enums);
+        log(tr("Generated subdiagram for %1 from cached RTL (%2 blocks, %3 wires).")
+                .arg(toQ(targetModule))
+                .arg(child.blocks.size())
+                .arg(child.wires.size()));
+        statusBar()->showMessage(
+            tr("Generated %1 from RTL. Press Ctrl+S to save as %1%2.")
+                .arg(toQ(targetModule), kDiagramSuffix),
+            7000);
+        return;
+    }
+
+    struct SubdiagramJob {
+        std::vector<std::string> sourceFiles;
+        std::string              parentTop;
+        std::string              targetModule;
+        circus::ElaborateResult  result;
+        circus::Diagram          diagram;
+    };
+    auto job = std::make_shared<SubdiagramJob>();
+    for (const QString& f : files) {
+        job->sourceFiles.push_back(f.toStdString());
+    }
+    job->parentTop = parentTop;
+    job->targetModule = targetModule;
+
+    log(tr("Generating subdiagram for %1 from %2 RTL file(s)...")
+            .arg(toQ(targetModule))
+            .arg(files.size()));
+    runInBackground(
+        tr("Generating subdiagram for %1 with slang...").arg(toQ(targetModule)),
+        [job]() {
+            // Elaborate from the parent top module first so parameterized
+            // instantiations keep their exact parent parameter values and every
+            // submodule beneath it is elaborated at once. Fall back to
+            // elaborating `targetModule` directly when needed.
+            if (!job->parentTop.empty() && job->parentTop != job->targetModule) {
+                circus::ElaborateOptions parentOpts;
+                parentOpts.sourceFiles = job->sourceFiles;
+                parentOpts.topModule = job->parentTop;
+                circus::ElaborateResult parentRes = circus::elaborateRtlWithSlang(parentOpts);
+                if (parentRes.ok && parentRes.design.findModule(job->targetModule) != nullptr) {
+                    job->result = std::move(parentRes);
+                    job->diagram = circus::diagramFromRtl(job->result.design, job->targetModule);
+                    return;
+                }
+            }
+
+            circus::ElaborateOptions directOpts;
+            directOpts.sourceFiles = job->sourceFiles;
+            directOpts.topModule = job->targetModule;
+            job->result = circus::elaborateRtlWithSlang(directOpts);
+            if (job->result.ok && job->result.design.findModule(job->targetModule) != nullptr) {
+                job->diagram = circus::diagramFromRtl(job->result.design, job->targetModule);
+            }
+        },
+        [this, job, blockId, files]() {
+            if (!job->result.ok || job->result.design.findModule(job->targetModule) == nullptr) {
+                const QString diag = job->result.diagnostics.empty()
+                                         ? tr("Module \"%1\" was not found in the elaborated RTL.")
+                                               .arg(toQ(job->targetModule))
+                                         : toQ(job->result.diagnostics);
+                logBlock(tr("Subdiagram generation failed for %1").arg(toQ(job->targetModule)), diag);
+                showProblemsNote(
+                    tr("Could not generate subdiagram for %1. See the Output Log.")
+                        .arg(toQ(job->targetModule)),
+                    true);
+                showLog();
+                return;
+            }
+
+            cachedRtlDesign_ = job->result.design;
+            cachedRtlFiles_ = files;
+            cachedRtlTop_ = job->result.design.topModule;
+
+            enterSubdiagram(blockId, job->diagram, QString(), true);
+            scene_->setRtlEnums(job->result.design.enums);
+            log(tr("Generated subdiagram for %1: %2 blocks, %3 wires.")
+                    .arg(toQ(job->targetModule))
+                    .arg(job->diagram.blocks.size())
+                    .arg(job->diagram.wires.size()));
+            statusBar()->showMessage(
+                tr("Generated %1 from RTL. Press Ctrl+S to save as %1%2.")
+                    .arg(toQ(job->targetModule), kDiagramSuffix),
+                8000);
+        });
+}
+
+bool MainWindow::navigateUp()
+{
+    if (hierarchyStack_.empty()) {
+        return false;
+    }
+    return navigateToHierarchyDepth(static_cast<int>(hierarchyStack_.size()) - 1);
+}
+
+bool MainWindow::navigateToHierarchyDepth(int targetDepth)
+{
+    if (targetDepth < 0 || targetDepth >= static_cast<int>(hierarchyStack_.size())) {
+        return false;
+    }
+    if (!maybeSave()) {
+        return false;
+    }
+
+    HierarchyFrame restored = std::move(hierarchyStack_[static_cast<size_t>(targetDepth)]);
+    hierarchyStack_.resize(static_cast<size_t>(targetDepth));
+
+    rtlFiles_ = restored.rtlFiles;
+    invalidateRtlCacheIfStale();
+    scene_->loadDiagram(restored.diagram);
+    setCurrentFile(restored.filePath);
+    if (restored.modified) {
+        setWindowModified(true);
+    }
+
+    const std::string scopePath = activeWaveformScopePath().toStdString();
+    scene_->setWaveformScopePath(scopePath);
+    if (waveformLoaded_) {
+        scene_->updateLiveValues(waveform_, simToolbar_->currentTime());
+    }
+
+    refreshSubdiagramBadges();
+    updateBreadcrumbBar();
+    showProblemsNote(tr("Check not run yet. Use RTL > Check Mismatches."), false);
+    view_->fitDiagramInView();
+    if (!restored.selectedBlockId.isEmpty()) {
+        scene_->selectElement(restored.selectedBlockId);
+    }
+    return true;
+}
+
+void MainWindow::linkSubdiagram(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || !item->isSubmodule()) {
+        return;
+    }
+    const QString chosen = QFileDialog::getOpenFileName(
+        this, tr("Link Subdiagram for %1").arg(toQ(item->block().moduleName)), projectDir(),
+        tr("Circus diagrams (*%1);;JSON files (*.json);;All files (*)").arg(kDiagramSuffix));
+    if (chosen.isEmpty()) {
+        return;
+    }
+
+    // Store a clean relative path when the target lives near the parent diagram.
+    QString stored = chosen;
+    const QString baseDir = projectDir();
+    if (!baseDir.isEmpty()) {
+        const QString rel = QDir(baseDir).relativeFilePath(chosen);
+        if (!rel.startsWith(QStringLiteral("../../../"))) {
+            stored = rel;
+        }
+    }
+
+    circus::DiagramBlock updated = item->block();
+    updated.childDiagram = stored.toStdString();
+    scene_->updateBlock(updated);
+    refreshSubdiagramBadges();
+    log(tr("Linked subdiagram for %1 -> %2").arg(toQ(updated.instanceName), stored));
+}
+
+void MainWindow::clearSubdiagram(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || item->block().childDiagram.empty()) {
+        return;
+    }
+    circus::DiagramBlock updated = item->block();
+    updated.childDiagram.clear();
+    scene_->updateBlock(updated);
+    refreshSubdiagramBadges();
 }
 
 } // namespace circus::ui

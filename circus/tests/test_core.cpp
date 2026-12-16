@@ -201,9 +201,9 @@ void testGenerateRtlAndSimulate(const fs::path& tmpRoot) {
     };
     d.interfaces.push_back(stream);
 
-    d.blocks.push_back({"b_src", BlockKind::Module, "src_mod", "u_src", 1, "", "", 100, 100, 180, 90, {}, BlockShape::Rectangle, ""});
-    d.blocks.push_back({"b_dst", BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 400, 100, 180, 90, {}, BlockShape::Rectangle, ""});
-    d.blocks.push_back({"p_out", BlockKind::OutputPin, "", "result", 8, "", "", 700, 120, 120, 40, {}, BlockShape::Rectangle, ""});
+    d.blocks.push_back({"b_src", BlockKind::Module, "src_mod", "u_src", 1, "", "", 100, 100, 180, 90, {}, BlockShape::Rectangle, "", ""});
+    d.blocks.push_back({"b_dst", BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 400, 100, 180, 90, {}, BlockShape::Rectangle, "", ""});
+    d.blocks.push_back({"p_out", BlockKind::OutputPin, "", "result", 8, "", "", 700, 120, 120, 40, {}, BlockShape::Rectangle, "", ""});
 
     DiagramWire wIf;
     wIf.id = "w_stream";
@@ -325,7 +325,7 @@ void testImportPipeAndMismatchChecker() {
     // and corrupt a pin's bit width -> MismatchChecker MUST catch all three!
     Diagram broken = imported;
     broken.wires.pop_back();
-    broken.blocks.push_back({"b_ghost", BlockKind::Module, "ghost", "u_ghost", 1, "", "", 0, 0, 180, 90, {}, BlockShape::Rectangle, ""});
+    broken.blocks.push_back({"b_ghost", BlockKind::Module, "ghost", "u_ghost", 1, "", "", 0, 0, 180, 90, {}, BlockShape::Rectangle, "", ""});
     for (auto& b : broken.blocks) {
         if (b.kind == BlockKind::OutputPin && b.instanceName == "total") {
             b.width = 8; // RTL has 16 bits!
@@ -877,10 +877,206 @@ void testHardeningAndVcdEdgeCases(const fs::path& tmpRoot) {
     pass("Hardening & VCD edge cases: safe RTL paths, cancel/missing Verilator, aliased/72-bit/out-of-order VCD");
 }
 
+void testNestedModuleSupport(const fs::path& tmpRoot) {
+    const fs::path nestedDir = tmpRoot / "nested_modules";
+    fs::create_directories(nestedDir / "sub");
+
+    // 1. childDiagram JSON round-trip & block classification helpers.
+    Diagram parent;
+    parent.topModule = "core_tile";
+    {
+        DiagramBlock b;
+        b.id = "b_core";
+        b.kind = BlockKind::Module;
+        b.moduleName = "datapath";
+        b.instanceName = "core";
+        b.childDiagram = "sub/custom_dp.circus.json";
+        parent.blocks.push_back(b);
+    }
+    {
+        DiagramBlock comb;
+        comb.id = "b_comb";
+        comb.kind = BlockKind::Module;
+        comb.moduleName = "always_comb";
+        comb.instanceName = "mux_logic";
+        parent.blocks.push_back(comb);
+    }
+    {
+        DiagramBlock pin;
+        pin.id = "p_in";
+        pin.kind = BlockKind::InputPin;
+        pin.instanceName = "irq";
+        parent.blocks.push_back(pin);
+    }
+
+    const fs::path parentFile = nestedDir / "core_tile.circus.json";
+    std::string err;
+    check(saveDiagramToFile(parent, parentFile.string(), &err),
+          "save parent diagram failed: " + err);
+    Diagram reloaded;
+    check(loadDiagramFromFile(parentFile.string(), reloaded, &err),
+          "load parent diagram failed: " + err);
+    check(reloaded.blocks.size() == 3, "reloaded block count mismatch");
+    check(reloaded.blocks[0].childDiagram == "sub/custom_dp.circus.json",
+          "childDiagram must round-trip through JSON");
+    check(isSubmoduleBlock(reloaded.blocks[0]), "normal module should be a submodule");
+    check(!isSubmoduleBlock(reloaded.blocks[1]) && isInlineProcessBlock(reloaded.blocks[1]),
+          "always_comb must be classified as inline process, not submodule");
+    check(!isSubmoduleBlock(reloaded.blocks[2]), "pins are not submodules");
+
+    // 2. Subdiagram resolution order: explicit > sibling <module> > sibling <instance>.
+    Diagram stub;
+    stub.topModule = "datapath";
+    const fs::path explicitFile = nestedDir / "sub" / "custom_dp.circus.json";
+    const fs::path siblingModFile = nestedDir / "datapath.circus.json";
+    const fs::path siblingInstFile = nestedDir / "core.circus.json";
+    check(saveDiagramToFile(stub, explicitFile.string(), &err), "save explicit subdiagram failed");
+    check(saveDiagramToFile(stub, siblingModFile.string(), &err), "save sibling module subdiagram failed");
+    check(saveDiagramToFile(stub, siblingInstFile.string(), &err), "save sibling instance subdiagram failed");
+
+    check(resolveChildDiagramPath(reloaded.blocks[0], parentFile.string()) ==
+              fs::weakly_canonical(explicitFile).string(),
+          "explicit childDiagram must take priority over sibling files");
+
+    DiagramBlock siblingModBlock = reloaded.blocks[0];
+    siblingModBlock.childDiagram.clear();
+    check(resolveChildDiagramPath(siblingModBlock, parentFile.string()) ==
+              fs::weakly_canonical(siblingModFile).string(),
+          "sibling <moduleName>.circus.json should auto-resolve");
+
+    fs::remove(siblingModFile);
+    check(resolveChildDiagramPath(siblingModBlock, parentFile.string()) ==
+              fs::weakly_canonical(siblingInstFile).string(),
+          "sibling <instanceName>.circus.json should resolve when module file is absent");
+
+    // Must never resolve to the parent diagram itself or escape via path traversal.
+    DiagramBlock selfBlock;
+    selfBlock.id = "b_self";
+    selfBlock.kind = BlockKind::Module;
+    selfBlock.moduleName = "core_tile";
+    selfBlock.instanceName = "core_tile";
+    check(resolveChildDiagramPath(selfBlock, parentFile.string()).empty(),
+          "resolveChildDiagramPath must not resolve to the parent file itself");
+
+    DiagramBlock evilBlock;
+    evilBlock.id = "b_evil";
+    evilBlock.kind = BlockKind::Module;
+    evilBlock.moduleName = "../nested_modules/core";
+    evilBlock.instanceName = "..";
+    check(resolveChildDiagramPath(evilBlock, parentFile.string()).empty(),
+          "resolveChildDiagramPath must reject path separators in module/instance names");
+    check(resolveChildDiagramPath(reloaded.blocks[1], parentFile.string()).empty(),
+          "inline always_comb block must never resolve a child diagram");
+
+    // 3. Scoped VCD lookup across multiple instances of the same submodule.
+    const fs::path vcdPath = nestedDir / "multi_inst.vcd";
+    {
+        std::ofstream f(vcdPath);
+        f << "$timescale 1ns $end\n"
+          << "$scope module tb $end\n"
+          << "  $scope module dut $end\n"
+          << "    $var wire 1 ! clk $end\n"
+          << "    $scope module core_a $end\n"
+          << "      $var wire 8 \" only_a $end\n"
+          << "      $scope module u_alu $end\n"
+          << "        $var wire 8 # res $end\n"
+          << "      $upscope $end\n"
+          << "    $upscope $end\n"
+          << "    $scope module core_b $end\n"
+          << "      $scope module u_alu $end\n"
+          << "        $var wire 8 $ res $end\n"
+          << "      $upscope $end\n"
+          << "    $upscope $end\n"
+          << "  $upscope $end\n"
+          << "$upscope $end\n"
+          << "$enddefinitions $end\n"
+          << "#0\n"
+          << "0!\n"
+          << "b10101010 \"\n"
+          << "b00010001 #\n"
+          << "b00100010 $\n"
+          << "#10\n"
+          << "1!\n";
+    }
+    VcdWaveform vcd;
+    check(vcd.loadFromFile(vcdPath.string(), &err), "load multi_inst.vcd failed: " + err);
+    check(vcd.hasScope("core_a") && vcd.hasScope("core_b") && vcd.hasScope("core_a.u_alu"),
+          "hasScope should detect nested instance scopes");
+    check(!vcd.hasScope("core"), "hasScope must respect dot boundaries ('core' != 'core_a')");
+
+    const int resA = vcd.findSignalIndexInScope("u_alu.res", "core_a");
+    const int resB = vcd.findSignalIndexInScope("u_alu.res", "core_b");
+    check(resA >= 0 && vcd.valueAtTime(resA, 10) == std::string("00010001"),
+          "scoped lookup in core_a should return core_a.u_alu.res (0x11)");
+    check(resB >= 0 && vcd.valueAtTime(resB, 10) == std::string("00100010"),
+          "scoped lookup in core_b should return core_b.u_alu.res (0x22)");
+
+    const int deepA = vcd.findSignalIndexInScope("res", "core_a.u_alu");
+    const int deepB = vcd.findSignalIndexInScope("res", "core_b.u_alu");
+    check(deepA == resA && deepB == resB,
+          "two-level scope lookup should match exact leaf signal");
+
+    check(vcd.findSignalIndexInScope("only_a", "core_a") >= 0,
+          "only_a should be found in core_a");
+    check(vcd.findSignalIndexInScope("only_a", "core_b") == -1,
+          "scoped lookup in existing core_b must NOT leak core_a's signal");
+    check(vcd.findSignalIndexInScope("res", "unrelated_unit_scope") >= 0,
+          "when scope is absent from a unit-level VCD, fallback should still resolve");
+
+    // 4. Multi-level SystemVerilog elaboration + child diagramFromRtl().
+    const fs::path svPath = nestedDir / "hierarchy.sv";
+    {
+        std::ofstream f(svPath);
+        f << "module leaf_add(\n"
+          << "    input  logic [7:0] a,\n"
+          << "    input  logic [7:0] b,\n"
+          << "    output logic [7:0] sum\n"
+          << ");\n"
+          << "    assign sum = a + b;\n"
+          << "endmodule\n\n"
+          << "module sub_core(\n"
+          << "    input  logic       clk,\n"
+          << "    input  logic       rst_n,\n"
+          << "    input  logic [7:0] x,\n"
+          << "    output logic [7:0] y\n"
+          << ");\n"
+          << "    leaf_add u_add (.a(x), .b(8'd1), .sum(y));\n"
+          << "endmodule\n\n"
+          << "module top_chip(\n"
+          << "    input  logic       clk,\n"
+          << "    input  logic       rst_n,\n"
+          << "    input  logic [7:0] in_data,\n"
+          << "    output logic [7:0] out_data\n"
+          << ");\n"
+          << "    sub_core u_core (.clk(clk), .rst_n(rst_n), .x(in_data), .y(out_data));\n"
+          << "endmodule\n";
+    }
+    ElaborateOptions opts;
+    opts.sourceFiles = {svPath.string()};
+    opts.topModule = "top_chip";
+    const ElaborateResult elab = elaborateRtlWithSlang(opts);
+    check(elab.ok, "multi-level slang elaboration failed: " + elab.diagnostics);
+    check(elab.design.findModule("top_chip") != nullptr &&
+              elab.design.findModule("sub_core") != nullptr &&
+              elab.design.findModule("leaf_add") != nullptr,
+          "slang should elaborate all 3 hierarchy levels");
+    const Diagram childDiag = diagramFromRtl(elab.design, "sub_core");
+    check(childDiag.topModule == "sub_core", "child diagram topModule should be sub_core");
+    bool foundUAdd = false;
+    for (const DiagramBlock& b : childDiag.blocks) {
+        if (b.kind == BlockKind::Module && b.instanceName == "u_add" && b.moduleName == "leaf_add") {
+            foundUAdd = true;
+        }
+    }
+    check(foundUAdd, "diagramFromRtl(design, 'sub_core') should contain u_add (leaf_add)");
+
+    pass("Nested module support: childDiagram IO, resolution order, scoped VCD lookup, multi-level RTL");
+}
+
 } // namespace
 
 int main() {
-    const fs::path tmpRoot = fs::temp_directory_path() / "circus_qt_core_tests";
+    const fs::path tmpRoot = fs::temp_directory_path() / "circus_core_tests";
     std::error_code ec;
     fs::remove_all(tmpRoot, ec);
     fs::create_directories(tmpRoot, ec);
@@ -895,6 +1091,7 @@ int main() {
     testTestbenchFinder(tmpRoot);
     testMismatchCheckerAllRules();
     testHardeningAndVcdEdgeCases(tmpRoot);
+    testNestedModuleSupport(tmpRoot);
 
     fs::remove_all(tmpRoot, ec);
     std::cout << "\nAll " << gTestsPassed << " core tests passed.\n";

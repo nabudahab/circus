@@ -1,4 +1,4 @@
-# Circus Qt (`circus-qt`)
+# Circus (`circus`)
 
 Native C++20 + Qt6 desktop application for drawing RTL block diagrams, checking them statically against SystemVerilog elaborated by `slang`, jumping to module definitions in your IDE, and inspecting Verilator VCD simulation values cycle-by-cycle right on the canvas.
 
@@ -10,19 +10,19 @@ Native C++20 + Qt6 desktop application for drawing RTL block diagrams, checking 
 
 | Tool / Package | Required For | Notes |
 | --- | --- | --- |
-| C++20 compiler (`g++` or `clang++`) & `cmake` (≥ 3.20) | Building `circus_core` & `circus-qt` | Tested with `g++` and `cmake` |
+| C++20 compiler (`g++` or `clang++`) & `cmake` (≥ 3.20) | Building `circus_core` & `circus` | Tested with `g++` and `cmake` |
 | `slang` (on `PATH`) | `Import from RTL`, `Check Mismatches`, `circus_core_tests` | Invoked as `slang --quiet --ast-json ... --ast-json-source-info` |
 | `verilator` (on `PATH`) | `Run Verilator`, `circus_core_tests` | Invoked with `--binary --trace --timing` |
-| `qt6-base-dev` & `qt6-base-dev-tools` | Building the `circus-qt` GUI executable | On Ubuntu/Debian: `sudo apt install -y qt6-base-dev qt6-base-dev-tools` |
+| `qt6-base-dev` & `qt6-base-dev-tools` | Building the `circus` GUI executable | On Ubuntu/Debian: `sudo apt install -y qt6-base-dev qt6-base-dev-tools` |
 
-> **Note:** `CMakeLists.txt` cleanly splits the pure C++20 engine (`circus_core`) from the GUI (`circus-qt`). If Qt6 is not installed yet, CMake still builds `circus_core` and runs `circus_core_tests` without error.
+> **Note:** `CMakeLists.txt` cleanly splits the pure C++20 engine (`circus_core`) from the GUI (`circus`). If Qt6 is not installed yet, CMake still builds `circus_core` and runs `circus_core_tests` without error.
 
 ### Build, Test, and Launch
 
-From `/home/nabudahab/Documents/circus/circus-qt`:
+From `circus/`:
 
 ```bash
-# Configure and build (builds circus_core, circus_core_tests, and circus-qt if Qt6 is found)
+# Configure and build (builds circus_core, circus_core_tests, and circus if Qt6 is found)
 cmake -S . -B build
 cmake --build build -j
 
@@ -31,9 +31,9 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 
 # Launch the desktop app (when built with Qt6)
-./build/circus-qt                              # Start with an empty diagram
-./build/circus-qt path/to/design.circus.json   # Open an existing diagram
-./build/circus-qt path/to/project/             # Open a project folder (first *.circus.json + RTL files)
+./build/circus                              # Start with an empty diagram
+./build/circus path/to/design.circus.json   # Open an existing diagram
+./build/circus path/to/project/             # Open a project folder (first *.circus.json + RTL files)
 ```
 
 ---
@@ -42,13 +42,13 @@ ctest --test-dir build --output-on-failure
 
 The codebase has two layers:
 1. **`src/core/` (`circus_core`)** — Pure C++20 with zero Qt dependencies. Handles JSON, RTL generation, `slang` AST parsing, mismatch checking, Verilator execution, VCD parsing, value formatting, and IDE launching.
-2. **`src/ui/` (`circus_ui`) + `src/main.cpp` (`circus-qt`)** — Qt6 Widgets + `QGraphicsView` canvas built on top of `circus_core`. The widgets are a library so `circus_ui_tests` can link them.
+2. **`src/ui/` (`circus_ui`) + `src/main.cpp` (`circus`)** — Qt6 Widgets + `QGraphicsView` canvas built on top of `circus_core`. The widgets are a library so `circus_ui_tests` can link them.
 
 ### File Directory
 
 | File | Owns |
 | --- | --- |
-| [`CMakeLists.txt`](CMakeLists.txt) | Targets `circus_core`, `circus_core_tests`, and with Qt6 `circus_ui`, `circus-qt` and `circus_ui_tests` (`QT_NO_KEYWORDS`, `CMAKE_AUTOMOC`). |
+| [`CMakeLists.txt`](CMakeLists.txt) | Targets `circus_core`, `circus_core_tests`, and with Qt6 `circus_ui`, `circus` and `circus_ui_tests` (`QT_NO_KEYWORDS`, `CMAKE_AUTOMOC`). |
 | [`src/main.cpp`](src/main.cpp) | App entry point: `QApplication`, `QSettings` identity, dark theme, `--help`/`--version`/path CLI args, `MainWindow`. |
 | [`src/core/Types.hpp`](src/core/Types.hpp) | Shared domain structs: `Diagram`, `DiagramBlock`, `DiagramWire`, `InterfaceDef`, `EnumDef`, `RtlDesign`, `Finding`, `ValueFormat`, `SourceLocation`. |
 | [`src/core/Json.hpp`](src/core/Json.hpp) / [`.cpp`](src/core/Json.cpp) | Dependency-free recursive-descent JSON parser and indented serializer (`JsonValue`). |
@@ -106,7 +106,7 @@ The codebase has two layers:
 * **Playback:** `loadVcd()` populates the `Clock` dropdown in `SimToolbar` with 1-bit clock candidates and calls `VcdWaveform::extractClockCycles()` for rising edges. Scrubbing the cycle slider, spinbox, or `<` / `>` buttons (`Alt+Left` / `Alt+Right`) triggers `DiagramScene::updateLiveValues()`, updating every wire pill and pin pill on the canvas.
 
 ### 4. Open HDL in VS Code / Zed (and Other IDEs)
-* **Entry:** Double-click any module block on the canvas, right-click → **Open HDL in IDE**, click **Open HDL in \<IDE\>** in the Inspector, or double-click a finding in the **Problems** dock.
+* **Entry:** Double-click any inline `always_comb`/`always_ff` block or pin on the canvas, right-click any block → **Open HDL in IDE**, click **Open HDL in \<IDE\>** in the Inspector, use the toolbar **HDL** button, or double-click a finding in the **Problems** dock.
 * **How it works:** `MainWindow::populateIdes()` calls `detectInstalledIdes()` to find `code`, `zed`, `cursor`, and `subl` on `PATH` (always appending `System Default`) and persists the toolbar dropdown choice via `QSettings`. If a module block has no cached `SourceLocation`, `MainWindow::openBlockSource()` searches `rtlFiles_` for `module <name>`. `openFileInIde()` spawns a detached background process (`code --goto file:line`, `zed file:line`, etc.).
 * **Another display:** VS Code and Zed run one instance per user. If that instance is on another display (a VNC or remote desktop session), it opens the file there and nothing appears on your screen. `MainWindow::openLocation()` asks `otherDisplayOfRunningEditor()` first and says so instead of reporting "Opened". Quit the editor on the other display, or pick another editor in the toolbar.
 
@@ -122,3 +122,8 @@ The codebase has two layers:
 * **Entry:** Select any wire or pin and change its **Display** dropdown in the **Inspector** (or edit/create enums on the Diagram or Wire Inspector page).
 * **How it works:** `DiagramScene::refreshLiveValues()` resolves each wire (including individual `member=value` fields on `WireKind::Interface` bundles) or pin and calls `formatSignalValue()`.
 * **Supported formats:** `Auto (Enum)` (shows enumerator names like `ADD`/`SUB` if an `EnumDef` from the diagram or `slang` matches, else 1-bit `0`/`1`/`X`/`Z` or Hex), `Enum` (marks unmapped values as `? (0x...)`), `Hex`, `Binary`, `Unsigned Decimal` (exact arbitrary-width arithmetic for >64-bit buses), and `Signed Decimal` (two's complement). Unknown (`x`) and high-impedance (`z`) bits are preserved visibly in amber.
+
+### 7. Recursive / Nested Module Drill-Down
+* **Entry:** Double-click any submodule block on the canvas (or select it and press `Enter`), right-click → **Open Subdiagram**, or click **Open Subdiagram** in the Inspector.
+* **Resolution & generation:** `resolveChildDiagramPath()` checks an explicit `childDiagram` link first, then sibling `<moduleName>.circus.json` (e.g., `core_tile.circus.json` → `datapath.circus.json`) and `<instanceName>.circus.json`. If no subdiagram exists yet, a popup lets you **Generate from RTL** (using `slang` + `diagramFromRtl`), **Open Existing...**, **Create Blank** (pre-seeded with parent-connected pins), or **Open HDL in \<IDE\>**.
+* **Breadcrumbs & scoped VCD playback:** While drilled in, a breadcrumb bar above the canvas shows the hierarchy path and active VCD scope (e.g., `core_tile › core (datapath)`). Press `Alt+Up` or click any breadcrumb segment to return up. Loaded VCD waveforms stay active and automatically scope signal lookups via `VcdWaveform::findSignalIndexInScope()` to the drilled-in instance path.

@@ -135,6 +135,26 @@ std::size_t depthOf(const std::string& fullName) {
     return static_cast<std::size_t>(std::count(fullName.begin(), fullName.end(), '.'));
 }
 
+// If `fullName` resides inside the dot-separated hierarchy scope `scopePath`
+// (on dot boundaries), returns the character index immediately after the '.'
+// following `scopePath`. Otherwise returns std::nullopt.
+std::optional<std::size_t> scopePrefixEnd(const std::string& fullName,
+                                          const std::string& scopePath) {
+    if (scopePath.empty() || fullName.size() <= scopePath.size() + 1) {
+        return std::nullopt;
+    }
+    if (fullName.compare(0, scopePath.size(), scopePath) == 0 &&
+        fullName[scopePath.size()] == '.') {
+        return scopePath.size() + 1;
+    }
+    const std::string needle = "." + scopePath + ".";
+    const std::size_t pos = fullName.find(needle);
+    if (pos != std::string::npos) {
+        return pos + needle.size();
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOut) {
@@ -352,6 +372,71 @@ int VcdWaveform::findSignalIndex(const std::string& nameOrSuffix) const {
         }
     }
     return best;
+}
+
+bool VcdWaveform::hasScope(const std::string& scopePath) const {
+    if (scopePath.empty()) {
+        return !signals_.empty();
+    }
+    for (const VcdSignal& sig : signals_) {
+        if (scopePrefixEnd(sig.fullName, scopePath).has_value()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int VcdWaveform::findSignalIndexInScope(const std::string& nameOrSuffix,
+                                        const std::string& scopePath) const {
+    if (nameOrSuffix.empty()) {
+        return -1;
+    }
+    if (scopePath.empty()) {
+        return findSignalIndex(nameOrSuffix);
+    }
+
+    // 1. Prefer a direct `<scopePath>.<nameOrSuffix>` match so a signal at the
+    //    exact drilled-in module level wins over deeper child signals.
+    const int direct = findSignalIndex(scopePath + "." + nameOrSuffix);
+    if (direct >= 0) {
+        return direct;
+    }
+
+    // 2. Otherwise search for a boundary-aligned suffix anywhere inside
+    //    `scopePath` (e.g., inside a generate block or sub-interface).
+    int best = -1;
+    bool scopePresent = false;
+    for (std::size_t i = 0; i < signals_.size(); ++i) {
+        const VcdSignal& candidate = signals_[i];
+        const auto relPos = scopePrefixEnd(candidate.fullName, scopePath);
+        if (!relPos.has_value()) {
+            continue;
+        }
+        scopePresent = true;
+        const std::string relName = candidate.fullName.substr(*relPos);
+        if (!isBoundarySuffix(relName, nameOrSuffix)) {
+            continue;
+        }
+        if (best < 0) {
+            best = static_cast<int>(i);
+            continue;
+        }
+        const VcdSignal& current = signals_[static_cast<std::size_t>(best)];
+        const std::size_t candidateDepth = depthOf(candidate.fullName);
+        const std::size_t currentDepth = depthOf(current.fullName);
+        if (candidateDepth < currentDepth ||
+            (candidateDepth == currentDepth && candidate.fullName < current.fullName)) {
+            best = static_cast<int>(i);
+        }
+    }
+    if (best >= 0) {
+        return best;
+    }
+
+    // 3. If the VCD contains `scopePath`, return -1 rather than leaking a
+    //    sibling instance's signal. If the VCD has no such scope at all (e.g.,
+    //    a unit-level VCD for the child module), fall back to unscoped lookup.
+    return scopePresent ? -1 : findSignalIndex(nameOrSuffix);
 }
 
 std::optional<std::string> VcdWaveform::valueAtTime(int signalIndex, uint64_t time) const {

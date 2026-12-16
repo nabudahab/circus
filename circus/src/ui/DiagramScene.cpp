@@ -59,14 +59,16 @@ QString describeSource(const circus::VcdSignal& signal, uint64_t time)
 }
 
 // Returns the waveform index of the first name in `candidates` that the
-// waveform contains, or -1 if none matches.
-int findFirstSignal(const circus::VcdWaveform& waveform, const std::vector<std::string>& candidates)
+// waveform contains inside `scopePath` (when non-empty), or -1 if none matches.
+int findFirstSignal(const circus::VcdWaveform& waveform,
+                    const std::vector<std::string>& candidates,
+                    const std::string& scopePath)
 {
     for (const std::string& name : candidates) {
         if (name.empty()) {
             continue;
         }
-        const int index = waveform.findSignalIndex(name);
+        const int index = waveform.findSignalIndexInScope(name, scopePath);
         if (index >= 0) {
             return index;
         }
@@ -76,16 +78,17 @@ int findFirstSignal(const circus::VcdWaveform& waveform, const std::vector<std::
 
 // Reads one signal (first matching candidate name) at `time` and formats it.
 LiveReading readSignal(const circus::VcdWaveform& waveform, uint64_t time,
-                       const std::vector<std::string>& candidates, circus::ValueFormat format,
-                       const circus::EnumDef* enumDef)
+                       const std::vector<std::string>& candidates, const std::string& scopePath,
+                       circus::ValueFormat format, const circus::EnumDef* enumDef)
 {
     LiveReading reading;
-    const int index = findFirstSignal(waveform, candidates);
+    const int index = findFirstSignal(waveform, candidates, scopePath);
     if (index < 0) {
         std::string tried;
         for (const std::string& name : candidates) {
             if (!name.empty()) {
-                tried += (tried.empty() ? "" : ", ") + name;
+                tried += (tried.empty() ? "" : ", ") +
+                         (scopePath.empty() ? name : scopePath + "." + name);
             }
         }
         reading.source = QStringLiteral("not in waveform (looked for: %1)")
@@ -301,6 +304,7 @@ BlockItem* DiagramScene::addBlockItem(const circus::DiagramBlock& block)
     blocks_.append(item);
 
     // Signal-to-signal connection: forward the block's request unchanged.
+    connect(item, &BlockItem::openSubdiagramRequested, this, &DiagramScene::openSubdiagramRequested);
     connect(item, &BlockItem::openSourceRequested, this, &DiagramScene::openSourceRequested);
     connect(item, &BlockItem::openTestbenchRequested, this, &DiagramScene::openTestbenchRequested);
     // Queued: the item must not be deleted inside its own context menu
@@ -1098,6 +1102,24 @@ void DiagramScene::markModified()
 // Simulation values and findings
 // ============================================================================
 
+void DiagramScene::setBlockHasSubdiagram(const QString& blockId, bool has)
+{
+    if (BlockItem* item = findBlockItem(blockId)) {
+        item->setHasSubdiagram(has);
+    }
+}
+
+void DiagramScene::setWaveformScopePath(const std::string& scopePath)
+{
+    if (waveformScopePath_ == scopePath) {
+        return;
+    }
+    waveformScopePath_ = scopePath;
+    if (waveform_ != nullptr) {
+        refreshLiveValues();
+    }
+}
+
 void DiagramScene::updateLiveValues(const circus::VcdWaveform& waveform, uint64_t time)
 {
     waveform_ = &waveform;
@@ -1138,8 +1160,8 @@ void DiagramScene::refreshLiveValues()
                         memberNames.push_back(prefix + "." + member.name);
                     }
                 }
-                const LiveReading part = readSignal(waveform, time, memberNames, wire.displayFormat,
-                                                    findEnum(member.enumType));
+                const LiveReading part = readSignal(waveform, time, memberNames, waveformScopePath_,
+                                                    wire.displayFormat, findEnum(member.enumType));
                 parts << QString::fromStdString(member.name) + QLatin1Char('=') + part.text;
                 if (part.state != LiveState::Missing) {
                     anyFound = true;
@@ -1153,7 +1175,8 @@ void DiagramScene::refreshLiveValues()
             reading.source = anyFound ? sources.join(QStringLiteral("; "))
                                       : QStringLiteral("no interface member found in waveform");
         } else {
-            reading = readSignal(waveform, time, names, wire.displayFormat, findEnum(wire.enumType));
+            reading = readSignal(waveform, time, names, waveformScopePath_, wire.displayFormat,
+                                 findEnum(wire.enumType));
         }
         item->setLiveValue(reading.text, reading.state, reading.source);
     }
@@ -1172,7 +1195,8 @@ void DiagramScene::refreshLiveValues()
         }
         const circus::DiagramBlock& data = block->block();
         const LiveReading reading = readSignal(waveform, time, {data.instanceName},
-                                               block->displayFormat(), findEnum(data.enumType));
+                                               waveformScopePath_, block->displayFormat(),
+                                               findEnum(data.enumType));
         block->setLiveValue(reading.text, reading.state, reading.source);
     }
 
@@ -1436,6 +1460,15 @@ void DiagramScene::keyPressEvent(QKeyEvent* event)
         }
         event->accept();
         return;
+    }
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        selectedItems().size() == 1) {
+        if (auto* block = qgraphicsitem_cast<BlockItem*>(selectedItems().first());
+            block != nullptr && block->isSubmodule()) {
+            Q_EMIT openSubdiagramRequested(block->id());
+            event->accept();
+            return;
+        }
     }
     if ((event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) &&
         !selectedItems().isEmpty()) {

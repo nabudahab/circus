@@ -2,9 +2,9 @@
 // main.cpp - Circus desktop application entry point.
 // =============================================================================
 // Usage:
-//   circus-qt                       start with an empty diagram
-//   circus-qt design.circus.json    open a diagram
-//   circus-qt path/to/project/      open a project folder (its first
+//   circus                       start with an empty diagram
+//   circus design.circus.json    open a diagram
+//   circus path/to/project/      open a project folder (its first
 //                                   *.circus.json and all of its RTL files)
 // =============================================================================
 

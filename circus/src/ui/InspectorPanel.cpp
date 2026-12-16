@@ -614,6 +614,26 @@ QWidget* InspectorPanel::buildModulePage()
     form->addRow(tr("Description"), descriptionEdit_);
     layout->addWidget(group);
 
+    subdiagramGroup_ = new QGroupBox(tr("Subdiagram"));
+    auto* subLayout = new QVBoxLayout(subdiagramGroup_);
+    subdiagramLabel_ = makeHint(QString());
+    subdiagramLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    subLayout->addWidget(subdiagramLabel_);
+    openSubdiagramButton_ = new QPushButton(tr("Open Subdiagram"));
+    openSubdiagramButton_->setObjectName(QStringLiteral("openSubdiagramButton"));
+    openSubdiagramButton_->setProperty("accent", true);
+    openSubdiagramButton_->setMinimumHeight(34);
+    subLayout->addWidget(openSubdiagramButton_);
+    auto* subBtnRow = new QHBoxLayout;
+    linkSubdiagramButton_ = new QPushButton(tr("Link Existing..."));
+    linkSubdiagramButton_->setObjectName(QStringLiteral("linkSubdiagramButton"));
+    clearSubdiagramButton_ = new QPushButton(tr("Clear Link"));
+    clearSubdiagramButton_->setObjectName(QStringLiteral("clearSubdiagramButton"));
+    subBtnRow->addWidget(linkSubdiagramButton_);
+    subBtnRow->addWidget(clearSubdiagramButton_);
+    subLayout->addLayout(subBtnRow);
+    layout->addWidget(subdiagramGroup_);
+
     auto* hdlGroup = new QGroupBox(tr("HDL Source"));
     auto* hdlLayout = new QVBoxLayout(hdlGroup);
     moduleSourceLabel_ = makeHint(QString());
@@ -655,6 +675,21 @@ QWidget* InspectorPanel::buildModulePage()
     });
     // QPlainTextEdit has no editingFinished: apply on every change.
     connect(descriptionEdit_, &QPlainTextEdit::textChanged, this, &InspectorPanel::applyModuleEdits);
+    connect(openSubdiagramButton_, &QPushButton::clicked, this, [this]() {
+        if (!currentId_.isEmpty()) {
+            Q_EMIT openSubdiagramRequested(currentId_);
+        }
+    });
+    connect(linkSubdiagramButton_, &QPushButton::clicked, this, [this]() {
+        if (!currentId_.isEmpty()) {
+            Q_EMIT linkSubdiagramRequested(currentId_);
+        }
+    });
+    connect(clearSubdiagramButton_, &QPushButton::clicked, this, [this]() {
+        if (!currentId_.isEmpty()) {
+            Q_EMIT clearSubdiagramRequested(currentId_);
+        }
+    });
     connect(openHdlButton_, &QPushButton::clicked, this, [this]() {
         if (!currentId_.isEmpty()) {
             Q_EMIT openSourceRequested(currentId_);
@@ -951,6 +986,27 @@ void InspectorPanel::showModule(const BlockItem* item)
                                  : QFileInfo(toQ(block.customSvgPath)).fileName());
     customSvgLabel_->setToolTip(toQ(block.customSvgPath));
     descriptionEdit_->setPlainText(toQ(block.description));
+
+    const bool isSub = item->isSubmodule();
+    subdiagramGroup_->setVisible(isSub);
+    if (isSub) {
+        if (!block.childDiagram.empty()) {
+            subdiagramLabel_->setText(
+                item->hasSubdiagram()
+                    ? tr("Linked: %1").arg(toQ(block.childDiagram))
+                    : tr("Linked (file not found): %1").arg(toQ(block.childDiagram)));
+        } else if (item->hasSubdiagram()) {
+            subdiagramLabel_->setText(
+                tr("Found %1.circus.json in this folder.").arg(toQ(block.moduleName)));
+        } else {
+            subdiagramLabel_->setText(
+                tr("No subdiagram yet. Open to generate from RTL, link one, or start blank."));
+        }
+        openSubdiagramButton_->setText(
+            item->hasSubdiagram() ? tr("Open Subdiagram") : tr("Open / Generate Subdiagram..."));
+        clearSubdiagramButton_->setEnabled(!block.childDiagram.empty());
+    }
+
     if (block.source.isValid()) {
         moduleSourceLabel_->setText(
             tr("%1 : line %2").arg(toQ(block.source.file)).arg(block.source.line));

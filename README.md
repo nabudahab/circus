@@ -22,9 +22,14 @@ and debugging SystemVerilog RTL as interactive functional block diagrams.
   individual signals externally onto the canvas.
 - **Mismatch checking:** Compare your diagram against elaborated RTL to surface
   missing/extra instances, connections, interfaces, and width mismatches.
-- **Open HDL in your IDE:** Double-click any module (or `always_comb`/`always_ff`
-  block) to jump straight to its SystemVerilog line in **VS Code**, **Zed**,
-  **Cursor**, **Sublime Text**, or your system default editor.
+- **Nested module drill-down:** Double-click any submodule block to open its
+  subdiagram (auto-discovering sibling `<module>.circus.json` files or offering
+  to generate one from RTL), navigate with breadcrumbs (`Alt+Up`), and inspect
+  live VCD values scoped to that exact instance.
+- **Open HDL in your IDE:** Jump straight to any module's SystemVerilog line in
+  **VS Code**, **Zed**, **Cursor**, **Sublime Text**, or your system default
+  editor from the toolbar, context menu, Inspector, or by double-clicking an
+  inline `always_comb`/`always_ff` block.
 
 ## Prerequisites
 
@@ -38,19 +43,19 @@ and debugging SystemVerilog RTL as interactive functional block diagrams.
 From the repository root:
 
 ```sh
-cmake -S circus-qt -B circus-qt/build
-cmake --build circus-qt/build -j$(nproc)
-ctest --test-dir circus-qt/build --output-on-failure
+cmake -S circus -B circus/build
+cmake --build circus/build -j$(nproc)
+ctest --test-dir circus/build --output-on-failure
 ```
 
 Launch the desktop app:
 
 ```sh
-./circus-qt/build/circus-qt
+./circus/build/circus
 # Or open an existing diagram + waveform directly:
-./circus-qt/build/circus-qt examples/prism-singlecycle/datapath.circus.json \
+./circus/build/circus examples/prism-singlecycle/datapath.circus.json \
   --vcd examples/prism-singlecycle/core_tile.vcd --cycle 6
 ```
 
-See [circus-qt/README.md](circus-qt/README.md) for the complete architecture
+See [circus/README.md](circus/README.md) for the complete architecture
 map, keyboard/mouse controls, and feature walkthrough.

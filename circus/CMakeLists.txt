@@ -7,7 +7,7 @@
 #                          generation, mismatch checking, Verilator simulation,
 #                          VCD waveform parsing, enum/radix formatting, and IDE
 #                          launching. Always builds and runs tests.
-#   2. circus-qt         - Native Qt6 Widgets desktop application built on top
+#   2. circus            - Native Qt6 Widgets desktop application built on top
 #                          of circus_core. Automatically built when Qt6 is
 #                          installed (e.g., `sudo apt install qt6-base-dev`).
 #                          Its widgets live in the circus_ui library, which
@@ -15,7 +15,7 @@
 # ==============================================================================
 
 cmake_minimum_required(VERSION 3.20)
-project(circus_qt VERSION 0.1.0 LANGUAGES CXX)
+project(circus VERSION 0.1.0 LANGUAGES CXX)
 
 # Use clean, modern C++20 across all targets (no compiler-specific extensions).
 set(CMAKE_CXX_STANDARD 20)
@@ -70,14 +70,14 @@ target_compile_definitions(circus_core_tests PRIVATE
 add_test(NAME circus_core_tests COMMAND circus_core_tests)
 
 # ------------------------------------------------------------------------------
-# 3. Native Qt6 Desktop Application (circus-qt)
+# 3. Native Qt6 Desktop Application (circus)
 # ------------------------------------------------------------------------------
 # Look for Qt6 Core, Gui, and Widgets. Using QUIET lets CMake succeed and still
 # build/test circus_core if Qt6 is not yet installed on the machine.
 find_package(Qt6 COMPONENTS Core Gui Widgets QUIET)
 
 if(Qt6_FOUND)
-    message(STATUS "Qt6 ${Qt6_VERSION} found -> building circus-qt desktop app")
+    message(STATUS "Qt6 ${Qt6_VERSION} found -> building circus desktop app")
 
     # Tell CMake to automatically run Qt's Meta-Object Compiler (MOC) whenever a
     # header uses the Q_OBJECT macro (required for signals and slots).
@@ -107,21 +107,24 @@ if(Qt6_FOUND)
     # with C++ identifiers like `InterfaceDef::signals` or `VcdWaveform::signals()`.
     target_compile_definitions(circus_ui PUBLIC QT_NO_KEYWORDS)
 
-    add_executable(circus-qt src/main.cpp)
-    target_link_libraries(circus-qt PRIVATE circus_ui)
+    add_executable(circus src/main.cpp)
+    target_link_libraries(circus PRIVATE circus_ui)
 
     # UI tests: canvas size, wheel zoom, drag panning and the toolbar. They
     # drive the real widgets with synthetic mouse and wheel events on Qt's
     # "offscreen" platform, so they need no display and open no window.
     add_executable(circus_ui_tests tests/test_ui.cpp)
     target_link_libraries(circus_ui_tests PRIVATE circus_ui)
+    target_compile_definitions(circus_ui_tests PRIVATE
+        CIRCUS_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    )
     add_test(NAME circus_ui_tests COMMAND circus_ui_tests)
     set_tests_properties(circus_ui_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     )
 
     # On macOS / Windows, avoid popping up an extra console terminal behind GUI.
-    set_target_properties(circus-qt PROPERTIES
+    set_target_properties(circus PROPERTIES
         WIN32_EXECUTABLE ON
         MACOSX_BUNDLE ON
     )

@@ -244,6 +244,9 @@ JsonValue blockToJson(const DiagramBlock& b) {
     if (!b.customSvgPath.empty()) {
         obj.set("customSvgPath", b.customSvgPath);
     }
+    if (!b.childDiagram.empty()) {
+        obj.set("childDiagram", b.childDiagram);
+    }
     if (b.source.isValid()) {
         obj.set("source", sourceLocationToJson(b.source));
     }
@@ -256,6 +259,7 @@ DiagramBlock blockFromJson(const JsonValue& obj) {
     b.kind          = blockKindFromString(obj.atKey("kind").asString("module"));
     b.shape         = blockShapeFromString(obj.atKey("shape").asString("rectangle"));
     b.customSvgPath = obj.atKey("customSvgPath").asString();
+    b.childDiagram  = obj.atKey("childDiagram").asString();
     b.moduleName    = obj.atKey("moduleName").asString();
     b.instanceName = obj.atKey("instanceName").asString();
     b.width        = std::max(1, static_cast<int>(obj.atKey("width").asInt(1)));
@@ -896,6 +900,76 @@ void autoLayoutDiagram(Diagram& diagram) {
             blk.x = std::round(blk.x / 10.0) * 10.0;
         }
     }
+}
+
+std::string resolveChildDiagramPath(const DiagramBlock& block,
+                                    const std::string& parentDiagramPath) {
+    if (!isSubmoduleBlock(block) || parentDiagramPath.empty()) {
+        return {};
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path inputPath(parentDiagramPath);
+    const bool parentIsFile = fs::is_regular_file(inputPath, ec);
+    const fs::path parentDir = parentIsFile ? inputPath.parent_path() : inputPath;
+    if (parentDir.empty()) {
+        return {};
+    }
+
+    auto tryCandidate = [&](const fs::path& candidate) -> std::string {
+        std::error_code candEc;
+        if (!fs::is_regular_file(candidate, candEc)) {
+            return {};
+        }
+        if (parentIsFile) {
+            std::error_code eqEc;
+            if (fs::equivalent(candidate, inputPath, eqEc) && !eqEc) {
+                return {};
+            }
+        }
+        std::error_code absEc;
+        const fs::path normalized = fs::weakly_canonical(candidate, absEc);
+        return (absEc ? candidate : normalized).string();
+    };
+
+    // 1. Explicit childDiagram field (relative to parentDir if not absolute).
+    if (!block.childDiagram.empty()) {
+        fs::path explicitPath(block.childDiagram);
+        if (explicitPath.is_relative()) {
+            explicitPath = parentDir / explicitPath;
+        }
+        if (std::string resolved = tryCandidate(explicitPath); !resolved.empty()) {
+            return resolved;
+        }
+    }
+
+    // Reject path separators in auto-discovered module/instance names so a
+    // crafted name cannot probe outside `parentDir`.
+    auto isSafeFileStem = [](const std::string& name) {
+        return !name.empty() &&
+               name.find('/') == std::string::npos &&
+               name.find('\\') == std::string::npos &&
+               name != "." && name != "..";
+    };
+
+    // 2. Sibling `<moduleName>.circus.json`.
+    if (isSafeFileStem(block.moduleName)) {
+        if (std::string resolved = tryCandidate(parentDir / (block.moduleName + ".circus.json"));
+            !resolved.empty()) {
+            return resolved;
+        }
+    }
+
+    // 3. Sibling `<instanceName>.circus.json`.
+    if (isSafeFileStem(block.instanceName) && block.instanceName != block.moduleName) {
+        if (std::string resolved = tryCandidate(parentDir / (block.instanceName + ".circus.json"));
+            !resolved.empty()) {
+            return resolved;
+        }
+    }
+
+    return {};
 }
 
 } // namespace circus

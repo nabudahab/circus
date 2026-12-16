@@ -36,8 +36,11 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QFrame>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -45,6 +48,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QThread>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWheelEvent>
@@ -939,6 +943,222 @@ void testGroupingTunnelsAndPinning()
     pass("Grouping, Net Tunnels, Click-to-Trace, and external signal pinning");
 }
 
+void testNestedModuleDrillDown()
+{
+    circus::ui::MainWindow window;
+    window.resize(1280, 800);
+    window.show();
+    QApplication::processEvents();
+
+    auto* scene = window.findChild<DiagramScene*>();
+    auto* breadcrumbBar = window.findChild<QFrame*>(QStringLiteral("hierarchyBreadcrumbBar"));
+    auto* upAction = window.findChild<QAction*>(QStringLiteral("navigateUpAction"));
+    auto* scopeLabel = window.findChild<QLabel*>(QStringLiteral("breadcrumbScopeLabel"));
+    check(scene != nullptr && breadcrumbBar != nullptr && upAction != nullptr && scopeLabel != nullptr,
+          "hierarchy widgets and actions must exist on MainWindow");
+
+    // 1. Open prism-singlecycle core_tile.circus.json and drill into b_core (datapath).
+    const QString coreTilePath =
+        QStringLiteral(CIRCUS_REPO_ROOT "/examples/prism-singlecycle/core_tile.circus.json");
+    check(window.openPath(coreTilePath), "failed to open core_tile.circus.json");
+    QApplication::processEvents();
+
+    check(window.hierarchyDepth() == 0, "root diagram starts at hierarchy depth 0");
+    check(!breadcrumbBar->isVisible(), "breadcrumb bar should be hidden at root level");
+    check(!upAction->isEnabled(), "navigateUpAction should be disabled at root level");
+
+    BlockItem* coreBlock = scene->findBlockItem(QStringLiteral("b_core"));
+    check(coreBlock != nullptr, "core_tile should contain b_core");
+    check(coreBlock->hasSubdiagram(),
+          "b_core (datapath) should auto-detect sibling datapath.circus.json");
+
+    check(window.openSubdiagram(QStringLiteral("b_core"), false),
+          "drilling into b_core should open datapath.circus.json");
+    QApplication::processEvents();
+
+    check(window.hierarchyDepth() == 1, "drilling into b_core should reach hierarchy depth 1");
+    check(window.currentTopModule() == QStringLiteral("datapath"),
+          "drilled-in top module should be datapath");
+    check(window.activeWaveformScopePath() == QStringLiteral("core"),
+          "active VCD scope path should be 'core'");
+    check(breadcrumbBar->isVisible(), "breadcrumb bar should become visible when drilled in");
+    check(upAction->isEnabled(), "navigateUpAction should be enabled when drilled in");
+    check(window.findChild<QPushButton*>(QStringLiteral("breadcrumbDepth_0")) != nullptr,
+          "breadcrumb should include clickable root level button");
+
+    // Navigate back up and verify parent selection is restored.
+    check(window.navigateUp(), "navigateUp should return to core_tile");
+    QApplication::processEvents();
+    check(window.hierarchyDepth() == 0, "after navigateUp, hierarchy depth should be 0");
+    check(window.currentTopModule() == QStringLiteral("core_tile"),
+          "after navigateUp, top module should be core_tile");
+    check(!breadcrumbBar->isVisible(), "breadcrumb bar should hide again at root");
+    BlockItem* restoredCore = scene->findBlockItem(QStringLiteral("b_core"));
+    check(restoredCore != nullptr && restoredCore->isSelected(),
+          "navigating up should re-select the block that was drilled into");
+
+    // 2. Scoped VCD replay across two instances of the same submodule + blank subdiagram + RTL generation.
+    QTemporaryDir tmp;
+    check(tmp.isValid(), "failed to create temp dir for drill-down UI test");
+
+    circus::Diagram topDiag;
+    topDiag.topModule = "dual_top";
+    {
+        circus::DiagramBlock inPin;
+        inPin.id = "p_in";
+        inPin.kind = circus::BlockKind::InputPin;
+        inPin.instanceName = "din";
+        inPin.width = 8;
+        topDiag.blocks.push_back(inPin);
+
+        circus::DiagramBlock instA;
+        instA.id = "b_a";
+        instA.kind = circus::BlockKind::Module;
+        instA.moduleName = "leaf_unit";
+        instA.instanceName = "u_a";
+        topDiag.blocks.push_back(instA);
+
+        circus::DiagramBlock instB;
+        instB.id = "b_b";
+        instB.kind = circus::BlockKind::Module;
+        instB.moduleName = "leaf_unit";
+        instB.instanceName = "u_b";
+        topDiag.blocks.push_back(instB);
+
+        circus::DiagramBlock genTarget;
+        genTarget.id = "b_gen";
+        genTarget.kind = circus::BlockKind::Module;
+        genTarget.moduleName = "sub_pipe";
+        genTarget.instanceName = "u_pipe";
+        topDiag.blocks.push_back(genTarget);
+
+        circus::DiagramWire wIn;
+        wIn.id = "w_in";
+        wIn.sourceBlockId = "p_in";
+        wIn.targetBlockId = "b_gen";
+        wIn.targetPort = "x";
+        wIn.signalName = "din";
+        wIn.width = 8;
+        topDiag.wires.push_back(wIn);
+    }
+    circus::autoLayoutDiagram(topDiag);
+
+    circus::Diagram leafDiag;
+    leafDiag.topModule = "leaf_unit";
+    {
+        circus::DiagramBlock outPin;
+        outPin.id = "p_val";
+        outPin.kind = circus::BlockKind::OutputPin;
+        outPin.instanceName = "val";
+        outPin.width = 8;
+        leafDiag.blocks.push_back(outPin);
+    }
+
+    const QString topPath = tmp.filePath(QStringLiteral("dual_top.circus.json"));
+    const QString leafPath = tmp.filePath(QStringLiteral("leaf_unit.circus.json"));
+    std::string err;
+    check(circus::saveDiagramToFile(topDiag, topPath.toStdString(), &err),
+          "save dual_top failed: " + err);
+    check(circus::saveDiagramToFile(leafDiag, leafPath.toStdString(), &err),
+          "save leaf_unit failed: " + err);
+
+    const QString vcdPath = tmp.filePath(QStringLiteral("dual_top.vcd"));
+    {
+        QFile f(vcdPath);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Text), "open temp VCD failed");
+        QTextStream out(&f);
+        out << "$timescale 1ns $end\n"
+            << "$scope module tb $end\n"
+            << "  $scope module dut $end\n"
+            << "    $var wire 1 ! clk $end\n"
+            << "    $scope module u_a $end\n"
+            << "      $var wire 8 \" val $end\n"
+            << "    $upscope $end\n"
+            << "    $scope module u_b $end\n"
+            << "      $var wire 8 # val $end\n"
+            << "    $upscope $end\n"
+            << "  $upscope $end\n"
+            << "$upscope $end\n"
+            << "$enddefinitions $end\n"
+            << "#0\n0!\nb10101010 \"\nb01010101 #\n"
+            << "#10\n1!\n";
+    }
+
+    // Write SV files for RTL-generated drill-down of sub_pipe.
+    const QString svPath = tmp.filePath(QStringLiteral("sub_pipe.sv"));
+    {
+        QFile f(svPath);
+        check(f.open(QIODevice::WriteOnly | QIODevice::Text), "open temp SV failed");
+        QTextStream out(&f);
+        out << "module stage_inc(input logic [7:0] a, output logic [7:0] b);\n"
+            << "  assign b = a + 8'd1;\n"
+            << "endmodule\n"
+            << "module sub_pipe(input logic clk, input logic rst_n, input logic [7:0] x, output logic [7:0] y);\n"
+            << "  stage_inc u_inc(.a(x), .b(y));\n"
+            << "endmodule\n";
+    }
+
+    check(window.openPath(topPath), "open dual_top.circus.json failed");
+    check(window.loadVcd(vcdPath), "load dual_top.vcd failed");
+    QApplication::processEvents();
+
+    // Drill into u_a -> val must be 0xAA from tb.dut.u_a.val.
+    check(window.openSubdiagram(QStringLiteral("b_a"), false), "drill into u_a failed");
+    QApplication::processEvents();
+    BlockItem* valPinA = scene->findBlockItem(QStringLiteral("p_val"));
+    check(valPinA != nullptr && valPinA->liveValue() == QStringLiteral("0xAA"),
+          "u_a.val should read 0xAA, got: " + (valPinA ? valPinA->liveValue().toStdString() : "<null>"));
+    check(valPinA->liveSource().contains(QStringLiteral("u_a.val")),
+          "u_a.val liveSource should name u_a.val");
+    check(scopeLabel->isVisible() && scopeLabel->text().contains(QStringLiteral("u_a")),
+          "breadcrumb scope label should show VCD scope u_a");
+
+    // Back up, then drill into u_b -> val must be 0x55 from tb.dut.u_b.val.
+    check(window.navigateUp(), "navigateUp from u_a failed");
+    check(window.openSubdiagram(QStringLiteral("b_b"), false), "drill into u_b failed");
+    QApplication::processEvents();
+    BlockItem* valPinB = scene->findBlockItem(QStringLiteral("p_val"));
+    check(valPinB != nullptr && valPinB->liveValue() == QStringLiteral("0x55"),
+          "u_b.val should read 0x55, got: " + (valPinB ? valPinB->liveValue().toStdString() : "<null>"));
+    check(valPinB->liveSource().contains(QStringLiteral("u_b.val")),
+          "u_b.val liveSource should name u_b.val");
+    check(window.navigateUp(), "navigateUp from u_b failed");
+
+    // Create Blank subdiagram for b_gen -> should seed pin 'x' from parent wire.
+    check(window.createBlankSubdiagram(QStringLiteral("b_gen")), "createBlankSubdiagram failed");
+    QApplication::processEvents();
+    check(window.hierarchyDepth() == 1 && window.currentTopModule() == QStringLiteral("sub_pipe"),
+          "blank subdiagram should enter sub_pipe at depth 1");
+    check(scene->findBlockItem(QStringLiteral("pin_in_x")) != nullptr,
+          "blank subdiagram should seed parent-connected input pin x");
+    // Clear modified flag so navigateToHierarchyDepth(0) won't pop a save prompt.
+    window.setWindowModified(false);
+    check(window.navigateToHierarchyDepth(0), "navigateToHierarchyDepth(0) failed");
+
+    // Generate subdiagram from RTL for b_gen -> runs slang on background thread.
+    window.generateSubdiagramFromRtl(QStringLiteral("b_gen"));
+    QElapsedTimer timer;
+    timer.start();
+    while (window.hierarchyDepth() == 0 && timer.elapsed() < 15000) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(10);
+    }
+    check(window.hierarchyDepth() == 1 && window.currentTopModule() == QStringLiteral("sub_pipe"),
+          "generateSubdiagramFromRtl should drill into generated sub_pipe diagram");
+    bool foundInc = false;
+    for (BlockItem* b : scene->blockItems()) {
+        if (!b->isPin() && b->block().instanceName == "u_inc" &&
+            b->block().moduleName == "stage_inc") {
+            foundInc = true;
+        }
+    }
+    check(foundInc, "RTL-generated sub_pipe subdiagram should contain u_inc (stage_inc)");
+    window.setWindowModified(false);
+    check(window.navigateUp(), "navigateUp from generated sub_pipe failed");
+
+    pass("Nested module drill-down, breadcrumbs, scoped VCD replay, blank seeding, and RTL generation");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -980,6 +1200,7 @@ int main(int argc, char* argv[])
     testViewSettings();
     testSvgShapeLoader();
     testGroupingTunnelsAndPinning();
+    testNestedModuleDrillDown();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;

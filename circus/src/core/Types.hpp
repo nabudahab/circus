@@ -159,7 +159,21 @@ struct DiagramBlock {
     SourceLocation source;       // Linked HDL file:line (filled by slang/generator)
     BlockShape     shape = BlockShape::Rectangle; // Visual silhouette (modules)
     std::string    customSvgPath; // Path to .svg when shape == CustomSvg
+    std::string    childDiagram;  // Optional path to a nested subdiagram (.circus.json)
 };
+
+// Returns true for inline procedural blocks (`always_comb` / `always_ff`)
+// drawn inside a module rather than instantiated as separate child modules.
+inline bool isInlineProcessBlock(const DiagramBlock& block) {
+    return block.kind == BlockKind::Module &&
+           (block.moduleName == "always_comb" || block.moduleName == "always_ff");
+}
+
+// Returns true when `block` represents an instantiated child module that can
+// have its own nested subdiagram.
+inline bool isSubmoduleBlock(const DiagramBlock& block) {
+    return block.kind == BlockKind::Module && !isInlineProcessBlock(block);
+}
 
 // What a wire carries between two blocks on the diagram.
 enum class WireKind {
