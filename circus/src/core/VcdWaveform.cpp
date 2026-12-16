@@ -483,6 +483,63 @@ int VcdWaveform::findSignalIndexInScope(const std::string& nameOrSuffix,
     return scopePresent ? -1 : findSignalIndex(nameOrSuffix);
 }
 
+std::optional<VcdResolvedSignal> VcdWaveform::resolveSignalInScope(
+    const std::string& nameOrSuffix,
+    const std::string& scopePath) const {
+    if (nameOrSuffix.empty()) {
+        return std::nullopt;
+    }
+
+    // 1. Exact/whole-signal match first so unpacked array $vars like "regs[0]"
+    //    always bind to the literal signal rather than slicing bit 0 of "regs".
+    const int directIdx = findSignalIndexInScope(nameOrSuffix, scopePath);
+    if (directIdx >= 0) {
+        const VcdSignal& sig = signals_[static_cast<std::size_t>(directIdx)];
+        return VcdResolvedSignal{directIdx, sig.msb, sig.lsb, sig.width, false};
+    }
+
+    // 2. Otherwise parse a trailing packed bit-slice "[hi:lo]" or "[idx]" and
+    //    validate it against the base signal's declared [msb:lsb] range.
+    const std::size_t open = nameOrSuffix.rfind('[');
+    if (open == std::string::npos || open == 0 || nameOrSuffix.back() != ']') {
+        return std::nullopt;
+    }
+    int sliceLeft = 0;
+    int sliceRight = 0;
+    if (!parseBracketRange(std::string_view(nameOrSuffix).substr(open),
+                           sliceLeft, sliceRight, /*allowSingle=*/true)) {
+        return std::nullopt;
+    }
+
+    const std::string baseName = nameOrSuffix.substr(0, open);
+    const int baseIdx = findSignalIndexInScope(baseName, scopePath);
+    if (baseIdx < 0) {
+        return std::nullopt;
+    }
+    const VcdSignal& sig = signals_[static_cast<std::size_t>(baseIdx)];
+    const int sigWidth = std::max(sig.width, 1);
+
+    int startBit = 0;
+    int sliceWidth = 0;
+    if (sig.msb >= sig.lsb) {
+        if (sliceLeft < sliceRight || sliceLeft > sig.msb || sliceRight < sig.lsb) {
+            return std::nullopt;
+        }
+        startBit = sig.msb - sliceLeft;
+        sliceWidth = sliceLeft - sliceRight + 1;
+    } else {
+        if (sliceLeft > sliceRight || sliceLeft < sig.msb || sliceRight > sig.lsb) {
+            return std::nullopt;
+        }
+        startBit = sliceLeft - sig.msb;
+        sliceWidth = sliceRight - sliceLeft + 1;
+    }
+    if (startBit < 0 || sliceWidth <= 0 || startBit + sliceWidth > sigWidth) {
+        return std::nullopt;
+    }
+    return VcdResolvedSignal{baseIdx, sliceLeft, sliceRight, sliceWidth, true};
+}
+
 std::optional<std::string> VcdWaveform::valueAtTime(int signalIndex, uint64_t time) const {
     if (signalIndex < 0 || static_cast<std::size_t>(signalIndex) >= signalHistoryIndex_.size()) {
         return std::nullopt;
@@ -506,9 +563,33 @@ std::optional<std::string> VcdWaveform::valueAtTime(int signalIndex, uint64_t ti
     return bits;
 }
 
+std::optional<std::string> VcdWaveform::valueAtTime(const VcdResolvedSignal& resolved,
+                                                    uint64_t time) const {
+    const auto bits = valueAtTime(resolved.signalIndex, time);
+    if (!bits) {
+        return std::nullopt;
+    }
+    if (!resolved.isSlice) {
+        return bits;
+    }
+    const VcdSignal& sig = signals_[static_cast<std::size_t>(resolved.signalIndex)];
+    const int startBit = (sig.msb >= sig.lsb) ? (sig.msb - resolved.msb)
+                                              : (resolved.msb - sig.msb);
+    if (startBit < 0 || resolved.width <= 0 ||
+        static_cast<std::size_t>(startBit + resolved.width) > bits->size()) {
+        return std::nullopt;
+    }
+    return bits->substr(static_cast<std::size_t>(startBit),
+                        static_cast<std::size_t>(resolved.width));
+}
+
 std::optional<std::string> VcdWaveform::valueAtTime(const std::string& nameOrSuffix,
                                                     uint64_t time) const {
-    return valueAtTime(findSignalIndex(nameOrSuffix), time);
+    const auto resolved = resolveSignalInScope(nameOrSuffix);
+    if (!resolved) {
+        return std::nullopt;
+    }
+    return valueAtTime(*resolved, time);
 }
 
 std::vector<uint64_t> VcdWaveform::extractClockCycles(const std::string& clockName,

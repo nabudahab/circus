@@ -28,6 +28,16 @@ struct VcdSignal {
     int         lsb   = 0; // Declared right bound (e.g. 2 in [31:2], 0 by default)
 };
 
+// Result of resolving a signal name (optionally with a packed bit-slice such as
+// "instr[31:20]" or "flags[2]") against a VcdWaveform.
+struct VcdResolvedSignal {
+    int  signalIndex = -1; // Index into VcdWaveform::signals()
+    int  msb         = 0;  // Effective left bound (signal's msb or slice left)
+    int  lsb         = 0;  // Effective right bound (signal's lsb or slice right)
+    int  width       = 0;  // Effective bit width
+    bool isSlice     = false;
+};
+
 // One value change event for a signal at a specific simulation timestamp.
 struct VcdSample {
     uint64_t    time = 0;
@@ -62,12 +72,25 @@ public:
     int findSignalIndexInScope(const std::string& nameOrSuffix,
                                const std::string& scopePath) const;
 
+    // Resolves `nameOrSuffix` inside `scopePath`, trying a whole-signal match
+    // first (so unpacked array $vars like "regs[0]" stay intact) and then
+    // falling back to a packed bit-slice suffix "[hi:lo]" or "[idx]" against
+    // the base signal's declared [msb:lsb] bounds.
+    std::optional<VcdResolvedSignal> resolveSignalInScope(
+        const std::string& nameOrSuffix,
+        const std::string& scopePath = "") const;
+
     // Returns the bit string (MSB-first, e.g. "0101" or "x") of `signalIndex`
     // at simulation timestamp `time`. Returns std::nullopt if no value exists
     // at or before `time`.
     std::optional<std::string> valueAtTime(int signalIndex, uint64_t time) const;
 
-    // Convenience overload: looks up by signal name/suffix and queries `time`.
+    // Returns the bit string of a resolved signal (slicing if `isSlice` is true).
+    std::optional<std::string> valueAtTime(const VcdResolvedSignal& resolved,
+                                           uint64_t time) const;
+
+    // Convenience overload: resolves by signal name/suffix (including bit-slices)
+    // and queries `time`.
     std::optional<std::string> valueAtTime(const std::string& nameOrSuffix,
                                            uint64_t time) const;
 

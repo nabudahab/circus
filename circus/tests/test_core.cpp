@@ -876,6 +876,30 @@ void testHardeningAndVcdEdgeCases(const fs::path& tmpRoot) {
         check(ascIdx >= 0 && vcd.signals()[static_cast<size_t>(ascIdx)].msb == 0 &&
                   vcd.signals()[static_cast<size_t>(ascIdx)].lsb == 7,
               "ascending $var [0:7] range should be preserved on VcdSignal");
+
+        // Packed bit-slice extraction across standard [7:0], non-zero-LSB [31:2],
+        // and ascending [0:7] vectors, plus out-of-bounds rejection.
+        // wide_alias @ t=20 is 10100101 ([7:0]): [7:4]=1010, [3:0]=0101, [2]=1, [1]=0
+        check(vcd.valueAtTime("tb.wide_alias[7:4]", 20) == std::string("1010"),
+              "bit-slice [7:4] should extract upper nibble");
+        check(vcd.valueAtTime("tb.wide_alias[2]", 20) == std::string("1"),
+              "single-bit slice [2] should extract bit 2");
+        check(vcd.valueAtTime("tb.wide_alias[1]", 20) == std::string("0"),
+              "single-bit slice [1] should extract bit 1");
+        // pc_stored [31:2] @ t=20 is 1000...000101 (msb=31 -> '1', lsb=2 -> '1', bit 3 -> '0', bit 4 -> '1')
+        check(vcd.valueAtTime("tb.pc_stored[31:30]", 20) == std::string("10"),
+              "non-zero-LSB [31:2] slice [31:30] should index from msb=31");
+        check(vcd.valueAtTime("tb.pc_stored[4:2]", 20) == std::string("101"),
+              "non-zero-LSB [31:2] slice [4:2] should extract rightmost 3 bits");
+        check(!vcd.resolveSignalInScope("tb.pc_stored[1:0]").has_value(),
+              "out-of-range slice [1:0] on [31:2] signal must be rejected");
+        check(!vcd.resolveSignalInScope("tb.wide_alias[8:4]").has_value(),
+              "out-of-range slice [8:4] on [7:0] signal must be rejected");
+        // asc [0:7] @ t=20 is 11001010: [0:3]=1100, [4:7]=1010, [5]=0
+        check(vcd.valueAtTime("tb.asc[0:3]", 20) == std::string("1100"),
+              "ascending [0:7] slice [0:3] should extract leftmost 4 bits");
+        check(vcd.valueAtTime("tb.asc[5]", 20) == std::string("0"),
+              "ascending [0:7] single-bit slice [5] should extract bit 5");
     }
     check(vcd.valueAtTime("tb.wide_alias", 10) == std::string("00000011"),
           "wide alias at t=10 should zero-extend to 8 bits");

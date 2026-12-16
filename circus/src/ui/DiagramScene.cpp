@@ -52,35 +52,46 @@ bool hasUnknownBits(const std::string& bits)
     return bits.find_first_of("xXzZ") != std::string::npos;
 }
 
-// "tb.dut.pc_stored [31:2] @ t=125": names the exact waveform signal, its
-// declared bit range, and the time the value was read at.
-QString describeSource(const circus::VcdSignal& signal, uint64_t time)
+// "tb.dut.pc_stored [31:2] @ t=125" or "tb.dut.instr [31:20] @ t=125":
+// names the exact waveform signal, its effective bit range, and the time.
+QString describeSource(const circus::VcdSignal& signal,
+                       const circus::VcdResolvedSignal& resolved,
+                       uint64_t time)
 {
     QString range;
-    if (signal.width > 1 || signal.msb != signal.lsb) {
-        range = QStringLiteral(" [%1:%2]").arg(signal.msb).arg(signal.lsb);
-    } else if (signal.msb != 0) {
-        range = QStringLiteral(" [%1]").arg(signal.msb);
+    if (resolved.width > 1 || resolved.msb != resolved.lsb) {
+        range = QStringLiteral(" [%1:%2]").arg(resolved.msb).arg(resolved.lsb);
+    } else if (resolved.isSlice || resolved.msb != 0) {
+        range = QStringLiteral(" [%1]").arg(resolved.msb);
     }
     return QStringLiteral("%1%2 @ t=%3").arg(QString::fromStdString(signal.fullName), range).arg(time);
 }
 
-// Returns the waveform index of the first name in `candidates` that the
-// waveform contains inside `scopePath` (when non-empty), or -1 if none matches.
-int findFirstSignal(const circus::VcdWaveform& waveform,
-                    const std::vector<std::string>& candidates,
-                    const std::string& scopePath)
+// True when `name` ends with a bracketed bit/index selector like "[31:20]" or
+// "[2]". When a wire names an explicit slice/index that cannot be resolved, we
+// must not silently fall back to an unsliced source/target port signal.
+bool hasTrailingBracketSelector(const std::string& name)
+{
+    const std::size_t open = name.rfind('[');
+    return open != std::string::npos && open > 0 && name.back() == ']';
+}
+
+// Returns the first candidate in `candidates` that resolves (whole signal or
+// packed bit-slice) inside `scopePath`, or std::nullopt if none matches.
+std::optional<circus::VcdResolvedSignal> findFirstSignal(
+    const circus::VcdWaveform& waveform,
+    const std::vector<std::string>& candidates,
+    const std::string& scopePath)
 {
     for (const std::string& name : candidates) {
         if (name.empty()) {
             continue;
         }
-        const int index = waveform.findSignalIndexInScope(name, scopePath);
-        if (index >= 0) {
-            return index;
+        if (auto resolved = waveform.resolveSignalInScope(name, scopePath)) {
+            return resolved;
         }
     }
-    return -1;
+    return std::nullopt;
 }
 
 // Reads one signal (first matching candidate name) at `time` and formats it.
@@ -89,8 +100,8 @@ LiveReading readSignal(const circus::VcdWaveform& waveform, uint64_t time,
                        circus::ValueFormat format, const circus::EnumDef* enumDef)
 {
     LiveReading reading;
-    const int index = findFirstSignal(waveform, candidates, scopePath);
-    if (index < 0) {
+    const auto resolved = findFirstSignal(waveform, candidates, scopePath);
+    if (!resolved) {
         std::string tried;
         for (const std::string& name : candidates) {
             if (!name.empty()) {
@@ -103,15 +114,16 @@ LiveReading readSignal(const circus::VcdWaveform& waveform, uint64_t time,
         return reading;
     }
 
-    const circus::VcdSignal& signal = waveform.signals()[static_cast<size_t>(index)];
-    reading.source = describeSource(signal, time);
-    const std::optional<std::string> bits = waveform.valueAtTime(index, time);
+    const circus::VcdSignal& signal =
+        waveform.signals()[static_cast<size_t>(resolved->signalIndex)];
+    reading.source = describeSource(signal, *resolved, time);
+    const std::optional<std::string> bits = waveform.valueAtTime(*resolved, time);
     if (!bits) {
         reading.source += QStringLiteral(" (no value yet)");
         return reading;
     }
-    // Format with the waveform's width: that is the width of the real bits.
-    reading.text = QString::fromStdString(circus::formatSignalValue(*bits, signal.width, format, enumDef));
+    // Format with the resolved signal/slice width: that is the width of the real bits.
+    reading.text = QString::fromStdString(circus::formatSignalValue(*bits, resolved->width, format, enumDef));
     reading.state = hasUnknownBits(*bits) ? LiveState::HasXZ : LiveState::Known;
     return reading;
 }
@@ -1206,11 +1218,14 @@ void DiagramScene::refreshLiveValues()
     for (WireItem* item : wires_) {
         const circus::DiagramWire& wire = item->wire();
         // Names to try, most specific first: the net, then each port.
-        const std::vector<std::string> names = {
-            wire.signalName,
-            endpointSignalName(item->sourceBlock(), wire.sourcePort),
-            endpointSignalName(item->targetBlock(), wire.targetPort),
-        };
+        // If `signalName` explicitly selects a bit-slice or index (e.g.
+        // "instr[31:20]"), never fall back to an unsliced source/target port
+        // signal that would silently display the wrong bits.
+        std::vector<std::string> names = {wire.signalName};
+        if (!hasTrailingBracketSelector(wire.signalName)) {
+            names.push_back(endpointSignalName(item->sourceBlock(), wire.sourcePort));
+            names.push_back(endpointSignalName(item->targetBlock(), wire.targetPort));
+        }
 
         const circus::InterfaceDef* iface = settings_.findInterface(wire.interfaceName);
         LiveReading reading;
