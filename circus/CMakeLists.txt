@@ -131,6 +131,15 @@ if(Qt6_FOUND)
         WIN32_EXECUTABLE ON
         MACOSX_BUNDLE ON
     )
+
+    if(UNIX AND NOT APPLE)
+        include(GNUInstallDirs)
+        install(TARGETS circus RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        install(FILES circus.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+        install(FILES ../assets/icon.svg
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+            RENAME circus.svg)
+    endif()
 else()
     message(WARNING
         "Qt6 was not found — building circus_core and tests only.\n"

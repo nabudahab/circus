@@ -23,10 +23,13 @@
 #include "ui/DiagramScene.hpp"
 #include "ui/DiagramView.hpp"
 #include "ui/FsmEditorWidget.hpp"
+#include "ui/FsmScene.hpp"
 #include "ui/InspectorPanel.hpp"
 #include "ui/SimToolbar.hpp"
 #include "ui/Theme.hpp"
 
+#include <QAbstractItemView>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -35,12 +38,15 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QDockWidget>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QGraphicsView>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -50,6 +56,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSettings>
 #include <QStatusBar>
 #include <QStyle>
@@ -114,10 +121,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     setCurrentFile(QString());
     showProblemsNote(tr("Check not run yet. Use RTL > Check Mismatches."), false);
     log(tr("Circus ready. Draw a diagram, or use RTL > Import from RTL to start from code."));
+    if (qApp != nullptr) {
+        qApp->installEventFilter(this);
+    }
 }
 
 MainWindow::~MainWindow()
 {
+    if (qApp != nullptr) {
+        qApp->removeEventFilter(this);
+    }
     // Signal any running Verilator process to terminate immediately, then wait.
     cancelRequested_.store(true);
     if (worker_ != nullptr && worker_->isRunning()) {
@@ -321,6 +334,17 @@ void MainWindow::createActions()
     showBusRailsAction_->setCheckable(true);
     showBusRailsAction_->setChecked(false);
 
+    toggleInspectorAction_ = makeAction(tr("&Inspector"), QKeySequence(),
+                                        tr("Show or hide the Inspector panel for the active tab"));
+    toggleInspectorAction_->setObjectName(QStringLiteral("toggleInspectorAction"));
+    toggleInspectorAction_->setCheckable(true);
+    toggleInspectorAction_->setChecked(true);
+
+    closeTabAction_ = makeAction(tr("&Close FSM Tab"), QKeySequence::Close,
+                                 tr("Close the active FSM editor tab"));
+    closeTabAction_->setObjectName(QStringLiteral("closeTabAction"));
+    closeTabAction_->setEnabled(false);
+
     // ---- Help ----
     controlsAction_ = makeAction(tr("Canvas &Controls"), QKeySequence(), tr("Mouse and keyboard controls"));
     aboutAction_ = makeAction(tr("&About Circus"), QKeySequence(), tr("About Circus"));
@@ -335,6 +359,7 @@ void MainWindow::createMenus()
     QMenu* file = menuBar()->addMenu(tr("&File"));
     file->addActions({newAction_, openAction_, saveAction_, saveAsAction_});
     file->addSeparator();
+    file->addAction(closeTabAction_);
     file->addAction(rtlSourcesAction_);
     file->addSeparator();
     file->addAction(quitAction_);
@@ -507,9 +532,9 @@ void MainWindow::createDocks()
     resizeDocks({problemsDock_}, {180}, Qt::Vertical);
     resizeDocks({inspectorDock_}, {340}, Qt::Horizontal);
 
-    // View menu: each dock provides a checkable show/hide action.
+    // View menu: unified Inspector toggle routes to the active tab (Block dock or FSM panel).
     if (auto* viewMenu = menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))) {
-        viewMenu->addAction(inspectorDock_->toggleViewAction());
+        viewMenu->addAction(toggleInspectorAction_);
         viewMenu->addAction(problemsDock_->toggleViewAction());
         viewMenu->addAction(logDock_->toggleViewAction());
     }
@@ -555,10 +580,47 @@ void MainWindow::connectSignals()
         }
     });
     connect(selectAllAction_, &QAction::triggered, this, [this]() {
+        if (auto* line = qobject_cast<QLineEdit*>(QApplication::focusWidget())) {
+            line->selectAll();
+            return;
+        }
+        if (auto* text = qobject_cast<QPlainTextEdit*>(QApplication::focusWidget())) {
+            text->selectAll();
+            return;
+        }
+        if (auto* view = qobject_cast<QAbstractItemView*>(QApplication::focusWidget())) {
+            view->selectAll();
+            return;
+        }
+        if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+            fsmEd->selectAll();
+            return;
+        }
         for (QGraphicsItem* item : scene_->items()) {
             if (item->flags() & QGraphicsItem::ItemIsSelectable) {
                 item->setSelected(true);
             }
+        }
+    });
+    connect(closeTabAction_, &QAction::triggered, this, [this]() {
+        const int idx = centralTabs_->currentIndex();
+        if (idx > 0) {
+            Q_EMIT centralTabs_->tabCloseRequested(idx);
+        }
+    });
+    connect(toggleInspectorAction_, &QAction::triggered, this, [this](bool checked) {
+        if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+            fsmEd->setSidePanelVisible(checked, checked ? 0 : -1);
+        } else if (inspectorDock_ != nullptr) {
+            inspectorDock_->setVisible(checked);
+            blockInspectorWasVisible_ = checked;
+        }
+    });
+    connect(inspectorDock_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (activeFsmEditor() == nullptr) {
+            blockInspectorWasVisible_ = visible;
+            QSignalBlocker b(toggleInspectorAction_);
+            toggleInspectorAction_->setChecked(visible);
         }
     });
 
@@ -576,14 +638,99 @@ void MainWindow::connectSignals()
         updateUndoRedoActions();
     });
     connect(centralTabs_, &QTabWidget::currentChanged, this, [this](int) {
+        FsmEditorWidget* fsmEd = activeFsmEditor();
+        const bool nowFsm = (fsmEd != nullptr);
+        if (inspectorDock_ != nullptr && nowFsm != onFsmTab_) {
+            if (nowFsm) {
+                blockInspectorWasVisible_ = !inspectorDock_->isHidden();
+                inspectorDock_->hide();
+            } else {
+                inspectorDock_->setVisible(blockInspectorWasVisible_);
+            }
+            onFsmTab_ = nowFsm;
+        }
+        // Block-diagram-only creation & bus-rail actions stay disabled on FSM tabs.
+        const bool onBlockTab = !nowFsm;
+        for (QAction* act : {addModuleAction_, addRegisterAction_, addCombAction_, addFsmAction_,
+                             addInputAction_, addOutputAction_, showBusRailsAction_}) {
+            if (act != nullptr) act->setEnabled(onBlockTab);
+        }
+        closeTabAction_->setEnabled(nowFsm);
+        {
+            QSignalBlocker b(toggleInspectorAction_);
+            toggleInspectorAction_->setChecked(nowFsm ? fsmEd->isSidePanelVisible()
+                                                      : !inspectorDock_->isHidden());
+        }
+        {
+            QSignalBlocker b(wireModeAction_);
+            wireModeAction_->setChecked(nowFsm ? fsmEd->fsmScene()->transitionMode()
+                                               : scene_->wireMode());
+        }
+        const double z = nowFsm ? fsmEd->currentZoomFactor() : view_->zoomFactor();
+        zoomLabel_->setText(QStringLiteral("%1%").arg(qRound(z * 100.0)));
         updateUndoRedoActions();
     });
     connect(addInputAction_, &QAction::triggered, this,
             [this]() { addBlockAtViewCenter(circus::BlockKind::InputPin); });
     connect(addOutputAction_, &QAction::triggered, this,
             [this]() { addBlockAtViewCenter(circus::BlockKind::OutputPin); });
-    connect(wireModeAction_, &QAction::toggled, scene_, &DiagramScene::setWireMode);
+    connect(wireModeAction_, &QAction::triggered, this, [this](bool checked) {
+        if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+            fsmEd->toggleTransitionMode();
+            QSignalBlocker b(wireModeAction_);
+            wireModeAction_->setChecked(fsmEd->fsmScene()->transitionMode());
+        } else {
+            scene_->setWireMode(checked);
+        }
+    });
     connect(scene_, &DiagramScene::wireModeChanged, this, &MainWindow::onWireModeChanged);
+    connect(scene_, &DiagramScene::renameRequested, this, [this](const QString&) {
+        if (inspectorDock_ != nullptr) {
+            inspectorDock_->show();
+            inspectorDock_->raise();
+            blockInspectorWasVisible_ = true;
+        }
+        inspector_->focusPrimaryNameField();
+    });
+    connect(scene_, &DiagramScene::wireContextMenuRequested, this,
+            [this](const QString& wireId, const QPoint& screenPos) {
+        WireItem* wire = scene_->findWireItem(wireId);
+        if (wire == nullptr) return;
+        QMenu menu(this);
+        QAction* toggleGrp = nullptr;
+        if (wire->isGrouped() || scene_->groupWiresFor(wire).size() > 1) {
+            const bool expanded = scene_->isGroupExpanded(DiagramScene::pairKeyFor(wire));
+            toggleGrp = menu.addAction(expanded ? tr("Collapse Bundle") : tr("Expand Bundle"));
+        }
+        QAction* delWire = menu.addAction(tr("Delete Wire"));
+        QAction* chosen = menu.exec(screenPos);
+        if (chosen != nullptr && chosen == toggleGrp) {
+            scene_->toggleGroupExpandedForWire(wire);
+        } else if (chosen == delWire) {
+            scene_->deleteSelection();
+        }
+    });
+    connect(scene_, &DiagramScene::canvasContextMenuRequested, this,
+            [this](const QPointF& scenePos, const QPoint& screenPos) {
+        QMenu menu(this);
+        QAction* addMod = menu.addAction(tr("Add Module Here"));
+        QAction* addReg = menu.addAction(tr("Add Register Here"));
+        QAction* addComb = menu.addAction(tr("Add Combinational Here"));
+        QAction* addFsm = menu.addAction(tr("Add FSM Here"));
+        menu.addSeparator();
+        QAction* addIn = menu.addAction(tr("Add Input Pin Here"));
+        QAction* addOut = menu.addAction(tr("Add Output Pin Here"));
+        menu.addSeparator();
+        QAction* fit = menu.addAction(tr("Fit View"));
+        QAction* chosen = menu.exec(screenPos);
+        if (chosen == addMod) scene_->addNewBlock(circus::BlockKind::Module, scenePos);
+        else if (chosen == addReg) scene_->addNewRegisterBlock(scenePos);
+        else if (chosen == addComb) scene_->addNewCombBlock(scenePos);
+        else if (chosen == addFsm) scene_->addNewFsmBlock(scenePos);
+        else if (chosen == addIn) scene_->addNewBlock(circus::BlockKind::InputPin, scenePos);
+        else if (chosen == addOut) scene_->addNewBlock(circus::BlockKind::OutputPin, scenePos);
+        else if (chosen == fit) view_->fitDiagramInView();
+    });
     connect(fitViewAction_, &QAction::triggered, this, [this]() {
         if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
             fsmEd->fitView();
@@ -601,7 +748,9 @@ void MainWindow::connectSignals()
     connect(navigateUpAction_, &QAction::triggered, this, &MainWindow::navigateUp);
     connect(breadcrumbUpButton_, &QPushButton::clicked, this, &MainWindow::navigateUp);
     connect(view_, &DiagramView::zoomChanged, this, [this](double factor) {
-        zoomLabel_->setText(QStringLiteral("%1%").arg(qRound(factor * 100.0)));
+        if (activeFsmEditor() == nullptr) {
+            zoomLabel_->setText(QStringLiteral("%1%").arg(qRound(factor * 100.0)));
+        }
     });
 
     // ---- RTL & verification ----
@@ -687,23 +836,7 @@ void MainWindow::connectSignals()
 
     // ---- Help ----
     connect(controlsAction_, &QAction::triggered, this, [this]() {
-        QMessageBox::information(
-            this, tr("Canvas Controls"),
-            tr("Mouse wheel or two-finger scroll: zoom around the cursor\n"
-               "Drag on empty canvas: pan\n"
-               "Middle-drag, or Space + drag: pan from anywhere\n"
-               "Shift + drag on empty canvas: select several items\n"
-               "Double-click a module: open (or generate) its nested subdiagram\n"
-               "Double-click an always_comb / always_ff block or pin: open its HDL in the IDE\n"
-               "Alt+Up: return to the parent module diagram\n"
-               "Right-click a block: open subdiagram, open HDL, open testbench, or delete\n"
-               "Ctrl+T: open the top-level testbench in the chosen IDE\n"
-               "W: draw wires (click source, then target); Esc: stop\n"
-               "M / R / C / I / O: add module / register / combinational / input / output\n"
-               "Delete or Backspace: delete the selection\n"
-               "Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo / redo\n"
-               "F: fit the diagram in view\n"
-               "Alt+Left / Alt+Right: previous / next simulation cycle"));
+        QMessageBox::information(this, tr("Canvas Controls"), controlsHelpText());
     });
     connect(aboutAction_, &QAction::triggered, this, [this]() {
         QMessageBox::about(this, tr("About Circus"),
@@ -738,7 +871,9 @@ bool MainWindow::openPath(const QString& path)
         }
         const QStringList keepRtl = rtlFiles_;
         const bool ok = loadDiagramFile(dir.filePath(diagrams.first()));
-        rtlFiles_ = keepRtl;
+        if (ok && scene_->settings().rtlFiles.empty()) {
+            rtlFiles_ = keepRtl;
+        }
         return ok;
     }
     return loadDiagramFile(info.absoluteFilePath());
@@ -792,10 +927,13 @@ bool MainWindow::loadDiagramFile(const QString& path)
     centralTabs_->setTabText(0, toQ(diagram.topModule.empty() ? "Block Diagram" : diagram.topModule));
     setCurrentFile(path);
 
-    // Pick up the RTL that lives next to the diagram.
-    rtlFiles_ = collectRtlFiles(QFileInfo(path).absolutePath());
+    // Pick up explicit RTL files configured on the diagram, or scan beside it.
+    const QString diagramDir = QFileInfo(path).absolutePath();
+    rtlFiles_ = effectiveRtlFilesForDiagram(diagram, diagramDir);
     invalidateRtlCacheIfStale();
     refreshSubdiagramBadges();
+    const std::string scopePath = activeWaveformScopePath().toStdString();
+    scene_->setWaveformScopePath(scopePath);
     log(tr("Opened %1 (%2 blocks, %3 wires). RTL sources: %4 file(s).")
             .arg(path)
             .arg(diagram.blocks.size())
@@ -959,6 +1097,117 @@ QStringList MainWindow::collectRtlFiles(const QString& dir) const
     return orderRtlFiles(files);
 }
 
+QStringList MainWindow::collectIncludeDirs(const QString& dir) const
+{
+    static const QStringList skippedDirs = {QStringLiteral("build"), QStringLiteral("obj_dir"),
+                                            QStringLiteral("node_modules"), QStringLiteral("target")};
+    QSet<QString> dirs;
+    QDirIterator it(dir, {QStringLiteral("*.vh"), QStringLiteral("*.svh"), QStringLiteral("*.h")},
+                    QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QString relative = QDir(dir).relativeFilePath(path);
+        bool skip = false;
+        for (const QString& part : relative.split(QLatin1Char('/'))) {
+            if (part.startsWith(QLatin1Char('.')) || skippedDirs.contains(part)) {
+                skip = true;
+                break;
+            }
+        }
+        if (!skip) {
+            dirs.insert(QFileInfo(path).absolutePath());
+        }
+    }
+    QStringList sorted = dirs.values();
+    sorted.sort();
+    return sorted;
+}
+
+QString MainWindow::resolveProjectPath(const std::string& raw, const QString& baseDir) const
+{
+    const QString q = toQ(raw);
+    if (q.isEmpty()) {
+        return QString();
+    }
+    const QFileInfo info(q);
+    if (info.isAbsolute()) {
+        return info.absoluteFilePath();
+    }
+    const QString root = baseDir.isEmpty() ? projectDir() : baseDir;
+    return QFileInfo(QDir(root).filePath(q)).absoluteFilePath();
+}
+
+circus::SourceLocation MainWindow::resolveSourceLocation(const circus::SourceLocation& loc) const
+{
+    circus::SourceLocation resolved = loc;
+    if (!resolved.file.empty()) {
+        resolved.file = resolveProjectPath(resolved.file).toStdString();
+    }
+    return resolved;
+}
+
+QStringList MainWindow::effectiveRtlFilesForDiagram(const circus::Diagram& diagram,
+                                                    const QString& baseDir) const
+{
+    if (!diagram.rtlFiles.empty()) {
+        QStringList resolved;
+        for (const std::string& entry : diagram.rtlFiles) {
+            const QString abs = resolveProjectPath(entry, baseDir);
+            if (!abs.isEmpty() && !resolved.contains(abs)) {
+                resolved << abs;
+            }
+        }
+        if (!resolved.isEmpty()) {
+            return resolved;
+        }
+    }
+    return collectRtlFiles(baseDir);
+}
+
+QStringList MainWindow::effectiveSimFiles() const
+{
+    QStringList files = rtlFiles_;
+    for (const std::string& entry : scene_->settings().simFiles) {
+        const QString abs = resolveProjectPath(entry);
+        if (!abs.isEmpty() && !files.contains(abs)) {
+            files << abs;
+        }
+    }
+    return files;
+}
+
+std::vector<std::string> MainWindow::effectiveIncludeDirs(const QStringList& extraFiles) const
+{
+    std::vector<std::string> dirs;
+    auto addDir = [&](const QString& dirPath) {
+        if (dirPath.isEmpty() || !QDir(dirPath).exists()) {
+            return;
+        }
+        const std::string abs = QFileInfo(dirPath).absoluteFilePath().toStdString();
+        if (std::find(dirs.begin(), dirs.end(), abs) == dirs.end()) {
+            dirs.push_back(abs);
+        }
+    };
+
+    for (const std::string& inc : scene_->settings().includeDirs) {
+        addDir(resolveProjectPath(inc));
+    }
+    const QString root = projectDir();
+    if (!root.isEmpty()) {
+        for (const QString& d : collectIncludeDirs(root)) {
+            addDir(d);
+        }
+    }
+    auto addParents = [&](const QStringList& files) {
+        for (const QString& f : files) {
+            addDir(QFileInfo(f).absolutePath());
+        }
+    };
+    addParents(rtlFiles_);
+    addParents(extraFiles);
+    return dirs;
+}
+
 QStringList MainWindow::orderRtlFiles(QStringList files)
 {
     // Sort alphabetically for a stable order, then move packages to the
@@ -973,7 +1222,8 @@ QStringList MainWindow::orderRtlFiles(QStringList files)
     return packages + others;
 }
 
-circus::SourceLocation MainWindow::findModuleDeclaration(const std::string& moduleName) const
+circus::SourceLocation MainWindow::findModuleDeclarationInFiles(const std::string& moduleName,
+                                                                const QStringList& files) const
 {
     if (moduleName.empty()) {
         return {};
@@ -982,7 +1232,7 @@ circus::SourceLocation MainWindow::findModuleDeclaration(const std::string& modu
     // that cannot continue the name: space, '(', '#', ';' or end of line.
     const QRegularExpression pattern(QStringLiteral("^\\s*module\\s+%1(?![A-Za-z0-9_$])")
                                          .arg(QRegularExpression::escape(toQ(moduleName))));
-    for (const QString& path : rtlFiles_) {
+    for (const QString& path : files) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
             continue;
@@ -997,6 +1247,11 @@ circus::SourceLocation MainWindow::findModuleDeclaration(const std::string& modu
         }
     }
     return {};
+}
+
+circus::SourceLocation MainWindow::findModuleDeclaration(const std::string& moduleName) const
+{
+    return findModuleDeclarationInFiles(moduleName, rtlFiles_);
 }
 
 int MainWindow::linkBlocksToRtl()
@@ -1021,13 +1276,19 @@ int MainWindow::linkBlocksToRtl()
     return linked;
 }
 
+std::vector<std::string> MainWindow::toStdStringList(const QStringList& files)
+{
+    std::vector<std::string> result;
+    result.reserve(static_cast<size_t>(files.size()));
+    for (const QString& file : files) {
+        result.push_back(file.toStdString());
+    }
+    return result;
+}
+
 std::vector<std::string> MainWindow::rtlFilesAsStd() const
 {
-    std::vector<std::string> files;
-    for (const QString& file : rtlFiles_) {
-        files.push_back(file.toStdString());
-    }
-    return files;
+    return toStdStringList(rtlFiles_);
 }
 
 // =============================================================================
@@ -1037,12 +1298,17 @@ std::vector<std::string> MainWindow::rtlFilesAsStd() const
 void MainWindow::undoEdit()
 {
     if (auto* line = qobject_cast<QLineEdit*>(QApplication::focusWidget())) {
-        line->undo();
-        return;
+        const bool inSpinBox = (qobject_cast<QAbstractSpinBox*>(line->parentWidget()) != nullptr);
+        if (!inSpinBox && !line->isReadOnly() && line->isModified() && line->isUndoAvailable()) {
+            line->undo();
+            return;
+        }
     }
     if (auto* text = qobject_cast<QPlainTextEdit*>(QApplication::focusWidget())) {
-        text->undo();
-        return;
+        if (!text->isReadOnly() && text->document()->isUndoAvailable()) {
+            text->undo();
+            return;
+        }
     }
     if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
         if (fsmEd->canUndo()) {
@@ -1051,7 +1317,20 @@ void MainWindow::undoEdit()
         }
         return;
     }
+    // Preserve live FSM specs across Block Diagram undo so the FSM tab's own
+    // undo stack remains the single owner of FSM content.
+    std::map<QString, circus::FsmSpec> liveFsms;
+    for (const BlockItem* b : scene_->blockItems()) {
+        if (b->block().fsm.has_value()) {
+            liveFsms[b->id()] = *b->block().fsm;
+        }
+    }
     if (scene_->undo()) {
+        for (const auto& [id, spec] : liveFsms) {
+            if (BlockItem* b = scene_->findBlockItem(id); b != nullptr && b->block().fsm.has_value()) {
+                scene_->updateBlockFsmSilent(id, spec);
+            }
+        }
         statusBar()->showMessage(tr("Undid last change."), 2500);
     }
 }
@@ -1059,12 +1338,17 @@ void MainWindow::undoEdit()
 void MainWindow::redoEdit()
 {
     if (auto* line = qobject_cast<QLineEdit*>(QApplication::focusWidget())) {
-        line->redo();
-        return;
+        const bool inSpinBox = (qobject_cast<QAbstractSpinBox*>(line->parentWidget()) != nullptr);
+        if (!inSpinBox && !line->isReadOnly() && line->isModified() && line->isRedoAvailable()) {
+            line->redo();
+            return;
+        }
     }
     if (auto* text = qobject_cast<QPlainTextEdit*>(QApplication::focusWidget())) {
-        text->redo();
-        return;
+        if (!text->isReadOnly() && text->document()->isRedoAvailable()) {
+            text->redo();
+            return;
+        }
     }
     if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
         if (fsmEd->canRedo()) {
@@ -1073,7 +1357,18 @@ void MainWindow::redoEdit()
         }
         return;
     }
+    std::map<QString, circus::FsmSpec> liveFsms;
+    for (const BlockItem* b : scene_->blockItems()) {
+        if (b->block().fsm.has_value()) {
+            liveFsms[b->id()] = *b->block().fsm;
+        }
+    }
     if (scene_->redo()) {
+        for (const auto& [id, spec] : liveFsms) {
+            if (BlockItem* b = scene_->findBlockItem(id); b != nullptr && b->block().fsm.has_value()) {
+                scene_->updateBlockFsmSilent(id, spec);
+            }
+        }
         statusBar()->showMessage(tr("Redid change."), 2500);
     }
 }
@@ -1215,6 +1510,33 @@ FsmEditorWidget* MainWindow::openFsmEditor(const QString& blockId)
     connect(editor, &FsmEditorWidget::writeSvRequested, this, &MainWindow::onFsmWriteSvRequested);
     connect(editor, &FsmEditorWidget::statusMessage, this,
             [this](const QString& msg) { statusBar()->showMessage(msg, 6000); });
+    connect(editor, &FsmEditorWidget::zoomChanged, this, [this, editor](double factor) {
+        if (activeFsmEditor() == editor) {
+            zoomLabel_->setText(QStringLiteral("%1%").arg(qRound(factor * 100.0)));
+        }
+    });
+    connect(editor, &FsmEditorWidget::sidePanelVisibilityChanged, this, [this, editor](bool vis) {
+        if (activeFsmEditor() == editor) {
+            QSignalBlocker b(toggleInspectorAction_);
+            toggleInspectorAction_->setChecked(vis);
+        }
+    });
+    connect(editor->fsmScene(), &FsmScene::transitionModeChanged, this, [this, editor](bool on) {
+        if (activeFsmEditor() == editor) {
+            QSignalBlocker b(wireModeAction_);
+            wireModeAction_->setChecked(on);
+        }
+    });
+    connect(editor, &FsmEditorWidget::validationErrorsChanged, this, [this, editor, blockId](int errors) {
+        const int tabIdx = centralTabs_->indexOf(editor);
+        if (tabIdx <= 0) return;
+        BlockItem* blk = scene_->findBlockItem(blockId);
+        const QString base = blk != nullptr
+            ? toQ(blk->block().instanceName.empty() ? blk->block().moduleName : blk->block().instanceName)
+            : blockId;
+        centralTabs_->setTabText(
+            tabIdx, errors > 0 ? tr("%1 [FSM !]").arg(base) : tr("%1 [FSM]").arg(base));
+    });
 
     const QString tabTitle = tr("%1 [FSM]").arg(toQ(
         item->block().instanceName.empty() ? item->block().moduleName : item->block().instanceName));
@@ -1303,11 +1625,14 @@ void MainWindow::updateOpenFsmTabsLiveValues(int cycleIndex, uint64_t timestamp)
 void MainWindow::onWireModeChanged(bool enabled)
 {
     // Keep the toolbar button in step (Escape can end wire mode too).
-    wireModeAction_->setChecked(enabled);
-    // In wire mode, a crosshair cursor and no rubber-band selection.
+    if (activeFsmEditor() == nullptr) {
+        QSignalBlocker b(wireModeAction_);
+        wireModeAction_->setChecked(enabled);
+    }
+    // DiagramView handles Shift+drag rubber-band selection on demand; keep idle dragMode NoDrag.
     view_->setIdleCursor(enabled ? Qt::CrossCursor : Qt::ArrowCursor);
-    view_->setDragMode(enabled ? QGraphicsView::NoDrag : QGraphicsView::RubberBandDrag);
-    if (enabled) {
+    view_->setDragMode(QGraphicsView::NoDrag);
+    if (enabled && activeFsmEditor() == nullptr) {
         view_->setFocus();
     }
 }
@@ -1416,6 +1741,7 @@ void MainWindow::importFromRtl(const QStringList& files)
     for (const QString& file : files) {
         job->options.sourceFiles.push_back(file.toStdString());
     }
+    job->options.includeDirs = effectiveIncludeDirs(files);
 
     log(tr("Import: elaborating %1 file(s) with slang...").arg(files.size()));
     runInBackground(
@@ -1476,12 +1802,22 @@ void MainWindow::checkMismatches()
     };
     auto job = std::make_shared<CheckJob>();
     job->diagram = scene_->diagram();
-    job->options.topModule = job->diagram.topModule;
-    job->options.sourceFiles = rtlFilesAsStd();
+    const std::string elabTop =
+        job->diagram.elaborationTop.empty() ? job->diagram.topModule : job->diagram.elaborationTop;
+    job->options.topModule = elabTop;
+    // Include simFiles when elaborationTop lives in a testbench wrapper (e.g.
+    // when topModule has interface ports that slang cannot elaborate standalone).
+    QStringList checkFiles = rtlFiles_;
+    if (!job->diagram.elaborationTop.empty() &&
+        !findModuleDeclarationInFiles(elabTop, checkFiles).isValid()) {
+        checkFiles = effectiveSimFiles();
+    }
+    job->options.sourceFiles = toStdStringList(checkFiles);
+    job->options.includeDirs = effectiveIncludeDirs(checkFiles);
 
     log(tr("Check: elaborating %1 file(s) with slang (top %2)...")
-            .arg(rtlFiles_.size())
-            .arg(toQ(job->diagram.topModule)));
+            .arg(checkFiles.size())
+            .arg(toQ(elabTop)));
     runInBackground(
         tr("Checking the diagram against the RTL..."),
         [job]() {
@@ -1527,12 +1863,31 @@ void MainWindow::runVerilator()
     if (!ensureRtlSources()) {
         return;
     }
-    const std::string testbench = "tb_" + scene_->settings().topModule;
-    if (!findModuleDeclaration(testbench).isValid()) {
+    QStringList simFiles = effectiveSimFiles();
+    std::string testbench = scene_->settings().testbench;
+    if (testbench.empty()) {
+        const circus::TestbenchMatch found = circus::findTestbenchForModule(
+            scene_->settings().topModule, toStdStringList(simFiles), testbenchSearchDirs());
+        if (found.isValid()) {
+            const QString ext = QFileInfo(toQ(found.location.file)).suffix().toLower();
+            if (ext == QStringLiteral("sv") || ext == QStringLiteral("v")) {
+                testbench = found.testbenchName;
+                const QString tbAbs = QFileInfo(toQ(found.location.file)).absoluteFilePath();
+                if (!simFiles.contains(tbAbs)) {
+                    simFiles << tbAbs;
+                }
+            }
+        }
+    }
+    if (testbench.empty()) {
+        testbench = "tb_" + scene_->settings().topModule;
+    }
+    if (!findModuleDeclarationInFiles(testbench, simFiles).isValid()) {
         QMessageBox::information(
             this, tr("Run Verilator"),
-            tr("No testbench module %1 was found in the RTL sources.\n\n"
-               "Generate RTL writes one, or add your own testbench with File > Set RTL Sources.")
+            tr("No testbench module %1 was found in the RTL/simulation sources.\n\n"
+               "Generate RTL writes one, set \"testbench\"/\"simFiles\" in the diagram, "
+               "or add your testbench with File > Set RTL Sources.")
                 .arg(toQ(testbench)));
         return;
     }
@@ -1543,7 +1898,8 @@ void MainWindow::runVerilator()
     };
     auto job = std::make_shared<SimJob>();
     job->options.topTestbench = testbench;
-    job->options.sourceFiles = rtlFilesAsStd();
+    job->options.sourceFiles = toStdStringList(simFiles);
+    job->options.includeDirs = effectiveIncludeDirs(simFiles);
     job->options.cancelRequested = &cancelRequested_;
     job->options.workDir = simulationWorkDir().toStdString();
 
@@ -1779,7 +2135,7 @@ void MainWindow::openBlockSource(const QString& blockId)
         return;
     }
     circus::DiagramBlock block = item->block();
-    circus::SourceLocation location = block.source;
+    circus::SourceLocation location = resolveSourceLocation(block.source);
 
     // Not linked yet: look for `module <name>` in the RTL sources and
     // remember the link on the block.
@@ -1837,16 +2193,16 @@ std::vector<std::string> MainWindow::testbenchSearchDirs(
 {
     std::vector<std::string> dirs;
     if (extraSource.isValid()) {
-        for (const std::string& d : circus::deriveSearchDirsFromSource(extraSource.file)) {
+        const circus::SourceLocation resolved = resolveSourceLocation(extraSource);
+        for (const std::string& d : circus::deriveSearchDirsFromSource(resolved.file)) {
             dirs.push_back(d);
         }
     }
     if (!currentFile_.isEmpty()) {
         dirs.push_back(QFileInfo(currentFile_).absolutePath().toStdString());
     }
-    if (!rtlFiles_.isEmpty()) {
-        for (const std::string& d :
-             circus::deriveSearchDirsFromSource(rtlFiles_.first().toStdString())) {
+    for (const QString& f : effectiveSimFiles()) {
+        for (const std::string& d : circus::deriveSearchDirsFromSource(f.toStdString())) {
             dirs.push_back(d);
         }
     }
@@ -1855,12 +2211,47 @@ std::vector<std::string> MainWindow::testbenchSearchDirs(
 
 std::vector<circus::TestbenchMatch> MainWindow::discoverTestbenches() const
 {
-    return circus::findTestbenchesForDiagram(scene_->diagram(), rtlFilesAsStd(),
-                                             testbenchSearchDirs());
+    circus::Diagram resolved = scene_->diagram();
+    for (circus::DiagramBlock& b : resolved.blocks) {
+        if (b.source.isValid()) {
+            b.source = resolveSourceLocation(b.source);
+        }
+    }
+    const QStringList simFiles = effectiveSimFiles();
+    std::vector<circus::TestbenchMatch> matches =
+        circus::findTestbenchesForDiagram(resolved, toStdStringList(simFiles), testbenchSearchDirs());
+    // Ensure an explicitly configured diagram testbench appears first as top-level.
+    if (!resolved.testbench.empty()) {
+        const circus::SourceLocation tbLoc =
+            findModuleDeclarationInFiles(resolved.testbench, simFiles);
+        if (tbLoc.isValid()) {
+            const bool alreadyListed = std::any_of(
+                matches.begin(), matches.end(), [&](const circus::TestbenchMatch& m) {
+                    return m.testbenchName == resolved.testbench && m.location.file == tbLoc.file;
+                });
+            if (!alreadyListed) {
+                circus::TestbenchMatch topMatch;
+                topMatch.moduleName = resolved.topModule;
+                topMatch.testbenchName = resolved.testbench;
+                topMatch.location = tbLoc;
+                topMatch.isTopLevel = true;
+                matches.insert(matches.begin(), std::move(topMatch));
+            }
+        }
+    }
+    return matches;
 }
 
 void MainWindow::openTopTestbench()
 {
+    if (!scene_->settings().testbench.empty()) {
+        const circus::SourceLocation tbLoc =
+            findModuleDeclarationInFiles(scene_->settings().testbench, effectiveSimFiles());
+        if (tbLoc.isValid()) {
+            openLocation(tbLoc);
+            return;
+        }
+    }
     const std::string top = scene_->settings().topModule;
     if (top.empty()) {
         QMessageBox::information(this, tr("Open Testbench"),
@@ -1891,14 +2282,15 @@ void MainWindow::openModuleTestbench(const std::string& moduleName,
     // JSON lives in another folder.
     for (const BlockItem* item : scene_->blockItems()) {
         if (item->block().source.isValid()) {
+            const circus::SourceLocation resolved = resolveSourceLocation(item->block().source);
             for (const std::string& d :
-                 circus::deriveSearchDirsFromSource(item->block().source.file)) {
+                 circus::deriveSearchDirsFromSource(resolved.file)) {
                 dirs.push_back(d);
             }
         }
     }
     const circus::TestbenchMatch match =
-        circus::findTestbenchForModule(moduleName, rtlFilesAsStd(), dirs);
+        circus::findTestbenchForModule(moduleName, toStdStringList(effectiveSimFiles()), dirs);
     if (!match.isValid()) {
         QMessageBox::information(
             this, tr("Open Testbench"),
@@ -1949,15 +2341,16 @@ void MainWindow::populateTestbenchMenu()
 
 void MainWindow::openLocation(const circus::SourceLocation& location)
 {
+    const circus::SourceLocation resolved = resolveSourceLocation(location);
     const circus::IdeInfo ide = currentIde();
     const QString editor = toQ(ide.displayName);
-    const QString where = describeLocation(location);
+    const QString where = describeLocation(resolved);
 
     // Ask before launching: afterwards a freshly started editor would count.
     const QString otherDisplay = toQ(circus::otherDisplayOfRunningEditor(ide));
 
     std::string error;
-    if (!circus::openFileInIde(ide, location.file, std::max(1, location.line), &error)) {
+    if (!circus::openFileInIde(ide, resolved.file, std::max(1, resolved.line), &error)) {
         log(tr("Could not open %1 in %2: %3").arg(where, editor, toQ(error)));
         QMessageBox::warning(this, tr("Open HDL"),
                              tr("Could not open %1 in %2:\n%3").arg(where, editor, toQ(error)));
@@ -2004,7 +2397,15 @@ void MainWindow::showFindings(const std::vector<circus::Finding>& findings)
         errors += isError ? 1 : 0;
         QString text = QStringLiteral("[%1] %2").arg(toQ(finding.code), toQ(finding.message));
         if (finding.location.isValid()) {
-            text += QStringLiteral("    (%1)").arg(describeLocation(finding.location));
+            QString shownLoc = describeLocation(finding.location);
+            const QString base = projectDir();
+            if (!base.isEmpty()) {
+                const QString rel = QDir(base).relativeFilePath(toQ(finding.location.file));
+                if (!rel.startsWith(QStringLiteral(".."))) {
+                    shownLoc = QStringLiteral("%1:%2").arg(rel).arg(finding.location.line);
+                }
+            }
+            text += QStringLiteral("    (%1)").arg(shownLoc);
         }
         auto* item = new QListWidgetItem(
             style()->standardIcon(isError ? QStyle::SP_MessageBoxCritical : QStyle::SP_MessageBoxWarning),
@@ -2037,11 +2438,12 @@ void MainWindow::showProblemsNote(const QString& text, bool isError)
 
 void MainWindow::onProblemClicked(QListWidgetItem* item)
 {
-    // Select the offending block or wire and scroll it into view.
+    // Switch back to the Block Diagram tab before selecting the offending element.
     const QString elementId = item->data(kRoleElementId).toString();
     if (elementId.isEmpty()) {
         return;
     }
+    centralTabs_->setCurrentIndex(0);
     if (QGraphicsItem* element = scene_->selectElement(elementId)) {
         view_->centerOn(element);
     } else {
@@ -2122,6 +2524,9 @@ void MainWindow::setBusy(bool busy, const QString& text)
     for (QAction* action : busyActions_) {
         action->setEnabled(!busy);
     }
+    if (simToolbar_ != nullptr) {
+        simToolbar_->setEnabled(!busy);
+    }
     navigateUpAction_->setEnabled(!busy && !hierarchyStack_.empty());
     breadcrumbBar_->setEnabled(!busy);
     if (busy) {
@@ -2162,9 +2567,18 @@ void MainWindow::closeEvent(QCloseEvent* event)
 QString MainWindow::activeWaveformScopePath() const
 {
     QStringList parts;
-    for (const HierarchyFrame& frame : hierarchyStack_) {
-        if (!frame.instanceName.empty()) {
-            parts << toQ(frame.instanceName);
+    if (hierarchyStack_.empty()) {
+        if (!scene_->settings().vcdScope.empty()) {
+            parts << toQ(scene_->settings().vcdScope);
+        }
+    } else {
+        if (!hierarchyStack_.front().diagram.vcdScope.empty()) {
+            parts << toQ(hierarchyStack_.front().diagram.vcdScope);
+        }
+        for (const HierarchyFrame& frame : hierarchyStack_) {
+            if (!frame.instanceName.empty()) {
+                parts << toQ(frame.instanceName);
+            }
         }
     }
     return parts.join(QLatin1Char('.'));
@@ -2319,13 +2733,18 @@ void MainWindow::enterSubdiagram(const QString& blockId, const circus::Diagram& 
     // Merge any RTL files next to the child diagram with the parent's RTL list
     // so mismatch checking and further drill-downs keep full design visibility.
     if (!childFilePath.isEmpty()) {
-        QStringList merged = rtlFiles_;
-        for (const QString& f : collectRtlFiles(QFileInfo(childFilePath).absolutePath())) {
-            if (!merged.contains(f)) {
-                merged << f;
+        const QString childDir = QFileInfo(childFilePath).absolutePath();
+        if (!childDiagram.rtlFiles.empty()) {
+            rtlFiles_ = effectiveRtlFilesForDiagram(childDiagram, childDir);
+        } else {
+            QStringList merged = rtlFiles_;
+            for (const QString& f : collectRtlFiles(childDir)) {
+                if (!merged.contains(f)) {
+                    merged << f;
+                }
             }
+            rtlFiles_ = orderRtlFiles(merged);
         }
-        rtlFiles_ = orderRtlFiles(merged);
         invalidateRtlCacheIfStale();
     }
 
@@ -2537,7 +2956,7 @@ QStringList MainWindow::gatherRtlFilesForBlock(const circus::DiagramBlock& block
         }
     }
     if (block.source.isValid()) {
-        const QString srcFile = QFileInfo(toQ(block.source.file)).absoluteFilePath();
+        const QString srcFile = resolveProjectPath(block.source.file);
         if (QFileInfo::exists(srcFile)) {
             if (!files.contains(srcFile)) {
                 files << srcFile;
@@ -2602,6 +3021,7 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
 
     struct SubdiagramJob {
         std::vector<std::string> sourceFiles;
+        std::vector<std::string> includeDirs;
         std::string              parentTop;
         std::string              targetModule;
         circus::ElaborateResult  result;
@@ -2611,7 +3031,9 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
     for (const QString& f : files) {
         job->sourceFiles.push_back(f.toStdString());
     }
-    job->parentTop = parentTop;
+    job->includeDirs = effectiveIncludeDirs(files);
+    job->parentTop =
+        scene_->settings().elaborationTop.empty() ? parentTop : scene_->settings().elaborationTop;
     job->targetModule = targetModule;
 
     log(tr("Generating subdiagram for %1 from %2 RTL file(s)...")
@@ -2627,6 +3049,7 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
             if (!job->parentTop.empty() && job->parentTop != job->targetModule) {
                 circus::ElaborateOptions parentOpts;
                 parentOpts.sourceFiles = job->sourceFiles;
+                parentOpts.includeDirs = job->includeDirs;
                 parentOpts.topModule = job->parentTop;
                 circus::ElaborateResult parentRes = circus::elaborateRtlWithSlang(parentOpts);
                 if (parentRes.ok && parentRes.design.findModule(job->targetModule) != nullptr) {
@@ -2638,6 +3061,7 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
 
             circus::ElaborateOptions directOpts;
             directOpts.sourceFiles = job->sourceFiles;
+            directOpts.includeDirs = job->includeDirs;
             directOpts.topModule = job->targetModule;
             job->result = circus::elaborateRtlWithSlang(directOpts);
             if (job->result.ok && job->result.design.findModule(job->targetModule) != nullptr) {
@@ -2774,6 +3198,79 @@ void MainWindow::clearSubdiagram(const QString& blockId)
     scene_->updateBlock(updated);
     refreshSubdiagramBadges();
     inspector_->refresh();
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        const auto mods = ke->modifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier);
+        if (mods == Qt::NoModifier && !ke->text().isEmpty() && ke->text().front().isPrint()) {
+            QWidget* fw = QApplication::focusWidget();
+            if (fw != nullptr && (fw == this || isAncestorOf(fw)) &&
+                qobject_cast<QGraphicsView*>(fw) == nullptr) {
+                // Keep bare/Shift single-key canvas shortcuts from stealing typing in tables,
+                // combos, lists, or text fields.
+                event->accept();
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+QString MainWindow::controlsHelpText() const
+{
+    QStringList lines;
+    lines << tr("Navigation (All Canvases)");
+    lines << tr("  Wheel / two-finger scroll: zoom around cursor");
+    lines << tr("  Drag empty canvas / Middle-drag / Space + drag: pan");
+    lines << tr("  Shift + drag: multi-select");
+    lines << tr("  Delete / Backspace: delete selection (canvas or table rows)");
+    lines << tr("  Esc: cancel mode, close inline editor, or clear selection");
+    lines << QString();
+
+    lines << tr("Block Diagram");
+    lines << tr("  Double-click or Enter on FSM: open FSM editor");
+    lines << tr("  Double-click or Enter on submodule: open/generate subdiagram");
+    lines << tr("  Double-click or Enter on comb/reg/pin: open HDL in IDE");
+    lines << tr("  Double-click bundle wire: expand/collapse grouped signals");
+    lines << tr("  F2 on selected block/pin/wire: rename in Inspector");
+    lines << tr("  Right-click block, wire, or empty canvas (or double-click canvas): context menu");
+    lines << QString();
+
+    lines << tr("FSM Editor");
+    lines << tr("  Double-click empty canvas: add state and rename inline");
+    lines << tr("  Double-click state or Enter / F2: rename state inline");
+    lines << tr("  Drag from state border (or Alt+drag / W): draw transition (drag out & back for self-loop)");
+    lines << tr("  Click condition pill (or double-click / Enter / F2 on transition): edit condition inline");
+    lines << tr("  Click transition arrow line + Delete: delete transition");
+    lines << tr("  Drag transition line: bend curve directly (right-click -> Reset Curve)");
+    lines << tr("  Outputs Matrix: Delete clears selected cells; right-click column header to rename/remove");
+    lines << tr("  3-Block HDL tab: read-only live view; double-click next_state / output blocks to jump back");
+    lines << QString();
+
+    lines << tr("Keyboard Shortcuts");
+    QSet<QString> seen;
+    for (const QAction* act : findChildren<QAction*>()) {
+        const QList<QKeySequence> seqs = act->shortcuts();
+        if (seqs.isEmpty()) continue;
+        QStringList keys;
+        for (const QKeySequence& s : seqs) {
+            if (!s.isEmpty()) keys << s.toString(QKeySequence::NativeText);
+        }
+        if (keys.isEmpty()) continue;
+        QString label = act->text();
+        label.remove(QLatin1Char('&'));
+        const int tabPos = label.indexOf(QLatin1Char('\t'));
+        if (tabPos >= 0) label = label.left(tabPos);
+        const QString entry = QStringLiteral("  %1: %2").arg(keys.join(QStringLiteral(" / ")), label);
+        if (!seen.contains(entry)) {
+            seen.insert(entry);
+            lines << entry;
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 } // namespace circus::ui

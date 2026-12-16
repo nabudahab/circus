@@ -15,7 +15,11 @@
 
 #include <QApplication>
 #include <QFontDatabase>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
+#include <QPixmap>
 #include <QStyle>
 #include <QStyleFactory>
 
@@ -429,6 +433,70 @@ QFont monospaceFont(qreal pointSize)
     QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     font.setPointSizeF(pointSize * uiScaleFactor(gUiScale));
     return font;
+}
+
+QIcon appIcon()
+{
+    // Matches assets/icon.svg (64x64 viewBox) so Qt6::Svg is not required.
+    QPainterPath canopy;
+    canopy.moveTo(32.0, 3.0);
+    canopy.cubicTo(28.0, 17.0, 17.0, 26.0, 3.0, 32.0);
+    canopy.quadTo(0.0, 33.5, 3.0, 36.0);
+    canopy.cubicTo(8.0, 40.0, 15.0, 39.0, 19.0, 35.0);
+    canopy.quadTo(25.0, 39.0, 32.0, 39.0);
+    canopy.quadTo(39.0, 39.0, 45.0, 35.0);
+    canopy.cubicTo(49.0, 39.0, 56.0, 40.0, 61.0, 36.0);
+    canopy.quadTo(64.0, 33.5, 61.0, 32.0);
+    canopy.cubicTo(47.0, 26.0, 36.0, 17.0, 32.0, 3.0);
+    canopy.closeSubpath();
+
+    QPainterPath centerStripe;
+    centerStripe.moveTo(32.0, 3.0);
+    centerStripe.cubicTo(31.0, 15.0, 27.0, 26.0, 19.0, 35.0);
+    centerStripe.quadTo(25.0, 39.0, 32.0, 39.0);
+    centerStripe.quadTo(39.0, 39.0, 45.0, 35.0);
+    centerStripe.cubicTo(37.0, 26.0, 33.0, 15.0, 32.0, 3.0);
+    centerStripe.closeSubpath();
+
+    QPainterPath curtains;
+    curtains.moveTo(9.0, 42.0);
+    curtains.quadTo(14.0, 43.0, 19.0, 40.0);
+    curtains.quadTo(21.0, 41.0, 25.0, 42.0);
+    curtains.lineTo(22.0, 59.0);
+    curtains.lineTo(6.0, 59.0);
+    curtains.quadTo(3.0, 59.0, 4.0, 56.0);
+    curtains.closeSubpath();
+    curtains.moveTo(39.0, 42.0);
+    curtains.quadTo(43.0, 41.0, 45.0, 40.0);
+    curtains.quadTo(50.0, 43.0, 55.0, 42.0);
+    curtains.lineTo(60.0, 56.0);
+    curtains.quadTo(61.0, 59.0, 58.0, 59.0);
+    curtains.lineTo(42.0, 59.0);
+    curtains.closeSubpath();
+
+    QLinearGradient canopyGrad(0.1, 1.0, 0.86, 0.45);
+    canopyGrad.setCoordinateMode(QGradient::ObjectMode);
+    canopyGrad.setColorAt(0.0, QColor(0xAC, 0x14, 0x61));
+    canopyGrad.setColorAt(1.0, QColor(0xFA, 0x41, 0x5F));
+
+    QIcon icon;
+    for (const int sz : {16, 24, 32, 48, 64, 128, 256}) {
+        QPixmap pm(sz, sz);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.scale(static_cast<qreal>(sz) / 64.0, static_cast<qreal>(sz) / 64.0);
+        p.setPen(Qt::NoPen);
+        p.setBrush(canopyGrad);
+        p.drawPath(canopy);
+        p.setBrush(QColor(0xFF, 0x94, 0x64));
+        p.drawPath(centerStripe);
+        p.setBrush(QColor(0xC4, 0x25, 0x60));
+        p.drawPath(curtains);
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
 }
 
 } // namespace circus::ui

@@ -21,9 +21,12 @@
 #include <QString>
 #include <QWidget>
 
+#include <functional>
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -69,15 +72,18 @@ public:
     // Current edited FSM specification.
     circus::FsmSpec currentSpec() const;
 
-    // Forwarding actions so MainWindow keyboard shortcuts (Ctrl+Z, Del, F, Ctrl+0)
+    // Forwarding actions so MainWindow keyboard shortcuts (Ctrl+Z, Del, Ctrl+A, W, F, Ctrl+0)
     // operate on the active FSM tab instead of the hidden Block Diagram tab.
     bool canUndo() const;
     bool canRedo() const;
     void undo();
     void redo();
     void deleteSelection();
+    void selectAll();
+    void toggleTransitionMode();
     void fitView();
     void resetZoom();
+    double currentZoomFactor() const;
 
     // Updates active-state highlight and 3-block HDL live values for VCD replay.
     void updateLiveValues(const circus::VcdWaveform& waveform,
@@ -90,6 +96,8 @@ public:
     FsmScene* fsmScene() const { return fsmScene_; }
     DiagramScene* threeBlockScene();
     QString generatedSystemVerilog() const;
+    bool isSidePanelVisible() const;
+    void setSidePanelVisible(bool visible, int tabIndex = -1);
 
     // Triggers port sync from the current parent diagram wires.
     int syncPortsFromParent(const circus::Diagram& parentDiagram,
@@ -106,9 +114,19 @@ Q_SIGNALS:
     void writeSvRequested(const QString& blockId);
     // Status bar notification.
     void statusMessage(const QString& message);
+    // Zoom factor changed on the active FSM canvas or 3-Block HDL view.
+    void zoomChanged(double factor);
+    // Right side panel visibility changed (keeps MainWindow View > Inspector synced).
+    void sidePanelVisibilityChanged(bool visible);
+    // Number of FSM validation errors changed (for tab badge visibility).
+    void validationErrorsChanged(int errorCount);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void buildToolbar(QToolBar* bar);
+    QWidget* buildOutputsMatrixTab();
     QWidget* buildInspectorPane();
     QWidget* buildFsmSettingsPage();
     QWidget* buildStatePage();
@@ -121,10 +139,23 @@ private:
     void showFsmSettings();
     void showStateProperties(const FsmStateItem* item);
     void showTransitionProperties(const FsmTransitionItem* item);
+    void syncInspectorNavButtons();
+    void syncSidePanelActions();
 
     void applyFsmSettingsEdits();
     void applyStateEdits();
     void applyTransitionEdits();
+
+    void removeSelectedTableRows(QTableWidget* table, const std::function<void()>& applyFn);
+    void installRightPanelFilters();
+
+    // Floating inline canvas editors & context menus so users never need the right pane.
+    void openInlineTransitionEditor(const QString& transitionId);
+    void openInlineStateEditor(const QString& stateId);
+    void closeInlinePopup(bool commit);
+    void showStateContextMenu(const QString& stateId, const QPoint& screenPos);
+    void showTransitionContextMenu(const QString& transitionId, const QPoint& screenPos);
+    void showCanvasContextMenu(const QPointF& scenePos, const QPoint& screenPos);
 
     void refreshOutputsMatrix();
     void onOutputsMatrixCellChanged(int row, int col);
@@ -143,6 +174,8 @@ private:
     bool                 rebuildingMatrix_ = false;
     bool                 applyingInspectorEdit_ = false;
     bool                 threeBlockDirty_ = true;
+    bool                 closingInlinePopup_ = false;
+    int                  lastSidePanelWidth_ = 400;
 
     // Toolbar actions
     QAction* addStateAction_ = nullptr;
@@ -154,6 +187,11 @@ private:
     QAction* fitViewAction_ = nullptr;
     QAction* undoAction_ = nullptr;
     QAction* redoAction_ = nullptr;
+    QAction* inspectorPanelAction_ = nullptr;
+    QAction* svPanelAction_ = nullptr;
+
+    // Main split layout
+    QSplitter*     mainSplitter_ = nullptr;
 
     // Left views
     QTabWidget*    leftTabs_ = nullptr;
@@ -163,9 +201,19 @@ private:
     DiagramScene*  threeBlockScene_ = nullptr;
     DiagramView*   threeBlockView_ = nullptr;
 
+    // Floating inline canvas editor (for transition conditions & state renames)
+    QFrame*        inlinePopup_ = nullptr;
+    QLineEdit*     inlineEdit_ = nullptr;
+    QSpinBox*      inlinePrioritySpin_ = nullptr;
+    QString        inlineTargetId_;
+    bool           inlineIsState_ = false;
+
     // Right inspector & SV preview
     QTabWidget*     rightTabs_ = nullptr;
     QStackedWidget* inspectorStack_ = nullptr;
+    QPushButton*    navFsmBtn_ = nullptr;
+    QPushButton*    navStateBtn_ = nullptr;
+    QPushButton*    navTransBtn_ = nullptr;
     QWidget*        fsmSettingsPage_ = nullptr;
     QWidget*        statePage_ = nullptr;
     QWidget*        transitionPage_ = nullptr;

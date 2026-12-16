@@ -32,10 +32,12 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
 
     // These names locate QSettings storage (e.g. ~/.config/Circus/Circus.conf),
-    // where the chosen IDE is remembered.
+    // where the chosen IDE is remembered, and match circus.desktop on Linux.
     QApplication::setApplicationName(QStringLiteral("Circus"));
     QApplication::setOrganizationName(QStringLiteral("Circus"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("circus"));
+    QApplication::setWindowIcon(circus::ui::appIcon());
 
     // Fusion style + saved theme (Dark/Light) & UI size, before any window exists.
     {

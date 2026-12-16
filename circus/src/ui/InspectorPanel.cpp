@@ -18,16 +18,19 @@
 #include "ui/DiagramScene.hpp"
 #include "ui/SvgShapeLoader.hpp"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -50,6 +53,58 @@ namespace circus::ui {
 namespace {
 
 // ---- Small conversion helpers --------------------------------------------------
+
+// Removes every selected row from `table` (falling back to currentRow) in descending order.
+void removeSelectedRows(QTableWidget* table)
+{
+    if (table == nullptr) return;
+    std::set<int, std::greater<int>> rows;
+    if (auto* sm = table->selectionModel()) {
+        for (const QModelIndex& idx : sm->selectedIndexes()) {
+            if (idx.isValid()) rows.insert(idx.row());
+        }
+    }
+    if (rows.empty() && table->currentRow() >= 0) {
+        rows.insert(table->currentRow());
+    }
+    if (rows.empty()) return;
+    const int lowest = *rows.rbegin();
+    for (int r : rows) {
+        if (r >= 0 && r < table->rowCount()) {
+            table->removeRow(r);
+        }
+    }
+    if (table->rowCount() > 0) {
+        table->setCurrentCell(std::min(lowest, table->rowCount() - 1), 0);
+    }
+}
+
+// Intercepts Delete/Backspace on a dialog QTableWidget when not editing a cell.
+class TableDeleteFilter : public QObject {
+public:
+    explicit TableDeleteFilter(QTableWidget* table) : QObject(table), table_(table) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == table_ && event->type() == QEvent::KeyPress) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            if (ke->key() == Qt::Key_Delete || ke->key() == Qt::Key_Backspace) {
+                QWidget* fw = QApplication::focusWidget();
+                if (fw == nullptr || table_->viewport() == nullptr ||
+                    !table_->viewport()->isAncestorOf(fw) ||
+                    qobject_cast<QLineEdit*>(fw) == nullptr) {
+                    removeSelectedRows(table_);
+                    return true;
+                }
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QTableWidget* table_ = nullptr;
+};
 
 QString toQ(const std::string& text)
 {
@@ -205,11 +260,9 @@ public:
             addRow(QString::number(table_->rowCount()), QString());
             table_->editItem(table_->item(table_->rowCount() - 1, 1));
         });
+        table_->installEventFilter(new TableDeleteFilter(table_));
         connect(removeButton, &QPushButton::clicked, this, [this]() {
-            const int row = table_->currentRow();
-            if (row >= 0) {
-                table_->removeRow(row);
-            }
+            removeSelectedRows(table_);
         });
 
         // OK / Cancel. accepted -> accept() runs our validating override.
@@ -337,11 +390,9 @@ public:
             signal.name = "sig" + std::to_string(table_->rowCount());
             addRow(signal);
         });
+        table_->installEventFilter(new TableDeleteFilter(table_));
         connect(removeButton, &QPushButton::clicked, this, [this]() {
-            const int row = table_->currentRow();
-            if (row >= 0) {
-                table_->removeRow(row);
-            }
+            removeSelectedRows(table_);
         });
 
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -491,7 +542,7 @@ QWidget* InspectorPanel::buildDiagramPage()
     auto* layout = new QVBoxLayout(page);
     layout->addWidget(makeTitle(tr("Diagram")));
     layout->addWidget(makeHint(tr("Select a block or wire to edit it. Double-click a module to "
-                                  "open its HDL.")));
+                                  "open its subdiagram or FSM; press F2 to rename.")));
     diagramStats_ = makeHint(QString());
     layout->addWidget(diagramStats_);
 
@@ -564,6 +615,8 @@ QWidget* InspectorPanel::buildDiagramPage()
     makeListGroup(
         tr("Enums"), enumList_, [this](const QString& name) { editEnum(name); },
         [this](const QString& name) { removeEnum(name); });
+    interfaceList_->installEventFilter(this);
+    enumList_->installEventFilter(this);
 
     layout->addStretch();
     return page;
@@ -678,8 +731,9 @@ QWidget* InspectorPanel::buildModulePage()
         showModule(item);
         populating_ = false;
     });
-    // QPlainTextEdit has no editingFinished: apply on every change.
-    connect(descriptionEdit_, &QPlainTextEdit::textChanged, this, &InspectorPanel::applyModuleEdits);
+    // Commit description on focus-out instead of every keystroke so typing a sentence
+    // does not flood the undo stack.
+    descriptionEdit_->installEventFilter(this);
     connect(openSubdiagramButton_, &QPushButton::clicked, this, [this]() {
         if (!currentId_.isEmpty()) {
             Q_EMIT openSubdiagramRequested(currentId_);
@@ -725,6 +779,7 @@ QWidget* InspectorPanel::buildPinPage()
     pinNameEdit_ = new QLineEdit;
     pinWidthSpin_ = new QSpinBox;
     pinWidthSpin_->setRange(1, 4096);
+    pinWidthSpin_->setKeyboardTracking(false);
     pinWidthSpin_->setSuffix(tr(" bits"));
     pinEnumCombo_ = new QComboBox;
     pinFormatCombo_ = new QComboBox;
@@ -809,6 +864,7 @@ QWidget* InspectorPanel::buildWirePage()
     auto* typeForm = new QFormLayout(typeGroup);
     wireWidthSpin_ = new QSpinBox;
     wireWidthSpin_->setRange(1, 4096);
+    wireWidthSpin_->setKeyboardTracking(false);
     wireWidthSpin_->setSuffix(tr(" bits"));
     typeForm->addRow(tr("Width"), wireWidthSpin_);
 
@@ -1490,6 +1546,50 @@ BlockItem* InspectorPanel::currentBlock() const
 WireItem* InspectorPanel::currentWire() const
 {
     return currentId_.isEmpty() ? nullptr : scene_->findWireItem(currentId_);
+}
+
+void InspectorPanel::focusPrimaryNameField()
+{
+    QLineEdit* target = nullptr;
+    if (stack_->currentWidget() == modulePage_) {
+        target = instanceEdit_;
+    } else if (stack_->currentWidget() == pinPage_) {
+        target = pinNameEdit_;
+    } else if (stack_->currentWidget() == wirePage_) {
+        target = signalEdit_;
+    }
+    if (target != nullptr) {
+        target->setFocus();
+        target->selectAll();
+    }
+}
+
+bool InspectorPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == descriptionEdit_ && event->type() == QEvent::FocusOut) {
+        applyModuleEdits();
+    } else if ((watched == interfaceList_ || watched == enumList_) &&
+               event->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        auto* list = static_cast<QListWidget*>(watched);
+        QListWidgetItem* item = list->currentItem();
+        if (item != nullptr) {
+            const QString name = item->data(Qt::UserRole).toString();
+            if (!name.isEmpty()) {
+                if (ke->key() == Qt::Key_Delete || ke->key() == Qt::Key_Backspace) {
+                    if (watched == interfaceList_) removeInterface(name);
+                    else removeEnum(name);
+                    return true;
+                }
+                if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+                    if (watched == interfaceList_) editInterface(name);
+                    else editEnum(name);
+                    return true;
+                }
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 } // namespace circus::ui

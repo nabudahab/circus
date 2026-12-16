@@ -113,6 +113,11 @@ public:
     void setWireMode(bool enabled);
     bool wireMode() const { return wireMode_; }
 
+    // Read-only mode (used by the generated 3-Block HDL preview): keeps pan,
+    // zoom, selection, and hover tooltips while blocking edits/deletes.
+    void setReadOnly(bool readOnly);
+    bool isReadOnly() const { return readOnly_; }
+
     // Selects `id` (a block or wire) and returns the item, or nullptr.
     QGraphicsItem* selectElement(const QString& id);
 
@@ -179,6 +184,11 @@ Q_SIGNALS:
     void editFsmRequested(const QString& blockId);
     // A block asked to open its testbench (context menu).
     void openTestbenchRequested(const QString& blockId);
+    // User pressed F2 on a single selected block/pin to rename it.
+    void renameRequested(const QString& blockId);
+    // Right-click on a wire or right-click/double-click on empty canvas.
+    void wireContextMenuRequested(const QString& wireId, const QPoint& screenPos);
+    void canvasContextMenuRequested(const QPointF& scenePos, const QPoint& screenPos);
     // Wire mode turned on or off (also when the user presses Escape).
     void wireModeChanged(bool enabled);
     // Live values were recomputed (the Inspector refreshes its readout).
@@ -193,6 +203,8 @@ protected:
     void mousePressEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseMoveEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
+    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override;
+    void contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
     // Delete/Backspace deletes the selection; Escape cancels wire mode.
     void keyPressEvent(QKeyEvent* event) override;
 
@@ -229,6 +241,7 @@ private:
     std::vector<circus::EnumDef> rtlEnums_;
 
     bool               wireMode_ = false;
+    bool               readOnly_ = false;
     BlockItem*         pendingSource_ = nullptr; // First click in wire mode
     QGraphicsLineItem* rubberBand_ = nullptr;    // Preview line while wiring
     bool               loading_ = false;

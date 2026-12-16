@@ -26,6 +26,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QIcon>
 #include <QString>
 
 class QApplication;
@@ -65,6 +66,10 @@ void applyCircusDarkTheme(QApplication& app);
 
 // Returns the system monospace font at `pointSize` (scaled by currentUiScale()).
 QFont monospaceFont(qreal pointSize = 9.0);
+
+// Returns the Circus application icon rendered from the brand vector geometry
+// at standard desktop sizes (works without Qt6::Svg).
+QIcon appIcon();
 
 // -----------------------------------------------------------------------------
 // Canvas colors. Each function returns a color tuned for currentThemeMode().
@@ -117,6 +122,12 @@ inline QColor pillFill()      { return isLight() ? QColor(255, 255, 255, 242): Q
 inline QColor pillBorder()    { return isLight() ? QColor(186, 198, 214)     : QColor(58, 68, 84); }
 inline QColor valueLive()     { return isLight() ? QColor(21, 128, 61)       : QColor(74, 222, 128); }
 inline QColor valueUnknown()  { return isLight() ? QColor(180, 83, 9)        : QColor(251, 191, 36); }
+
+// --- 1-bit live signal levels (lit high vs de-energized low) ------------------
+inline QColor bitHigh()       { return isLight() ? QColor(22, 163, 74)       : QColor(74, 222, 128); }
+inline QColor bitHighGlow()   { return isLight() ? QColor(22, 163, 74, 65)   : QColor(74, 222, 128, 72); }
+inline QColor bitLow()        { return isLight() ? QColor(148, 163, 184)     : QColor(64, 75, 92); }
+inline QColor bitLowText()    { return isLight() ? QColor(100, 116, 139)     : QColor(108, 122, 142); }
 
 } // namespace colors
 } // namespace circus::ui

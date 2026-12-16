@@ -26,7 +26,8 @@
 
 #include <vector>
 
-class QGraphicsLineItem;
+class QGraphicsPathItem;
+class QGraphicsPolygonItem;
 
 namespace circus::ui {
 
@@ -55,7 +56,13 @@ public:
     bool isSimActive() const { return simActive_; }
     void setSimActive(bool active);
 
+    bool isDropTarget() const { return dropTarget_; }
+    void setDropTarget(bool target);
+
     double effectiveRadius() const;
+    // Returns true when `itemLocalPos` lies on the outer connector rim used to
+    // drag-click a new transition directly from the circle border.
+    bool isOnConnectorRim(const QPointF& itemLocalPos) const;
 
     void addTransition(FsmTransitionItem* tr);
     void removeTransition(FsmTransitionItem* tr);
@@ -68,6 +75,7 @@ public:
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override;
     void hoverEnterEvent(QGraphicsSceneHoverEvent* event) override;
+    void hoverMoveEvent(QGraphicsSceneHoverEvent* event) override;
     void hoverLeaveEvent(QGraphicsSceneHoverEvent* event) override;
     void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override;
 
@@ -78,7 +86,10 @@ private:
     bool                      isReset_ = false;
     bool                      showOutputs_ = true;
     bool                      simActive_ = false;
+    bool                      dropTarget_ = false;
     bool                      hovered_ = false;
+    bool                      rimHovered_ = false;
+    double                    rimAngle_ = 0.0;
     QList<FsmTransitionItem*> transitions_;
 };
 
@@ -105,6 +116,10 @@ public:
     void setSimActive(bool active);
 
     void rebuildGeometry();
+
+    QPointF labelPos() const { return labelPos_; }
+    QRectF pillRect() const { return pillRect_; }
+    int siblingCount() const { return siblingCount_; }
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
@@ -160,6 +175,7 @@ public:
     void setResetStateId(const QString& stateId);
     void setShowOutputsOnStates(bool show);
     void setMetaSettings(const circus::FsmSpec& metaOnly);
+    void replaceSpec(const circus::FsmSpec& newSpec);
     void deleteSelection();
     void autoLayout();
 
@@ -187,19 +203,31 @@ Q_SIGNALS:
     void transitionModeChanged(bool enabled);
     void statusMessage(const QString& message);
     void stateDoubleClicked(const QString& stateId);
+    void canvasDoubleClicked(const QPointF& scenePos);
+    void transitionClicked(const QString& transitionId);
+    void transitionCreated(const QString& transitionId);
+    void stateContextMenuRequested(const QString& stateId, const QPoint& screenPos);
+    void transitionContextMenuRequested(const QString& transitionId, const QPoint& screenPos);
+    void canvasContextMenuRequested(const QPointF& scenePos, const QPoint& screenPos);
 
 protected:
     void drawBackground(QPainter* painter, const QRectF& rect) override;
     void mousePressEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseMoveEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
+    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override;
+    void contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
 
 private:
     FsmStateItem* addStateItem(const circus::FsmState& st);
     FsmTransitionItem* addTransitionItem(const circus::FsmTransition& tr);
     FsmStateItem* stateAt(const QPointF& scenePos) const;
+    FsmTransitionItem* transitionAt(const QPointF& scenePos) const;
+    void startTransitionPreview(FsmStateItem* from, const QPointF& cursorScenePos);
+    void updateTransitionPreview(const QPointF& cursorScenePos);
     void cancelPendingTransition();
+    void setDropTargetState(FsmStateItem* target);
     std::string uniqueId(const std::string& prefix) const;
     std::string uniqueStateName(const std::string& base) const;
     void pushUndoSnapshot();
@@ -216,7 +244,13 @@ private:
 
     bool                       transitionMode_ = false;
     FsmStateItem*              pendingFrom_ = nullptr;
-    QGraphicsLineItem*         rubberBand_ = nullptr;
+    bool                       dragTransitionActive_ = false; // Drag-to-connect (rim, Shift+drag, or mode)
+    bool                       dragTransitionMoved_ = false;
+    bool                       dragTransitionLeftSource_ = false;
+    QPointF                    dragTransitionPressPos_;
+    QGraphicsPathItem*         previewPath_ = nullptr;
+    QGraphicsPolygonItem*      previewArrow_ = nullptr;
+    FsmStateItem*              dropTargetState_ = nullptr;
     bool                       loading_ = false;
     bool                       restoringHistory_ = false;
 
@@ -224,6 +258,12 @@ private:
     FsmStateItem*              draggedState_ = nullptr;
     QPointF                    dragStartPos_;
     circus::FsmSpec            dragStartSnapshot_;
+
+    FsmTransitionItem*         clickedTransition_ = nullptr;
+    bool                       draggingTransitionCurve_ = false;
+    QPointF                    transPressPos_;
+    QPointF                    transOrigCtrl_;
+    circus::FsmSpec            transDragSnapshot_;
 
     std::vector<circus::FsmSpec> undoStack_;
     std::vector<circus::FsmSpec> redoStack_;

@@ -109,9 +109,14 @@ public:
     QString activeWaveformScopePath() const;
     QString currentTopModule() const;
 
+    // Generates the Controls help text dynamically from live QAction shortcuts.
+    QString controlsHelpText() const;
+
 protected:
     // Asks to save unsaved changes and waits for a running task on close.
     void closeEvent(QCloseEvent* event) override;
+    // Ensures single-key canvas shortcuts only fire when a QGraphicsView has focus.
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     // ---- Window construction ----
@@ -142,13 +147,28 @@ private:
     bool ensureRtlSources();
     // All .sv/.v files under `dir`, packages first (skips build folders).
     QStringList collectRtlFiles(const QString& dir) const;
+    // All directories under `dir` that contain .vh/.svh/.h header files.
+    QStringList collectIncludeDirs(const QString& dir) const;
+    // Resolves a diagram-relative or absolute path against `baseDir` (default: projectDir()).
+    QString resolveProjectPath(const std::string& raw, const QString& baseDir = QString()) const;
+    // Resolves relative `loc.file` against `projectDir()`.
+    circus::SourceLocation resolveSourceLocation(const circus::SourceLocation& loc) const;
+    // Resolves explicit `diagram.rtlFiles` when present, else scans `baseDir`.
+    QStringList effectiveRtlFilesForDiagram(const circus::Diagram& diagram, const QString& baseDir) const;
+    // RTL files plus any extra `diagram.simFiles` (deduplicated).
+    QStringList effectiveSimFiles() const;
+    // Explicit `diagram.includeDirs` plus auto-discovered header folders.
+    std::vector<std::string> effectiveIncludeDirs(const QStringList& extraFiles = {}) const;
     // Sorts files so packages (`*_pkg.sv`) come first, as Verilator needs.
     static QStringList orderRtlFiles(QStringList files);
-    // Searches the RTL files for `module <name>` and returns its location.
+    // Searches `files` (or `rtlFiles_`) for `module <name>` and returns its location.
+    circus::SourceLocation findModuleDeclarationInFiles(const std::string& moduleName,
+                                                        const QStringList& files) const;
     circus::SourceLocation findModuleDeclaration(const std::string& moduleName) const;
     // Links every module block without a source to its declaration.
     int linkBlocksToRtl();
     std::vector<std::string> rtlFilesAsStd() const;
+    static std::vector<std::string> toStdStringList(const QStringList& files);
 
     // ---- Edit ----
     void undoEdit();
@@ -307,6 +327,8 @@ private:
     QAction* showGridAction_ = nullptr;
     QAction* spotlightWiresAction_ = nullptr;
     QAction* showBusRailsAction_ = nullptr;
+    QAction* toggleInspectorAction_ = nullptr;
+    QAction* closeTabAction_ = nullptr;
     // Actions disabled while a background task runs.
     QList<QAction*> busyActions_;
 
@@ -319,6 +341,8 @@ private:
     std::vector<circus::IdeInfo>    ides_;
     circus::VcdWaveform          waveform_;     // The scene keeps a pointer to it
     bool                         waveformLoaded_ = false;
+    bool                         blockInspectorWasVisible_ = true;
+    bool                         onFsmTab_ = false;
     std::vector<uint64_t>        cycleTimes_;   // Cached for prev-cycle FSM transition highlights
     QString                      vcdPath_;
     QThread*                     worker_ = nullptr; // Running background task

@@ -63,6 +63,11 @@ public:
     void refresh();
     // Updates only the live value readout (called on every cycle change).
     void refreshLiveValue();
+    // Focuses and selects the primary name input on the active page (for F2 rename).
+    void focusPrimaryNameField();
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 Q_SIGNALS:
     // The user pressed "Open Subdiagram" for submodule `blockId`.

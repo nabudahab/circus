@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Circus
+GenericName=RTL Block Diagram Viewer & Checker
+Comment=Design, check, and debug SystemVerilog RTL as interactive functional block diagrams
+Exec=circus %f
+Icon=circus
+Terminal=false
+Categories=Development;Electronics;Engineering;
+StartupWMClass=circus

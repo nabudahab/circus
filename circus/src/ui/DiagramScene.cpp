@@ -19,6 +19,7 @@
 #include "ui/Theme.hpp"
 
 #include <QGraphicsLineItem>
+#include <QGraphicsSceneContextMenuEvent>
 #include <QGraphicsSceneMouseEvent>
 #include <QKeyEvent>
 #include <QPainter>
@@ -301,7 +302,7 @@ BlockItem* DiagramScene::addBlockItem(const circus::DiagramBlock& block)
     auto* item = new BlockItem(block);
     // addItem() hands ownership to the scene: it deletes the item later.
     addItem(item);
-    item->setFlag(QGraphicsItem::ItemIsMovable, !wireMode_);
+    item->setFlag(QGraphicsItem::ItemIsMovable, !wireMode_ && !readOnly_);
     blocks_.append(item);
 
     // Signal-to-signal connection: forward the block's request unchanged.
@@ -314,6 +315,7 @@ BlockItem* DiagramScene::addBlockItem(const circus::DiagramBlock& block)
     connect(
         item, &BlockItem::deleteRequested, this,
         [this](const QString& id) {
+            if (readOnly_) return;
             if (BlockItem* target = findBlockItem(id)) {
                 pushUndoSnapshot();
                 removeBlockItem(target);
@@ -617,6 +619,9 @@ void DiagramScene::updateWire(const circus::DiagramWire& wire)
 
 void DiagramScene::deleteSelection()
 {
+    if (readOnly_) {
+        return;
+    }
     QList<BlockItem*> blocksToDelete;
     QList<WireItem*> wiresToDelete;
 
@@ -754,6 +759,9 @@ bool DiagramScene::redo()
 
 void DiagramScene::setWireMode(bool enabled)
 {
+    if (readOnly_) {
+        enabled = false;
+    }
     if (wireMode_ == enabled) {
         return;
     }
@@ -761,11 +769,25 @@ void DiagramScene::setWireMode(bool enabled)
     cancelPendingWire();
     // While wiring, clicks pick blocks instead of dragging them.
     for (BlockItem* block : blocks_) {
-        block->setFlag(QGraphicsItem::ItemIsMovable, !enabled);
+        block->setFlag(QGraphicsItem::ItemIsMovable, !enabled && !readOnly_);
     }
     Q_EMIT wireModeChanged(enabled);
     Q_EMIT statusMessage(enabled ? tr("Wire mode: click the block the wire starts from (Esc to stop).")
                                : tr("Wire mode off."));
+}
+
+void DiagramScene::setReadOnly(bool readOnly)
+{
+    if (readOnly_ == readOnly) {
+        return;
+    }
+    readOnly_ = readOnly;
+    if (readOnly_ && wireMode_) {
+        setWireMode(false);
+    }
+    for (BlockItem* block : blocks_) {
+        block->setFlag(QGraphicsItem::ItemIsMovable, !wireMode_ && !readOnly_);
+    }
 }
 
 QGraphicsItem* DiagramScene::selectElement(const QString& id)
@@ -1057,7 +1079,12 @@ void DiagramScene::rebuildWireGrouping()
         const bool sharedTrunk = trunkCounts[{entry.sourceId, entry.isTop}] > 1;
         entry.wire->setShowBusAtRest(showAllBusWires_);
         entry.wire->setBusRail(true, railY, entry.isTop, sharedTrunk);
-        entry.wire->updatePath();
+    }
+    // Re-route all visible wires now that every block has its final compact height.
+    for (WireItem* w : wires_) {
+        if (w->isVisible()) {
+            w->updatePath();
+        }
     }
     for (BlockItem* block : blocks_) {
         block->update();
@@ -1469,6 +1496,11 @@ void DiagramScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event)
         dragInProgress_ = false;
         if (dragMoved_) {
             dragMoved_ = false;
+            for (WireItem* w : wires_) {
+                if (w->isVisible()) {
+                    w->updatePath();
+                }
+            }
             if (!loading_ && !restoringHistory_) {
                 undoStack_.push_back(std::move(dragStartSnapshot_));
                 if (undoStack_.size() > kMaxUndoDepth) {
@@ -1479,6 +1511,43 @@ void DiagramScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event)
             }
         }
     }
+}
+
+void DiagramScene::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event)
+{
+    if (!readOnly_ && !wireMode_ && event->button() == Qt::LeftButton &&
+        items(event->scenePos()).isEmpty()) {
+        Q_EMIT canvasContextMenuRequested(event->scenePos(), event->screenPos());
+        event->accept();
+        return;
+    }
+    QGraphicsScene::mouseDoubleClickEvent(event);
+}
+
+void DiagramScene::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
+{
+    if (readOnly_) {
+        event->accept();
+        return;
+    }
+    // Let BlockItem handle its own right-click menu.
+    if (blockAt(event->scenePos()) != nullptr) {
+        QGraphicsScene::contextMenuEvent(event);
+        return;
+    }
+    for (QGraphicsItem* item : items(event->scenePos())) {
+        if (auto* wire = qgraphicsitem_cast<WireItem*>(item)) {
+            if (!wire->isSelected()) {
+                clearSelection();
+                wire->setSelected(true);
+            }
+            Q_EMIT wireContextMenuRequested(wire->id(), event->screenPos());
+            event->accept();
+            return;
+        }
+    }
+    Q_EMIT canvasContextMenuRequested(event->scenePos(), event->screenPos());
+    event->accept();
 }
 
 void DiagramScene::keyPressEvent(QKeyEvent* event)
@@ -1498,14 +1567,20 @@ void DiagramScene::keyPressEvent(QKeyEvent* event)
     }
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
         selectedItems().size() == 1) {
-        if (auto* block = qgraphicsitem_cast<BlockItem*>(selectedItems().first());
-            block != nullptr && block->isSubmodule()) {
-            Q_EMIT openSubdiagramRequested(block->id());
+        if (auto* block = qgraphicsitem_cast<BlockItem*>(selectedItems().first())) {
+            block->activate();
             event->accept();
             return;
         }
     }
-    if ((event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) &&
+    if (!readOnly_ && event->key() == Qt::Key_F2 && selectedItems().size() == 1) {
+        if (auto* block = qgraphicsitem_cast<BlockItem*>(selectedItems().first())) {
+            Q_EMIT renameRequested(block->id());
+            event->accept();
+            return;
+        }
+    }
+    if (!readOnly_ && (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) &&
         !selectedItems().isEmpty()) {
         deleteSelection();
         event->accept();

@@ -84,6 +84,9 @@ public:
     // Replaces the block data (after an Inspector edit) and repaints.
     void setBlock(const circus::DiagramBlock& block);
 
+    // Primary action shared by double-click and pressing Enter on a selected block.
+    void activate();
+
     // Wires attached to this block. The scene calls these when it connects
     // or removes a wire so port dots and wire endpoints stay correct.
     void attachWire(WireItem* wire);
@@ -96,8 +99,14 @@ public:
 
     // Scene position where `wire` meets this block: the right edge when the
     // wire leaves this block (`wireLeavesHere`), the left edge when it
-    // arrives. The flag matters for a wire that loops back to its own block.
+    // arrives (or top/bottom edge for incoming bus rails).
     QPointF anchorFor(const WireItem* wire, bool wireLeavesHere) const;
+
+    // 0-based row index of `wire`'s output port on the right edge (0 for pins).
+    int outputPortIndex(const WireItem* wire) const;
+    // Number of currently drawn (visible and not hidden-tunnel) wires leaving
+    // this block from the same output port as `wire`.
+    int activeOutputFanOut(const WireItem* wire) const;
 
     // Mismatch highlight (red outline). `message` becomes the tooltip.
     void setFlagged(bool flagged, const QString& message = QString());
@@ -265,6 +274,8 @@ private:
     BlockItem*          source_ = nullptr; // Not owned: the scene owns all items
     BlockItem*          target_ = nullptr;
     QRectF              labelRect_;        // Midpoint pill, in scene coordinates
+    QPointF             fanOutPt_;         // Shared fan-out branch point outside source port
+    bool                hasFanOutPt_ = false;
     bool                hovered_ = false;
     bool                flagged_ = false;
     QString             flagMessage_;

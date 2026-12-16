@@ -11,9 +11,13 @@
 #include "core/FsmGenerator.hpp"
 #include "ui/Theme.hpp"
 
+#include <QCursor>
 #include <QFont>
 #include <QFontMetricsF>
-#include <QGraphicsLineItem>
+#include <QGraphicsPathItem>
+#include <QGraphicsPolygonItem>
+#include <QGraphicsSceneContextMenuEvent>
+#include <QGraphicsSceneHoverEvent>
 #include <QGraphicsSceneMouseEvent>
 #include <QKeyEvent>
 #include <QPainter>
@@ -70,6 +74,54 @@ QPolygonF makeArrowHead(const QPointF& tip, const QPointF& dirUnit, double size 
     return QPolygonF({tip, left, right});
 }
 
+bool sameOutputAssigns(const std::vector<circus::FsmOutputAssign>& a,
+                       const std::vector<circus::FsmOutputAssign>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].signal != b[i].signal || a[i].value != b[i].value ||
+            a[i].condition != b[i].condition) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool samePorts(const std::vector<circus::FsmPort>& a,
+               const std::vector<circus::FsmPort>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].name != b[i].name || a[i].dir != b[i].dir || a[i].width != b[i].width ||
+            a[i].enumType != b[i].enumType || a[i].defaultValue != b[i].defaultValue) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool sameStateProps(const circus::FsmState& a, const circus::FsmState& b) {
+    return a.name == b.name && a.color == b.color &&
+           std::abs(a.radius - b.radius) < 1e-6 &&
+           sameOutputAssigns(a.outputs, b.outputs);
+}
+
+bool sameTransitionProps(const circus::FsmTransition& a, const circus::FsmTransition& b) {
+    return a.condition == b.condition && a.priority == b.priority &&
+           std::abs(a.ctrlOffsetX - b.ctrlOffsetX) < 1e-6 &&
+           std::abs(a.ctrlOffsetY - b.ctrlOffsetY) < 1e-6 &&
+           sameOutputAssigns(a.mealyOutputs, b.mealyOutputs);
+}
+
+bool sameMetaSettings(const circus::FsmSpec& a, const circus::FsmSpec& b) {
+    return a.stateTypeName == b.stateTypeName &&
+           a.encoding == b.encoding &&
+           a.resetKind == b.resetKind &&
+           a.exposeStatePort == b.exposeStatePort &&
+           a.showOutputsOnStates == b.showOutputsOnStates &&
+           a.resetStateId == b.resetStateId &&
+           samePorts(a.inputs, b.inputs) &&
+           samePorts(a.outputs, b.outputs);
+}
+
 } // namespace
 
 // =============================================================================
@@ -117,6 +169,20 @@ void FsmStateItem::setSimActive(bool active) {
     prepareGeometryChange();
     simActive_ = active;
     update();
+}
+
+void FsmStateItem::setDropTarget(bool target) {
+    if (dropTarget_ == target) return;
+    prepareGeometryChange();
+    dropTarget_ = target;
+    update();
+}
+
+bool FsmStateItem::isOnConnectorRim(const QPointF& itemLocalPos) const {
+    const double r = effectiveRadius();
+    const double d = std::hypot(itemLocalPos.x(), itemLocalPos.y());
+    const double inner = std::max(18.0, r - 10.0);
+    return d > inner && d <= r + 10.0;
 }
 
 QStringList FsmStateItem::formattedOutputLines() const {
@@ -169,13 +235,13 @@ void FsmStateItem::removeTransition(FsmTransitionItem* tr) {
 }
 
 QRectF FsmStateItem::boundingRect() const {
-    const double r = effectiveRadius() + 16.0;
+    const double r = effectiveRadius() + 18.0;
     const double leftPad = isReset_ ? 34.0 : 0.0;
     return QRectF(-r - leftPad, -r, 2.0 * r + leftPad, 2.0 * r);
 }
 
 QPainterPath FsmStateItem::shape() const {
-    const double r = effectiveRadius() + 4.0;
+    const double r = effectiveRadius() + 10.0;
     QPainterPath p;
     p.addEllipse(QPointF(0.0, 0.0), r, r);
     return p;
@@ -195,6 +261,15 @@ void FsmStateItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
         painter->drawEllipse(QPointF(0.0, 0.0), r + 10.0, r + 10.0);
     }
 
+    // Drop target halo while dragging a new transition onto this state.
+    if (dropTarget_) {
+        QColor halo = colors::accent();
+        halo.setAlpha(75);
+        painter->setPen(QPen(colors::accent(), 2.0, Qt::DashLine));
+        painter->setBrush(halo);
+        painter->drawEllipse(QPointF(0.0, 0.0), r + 8.0, r + 8.0);
+    }
+
     // Selection glow ring.
     if (isSelected()) {
         painter->setPen(Qt::NoPen);
@@ -209,6 +284,9 @@ void FsmStateItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
     if (simActive_) {
         border = colors::valueLive();
         penW = 2.8;
+    } else if (dropTarget_) {
+        border = colors::accent();
+        penW = 2.6;
     } else if (isSelected()) {
         border = colors::accent();
         penW = 2.4;
@@ -220,6 +298,23 @@ void FsmStateItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWi
     painter->setBrush(fill);
     painter->setPen(QPen(border, penW));
     painter->drawEllipse(QPointF(0.0, 0.0), r, r);
+
+    // Subtle outer connector affordance when hovering a state circle so users
+    // immediately see they can drag from the border to draw a transition.
+    if (hovered_ && !dropTarget_) {
+        QColor ringColor = colors::accent();
+        ringColor.setAlpha(rimHovered_ ? 160 : 75);
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(ringColor, rimHovered_ ? 1.5 : 1.1, Qt::DotLine));
+        painter->drawEllipse(QPointF(0.0, 0.0), r + 4.0, r + 4.0);
+
+        if (rimHovered_) {
+            const QPointF handlePos(r * std::cos(rimAngle_), r * std::sin(rimAngle_));
+            painter->setBrush(colors::accent());
+            painter->setPen(QPen(light ? QColor(255, 255, 255) : QColor(15, 23, 42), 1.6));
+            painter->drawEllipse(handlePos, 5.5, 5.5);
+        }
+    }
 
     // Double inner ring + short entry arrow for reset state.
     if (isReset_) {
@@ -306,12 +401,38 @@ QVariant FsmStateItem::itemChange(GraphicsItemChange change, const QVariant& val
 
 void FsmStateItem::hoverEnterEvent(QGraphicsSceneHoverEvent* event) {
     hovered_ = true;
+    const bool onRim = isOnConnectorRim(event->pos());
+    rimHovered_ = onRim;
+    if (onRim) {
+        rimAngle_ = std::atan2(event->pos().y(), event->pos().x());
+        setCursor(Qt::CrossCursor);
+    } else {
+        unsetCursor();
+    }
     update();
     QGraphicsObject::hoverEnterEvent(event);
 }
 
+void FsmStateItem::hoverMoveEvent(QGraphicsSceneHoverEvent* event) {
+    const bool onRim = isOnConnectorRim(event->pos());
+    const double angle = std::atan2(event->pos().y(), event->pos().x());
+    if (onRim != rimHovered_ || (onRim && std::abs(angle - rimAngle_) > 0.03)) {
+        rimHovered_ = onRim;
+        rimAngle_ = angle;
+        if (onRim) {
+            setCursor(Qt::CrossCursor);
+        } else {
+            unsetCursor();
+        }
+        update();
+    }
+    QGraphicsObject::hoverMoveEvent(event);
+}
+
 void FsmStateItem::hoverLeaveEvent(QGraphicsSceneHoverEvent* event) {
     hovered_ = false;
+    rimHovered_ = false;
+    unsetCursor();
     update();
     QGraphicsObject::hoverLeaveEvent(event);
 }
@@ -334,6 +455,7 @@ FsmTransitionItem::FsmTransitionItem(const circus::FsmTransition& transition,
     : QGraphicsObject(parent), transition_(transition), from_(fromState), to_(toState) {
     setFlags(ItemIsSelectable);
     setAcceptHoverEvents(true);
+    setCursor(Qt::PointingHandCursor);
     setZValue(1.0);
     rebuildGeometry();
 }
@@ -552,6 +674,10 @@ FsmScene::~FsmScene() = default;
 void FsmScene::loadSpec(const circus::FsmSpec& spec) {
     loading_ = true;
     cancelPendingTransition();
+    dragInProgress_ = false;
+    draggedState_ = nullptr;
+    clickedTransition_ = nullptr;
+    draggingTransitionCurve_ = false;
     clearSelection();
 
     for (FsmTransitionItem* tr : transitions_) {
@@ -697,6 +823,7 @@ FsmTransitionItem* FsmScene::addTransition(FsmStateItem* from, FsmStateItem* to)
 void FsmScene::updateState(const circus::FsmState& state) {
     FsmStateItem* item = findStateItem(QString::fromStdString(state.id));
     if (item == nullptr) return;
+    if (sameStateProps(item->state(), state)) return;
     pushUndoSnapshot();
     item->setState(state);
     refreshTransitionCurves();
@@ -706,6 +833,7 @@ void FsmScene::updateState(const circus::FsmState& state) {
 void FsmScene::updateTransition(const circus::FsmTransition& transition) {
     FsmTransitionItem* item = findTransitionItem(QString::fromStdString(transition.id));
     if (item == nullptr) return;
+    if (sameTransitionProps(item->transition(), transition)) return;
     pushUndoSnapshot();
     item->setTransition(transition);
     refreshTransitionCurves();
@@ -732,6 +860,7 @@ void FsmScene::setShowOutputsOnStates(bool show) {
 }
 
 void FsmScene::setMetaSettings(const circus::FsmSpec& metaOnly) {
+    if (sameMetaSettings(meta_, metaOnly)) return;
     pushUndoSnapshot();
     meta_.stateTypeName       = metaOnly.stateTypeName;
     meta_.encoding            = metaOnly.encoding;
@@ -748,12 +877,22 @@ void FsmScene::setMetaSettings(const circus::FsmSpec& metaOnly) {
     markModified();
 }
 
+void FsmScene::replaceSpec(const circus::FsmSpec& newSpec) {
+    pushUndoSnapshot();
+    loadSpec(newSpec);
+    markModified();
+}
+
 void FsmScene::deleteSelection() {
     const QList<QGraphicsItem*> sel = selectedItems();
     if (sel.isEmpty()) return;
 
     pushUndoSnapshot();
     cancelPendingTransition();
+    dragInProgress_ = false;
+    draggedState_ = nullptr;
+    clickedTransition_ = nullptr;
+    draggingTransitionCurve_ = false;
 
     QList<FsmStateItem*> doomedStates;
     QList<FsmTransitionItem*> doomedTransitions;
@@ -817,8 +956,8 @@ void FsmScene::setTransitionMode(bool enabled) {
     }
     Q_EMIT transitionModeChanged(transitionMode_);
     Q_EMIT statusMessage(transitionMode_
-                             ? tr("Transition mode: click a source state, then a target state (Esc to cancel).")
-                             : tr("Selection mode."));
+                             ? tr("Transition mode (W): drag or click source to target state (Esc to cancel).")
+                             : tr("Tip: drag from a state's border (or Alt+drag) to draw a transition; click a condition pill or press Enter/F2 to edit."));
 }
 
 bool FsmScene::undo() {
@@ -947,12 +1086,117 @@ FsmStateItem* FsmScene::stateAt(const QPointF& scenePos) const {
     return nullptr;
 }
 
+FsmTransitionItem* FsmScene::transitionAt(const QPointF& scenePos) const {
+    for (QGraphicsItem* item : items(scenePos)) {
+        if (auto* tr = dynamic_cast<FsmTransitionItem*>(item)) {
+            return tr;
+        }
+    }
+    return nullptr;
+}
+
+void FsmScene::setDropTargetState(FsmStateItem* target) {
+    if (dropTargetState_ == target) return;
+    if (dropTargetState_ != nullptr) {
+        dropTargetState_->setDropTarget(false);
+    }
+    dropTargetState_ = target;
+    if (dropTargetState_ != nullptr) {
+        dropTargetState_->setDropTarget(true);
+    }
+}
+
+void FsmScene::startTransitionPreview(FsmStateItem* from, const QPointF& cursorScenePos) {
+    pendingFrom_ = from;
+    if (previewPath_ == nullptr) {
+        previewPath_ = addPath(QPainterPath(), QPen(colors::accent(), 2.2, Qt::DashLine, Qt::RoundCap));
+        previewPath_->setZValue(5.0);
+    }
+    if (previewArrow_ == nullptr) {
+        previewArrow_ = addPolygon(QPolygonF(), Qt::NoPen, QBrush(colors::accent()));
+        previewArrow_->setZValue(5.1);
+    }
+    updateTransitionPreview(cursorScenePos);
+}
+
+void FsmScene::updateTransitionPreview(const QPointF& cursorScenePos) {
+    if (pendingFrom_ == nullptr || previewPath_ == nullptr || previewArrow_ == nullptr) {
+        return;
+    }
+
+    FsmStateItem* target = stateAt(cursorScenePos);
+    const QPointF p1 = pendingFrom_->pos();
+    const double r1 = pendingFrom_->effectiveRadius();
+
+    if (target != pendingFrom_) {
+        dragTransitionLeftSource_ = true;
+    } else if (QLineF(p1, cursorScenePos).length() > r1 + 10.0) {
+        dragTransitionLeftSource_ = true;
+    }
+
+    const bool isSelfLoopPreview = (target == pendingFrom_ && dragTransitionLeftSource_);
+    setDropTargetState((target != nullptr && (target != pendingFrom_ || isSelfLoopPreview)) ? target : nullptr);
+
+    QPainterPath path;
+    QPolygonF arrow;
+    if (isSelfLoopPreview) {
+        const double loopSpread = 0.55;
+        const double baseAngle = -kPi / 2.0;
+        const double aStart = baseAngle - loopSpread;
+        const double aEnd   = baseAngle + loopSpread;
+        const QPointF start(p1.x() + r1 * std::cos(aStart), p1.y() + r1 * std::sin(aStart));
+        const QPointF end(p1.x() + r1 * std::cos(aEnd), p1.y() + r1 * std::sin(aEnd));
+        const double loopReach = r1 + 66.0;
+        const QPointF c1(p1.x() + loopReach * std::cos(aStart - 0.18),
+                         p1.y() + loopReach * std::sin(aStart - 0.18));
+        const QPointF c2(p1.x() + loopReach * std::cos(aEnd + 0.18),
+                         p1.y() + loopReach * std::sin(aEnd + 0.18));
+        path.moveTo(start);
+        path.cubicTo(c1, c2, end);
+        QPointF tan = end - c2;
+        const double len = std::hypot(tan.x(), tan.y());
+        if (len > 1e-3) {
+            arrow = makeArrowHead(end, tan / len, 10.0);
+        }
+    } else {
+        QPointF endPt = cursorScenePos;
+        if (target != nullptr && target != pendingFrom_) {
+            const QPointF delta = target->pos() - p1;
+            const double dist = std::hypot(delta.x(), delta.y());
+            if (dist > 1e-3) {
+                endPt = target->pos() - (delta / dist) * (target->effectiveRadius() + 2.0);
+            }
+        }
+        const QPointF delta = endPt - p1;
+        const double dist = std::hypot(delta.x(), delta.y());
+        if (dist > r1 + 2.0) {
+            const QPointF unit = delta / dist;
+            const QPointF startPt = p1 + unit * r1;
+            path.moveTo(startPt);
+            path.lineTo(endPt);
+            arrow = makeArrowHead(endPt, unit, 10.0);
+        }
+    }
+
+    previewPath_->setPath(path);
+    previewArrow_->setPolygon(arrow);
+}
+
 void FsmScene::cancelPendingTransition() {
     pendingFrom_ = nullptr;
-    if (rubberBand_ != nullptr) {
-        removeItem(rubberBand_);
-        delete rubberBand_;
-        rubberBand_ = nullptr;
+    dragTransitionActive_ = false;
+    dragTransitionMoved_ = false;
+    dragTransitionLeftSource_ = false;
+    setDropTargetState(nullptr);
+    if (previewPath_ != nullptr) {
+        removeItem(previewPath_);
+        delete previewPath_;
+        previewPath_ = nullptr;
+    }
+    if (previewArrow_ != nullptr) {
+        removeItem(previewArrow_);
+        delete previewArrow_;
+        previewArrow_ = nullptr;
     }
 }
 
@@ -961,17 +1205,20 @@ void FsmScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
         FsmStateItem* hit = stateAt(event->scenePos());
         if (pendingFrom_ == nullptr) {
             if (hit != nullptr) {
-                pendingFrom_ = hit;
-                rubberBand_ = addLine(QLineF(hit->pos(), event->scenePos()),
-                                      QPen(colors::accent(), 2.0, Qt::DashLine));
-                rubberBand_->setZValue(5.0);
-                Q_EMIT statusMessage(tr("Click target state (or same state for self-loop)."));
+                dragTransitionActive_ = true;
+                dragTransitionMoved_ = false;
+                dragTransitionLeftSource_ = false;
+                dragTransitionPressPos_ = event->scenePos();
+                startTransitionPreview(hit, event->scenePos());
+                Q_EMIT statusMessage(tr("Drag to target state (or click another state; drag out & back for self-loop)."));
             }
         } else {
             if (hit != nullptr) {
                 FsmStateItem* from = pendingFrom_;
                 cancelPendingTransition();
-                addTransition(from, hit);
+                if (FsmTransitionItem* tr = addTransition(from, hit)) {
+                    Q_EMIT transitionCreated(tr->id());
+                }
             } else {
                 cancelPendingTransition();
             }
@@ -982,25 +1229,142 @@ void FsmScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
 
     if (event->button() == Qt::LeftButton) {
         if (FsmStateItem* hit = stateAt(event->scenePos())) {
+            const bool altHeld = (event->modifiers() & Qt::AltModifier) != 0;
+            const bool shiftHeld = (event->modifiers() & Qt::ShiftModifier) != 0;
+            const bool onRim = hit->isOnConnectorRim(hit->mapFromScene(event->scenePos()));
+            // Keep Shift strictly for multi-selection (consistent with Block Diagram);
+            // drag from the state's outer border or Alt+drag anywhere on it to connect.
+            if (!shiftHeld && (altHeld || onRim)) {
+                pendingFrom_ = hit;
+                dragTransitionActive_ = true;
+                dragTransitionMoved_ = false;
+                dragTransitionLeftSource_ = false;
+                dragTransitionPressPos_ = event->scenePos();
+                event->accept();
+                return;
+            }
             dragInProgress_ = true;
             draggedState_ = hit;
             dragStartPos_ = hit->pos();
             dragStartSnapshot_ = spec();
+        } else if (FsmTransitionItem* tr = transitionAt(event->scenePos())) {
+            clickedTransition_ = tr;
+            draggingTransitionCurve_ = false;
+            transPressPos_ = event->scenePos();
+            transOrigCtrl_ = QPointF(tr->transition().ctrlOffsetX, tr->transition().ctrlOffsetY);
+            transDragSnapshot_ = spec();
         }
     }
     QGraphicsScene::mousePressEvent(event);
 }
 
 void FsmScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
-    if (transitionMode_ && pendingFrom_ != nullptr && rubberBand_ != nullptr) {
-        rubberBand_->setLine(QLineF(pendingFrom_->pos(), event->scenePos()));
+    if (dragTransitionActive_ && pendingFrom_ != nullptr) {
+        if (!dragTransitionMoved_ &&
+            QLineF(dragTransitionPressPos_, event->scenePos()).length() >= 6.0) {
+            dragTransitionMoved_ = true;
+            if (previewPath_ == nullptr) {
+                startTransitionPreview(pendingFrom_, event->scenePos());
+                Q_EMIT statusMessage(tr("Release on a target state to create transition (drag out & back for self-loop)."));
+            }
+        }
+        if (previewPath_ != nullptr) {
+            updateTransitionPreview(event->scenePos());
+        }
         event->accept();
         return;
     }
+
+    if (transitionMode_ && pendingFrom_ != nullptr && previewPath_ != nullptr) {
+        updateTransitionPreview(event->scenePos());
+        event->accept();
+        return;
+    }
+
+    if (clickedTransition_ != nullptr && (event->buttons() & Qt::LeftButton)) {
+        const QPointF delta = event->scenePos() - transPressPos_;
+        if (!draggingTransitionCurve_ && std::hypot(delta.x(), delta.y()) >= 6.0) {
+            draggingTransitionCurve_ = true;
+        }
+        if (draggingTransitionCurve_) {
+            // Quadratic Bezier midpoint shifts by 0.5 * ctrlOffset; self-loops shift ~1:1.
+            const double scale = (clickedTransition_->fromState() == clickedTransition_->toState()) ? 1.0 : 2.0;
+            circus::FsmTransition tr = clickedTransition_->transition();
+            tr.ctrlOffsetX = std::clamp(transOrigCtrl_.x() + delta.x() * scale, -500.0, 500.0);
+            tr.ctrlOffsetY = std::clamp(transOrigCtrl_.y() + delta.y() * scale, -500.0, 500.0);
+            clickedTransition_->setTransition(tr);
+            event->accept();
+            return;
+        }
+    }
+
     QGraphicsScene::mouseMoveEvent(event);
 }
 
 void FsmScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
+    if (dragTransitionActive_ && event->button() == Qt::LeftButton) {
+        FsmStateItem* from = pendingFrom_;
+        const bool moved = dragTransitionMoved_;
+        const bool leftSource = dragTransitionLeftSource_;
+        FsmStateItem* target = stateAt(event->scenePos());
+
+        if (transitionMode_ && !moved && target == from) {
+            // In Draw Transition mode, a plain click on source keeps two-click mode active.
+            dragTransitionActive_ = false;
+            event->accept();
+            return;
+        }
+
+        cancelPendingTransition();
+
+        if (!moved) {
+            // A short click on the rim simply selects the state.
+            if (from != nullptr) {
+                clearSelection();
+                from->setSelected(true);
+            }
+        } else if (from != nullptr && target != nullptr &&
+                   (target != from || leftSource)) {
+            if (FsmTransitionItem* tr = addTransition(from, target)) {
+                Q_EMIT transitionCreated(tr->id());
+            }
+        }
+        event->accept();
+        return;
+    }
+
+    if (clickedTransition_ != nullptr && event->button() == Qt::LeftButton) {
+        FsmTransitionItem* tr = clickedTransition_;
+        const bool draggedCurve = draggingTransitionCurve_;
+        clickedTransition_ = nullptr;
+        draggingTransitionCurve_ = false;
+
+        QGraphicsScene::mouseReleaseEvent(event);
+
+        if (draggedCurve) {
+            undoStack_.push_back(std::move(transDragSnapshot_));
+            if (undoStack_.size() > kMaxUndoDepth) {
+                undoStack_.erase(undoStack_.begin());
+            }
+            redoStack_.clear();
+            Q_EMIT undoRedoChanged();
+            refreshSceneRect();
+            markModified();
+        } else if (tr != nullptr && transitions_.contains(tr)) {
+            const bool shiftHeld = (event->modifiers() & Qt::ShiftModifier) != 0;
+            if (!shiftHeld) {
+                clearSelection();
+                tr->setSelected(true);
+            }
+            // Clicking the condition pill opens the inline editor in 1 click;
+            // clicking the arrow line itself selects cleanly so Del deletes the transition.
+            if (!shiftHeld && tr->pillRect().adjusted(-4.0, -4.0, 4.0, 4.0).contains(event->scenePos())) {
+                Q_EMIT transitionClicked(tr->id());
+            }
+        }
+        return;
+    }
+
     QGraphicsScene::mouseReleaseEvent(event);
     if (dragInProgress_) {
         const bool moved = (draggedState_ != nullptr &&
@@ -1020,11 +1384,81 @@ void FsmScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
     }
 }
 
-void FsmScene::keyPressEvent(QKeyEvent* event) {
-    if (event->key() == Qt::Key_Escape && transitionMode_) {
-        setTransitionMode(false);
+void FsmScene::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && !transitionMode_) {
+        if (FsmStateItem* st = stateAt(event->scenePos())) {
+            Q_UNUSED(st);
+            QGraphicsScene::mouseDoubleClickEvent(event);
+            return;
+        }
+        if (FsmTransitionItem* tr = transitionAt(event->scenePos())) {
+            clearSelection();
+            tr->setSelected(true);
+            Q_EMIT transitionClicked(tr->id());
+            event->accept();
+            return;
+        }
+        Q_EMIT canvasDoubleClicked(event->scenePos());
         event->accept();
         return;
+    }
+    QGraphicsScene::mouseDoubleClickEvent(event);
+}
+
+void FsmScene::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
+    if (FsmStateItem* st = stateAt(event->scenePos())) {
+        if (!st->isSelected()) {
+            clearSelection();
+            st->setSelected(true);
+        }
+        Q_EMIT stateContextMenuRequested(st->id(), event->screenPos());
+        event->accept();
+        return;
+    }
+    if (FsmTransitionItem* tr = transitionAt(event->scenePos())) {
+        if (!tr->isSelected()) {
+            clearSelection();
+            tr->setSelected(true);
+        }
+        Q_EMIT transitionContextMenuRequested(tr->id(), event->screenPos());
+        event->accept();
+        return;
+    }
+    Q_EMIT canvasContextMenuRequested(event->scenePos(), event->screenPos());
+    event->accept();
+}
+
+void FsmScene::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Escape) {
+        if (pendingFrom_ != nullptr) {
+            cancelPendingTransition();
+            event->accept();
+            return;
+        }
+        if (transitionMode_) {
+            setTransitionMode(false);
+            event->accept();
+            return;
+        }
+        if (!selectedItems().isEmpty()) {
+            clearSelection();
+            event->accept();
+            return;
+        }
+    }
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
+         event->key() == Qt::Key_F2) &&
+        selectedItems().size() == 1) {
+        if (auto* st = dynamic_cast<FsmStateItem*>(selectedItems().first())) {
+            Q_EMIT stateDoubleClicked(st->id());
+            event->accept();
+            return;
+        }
+        if (auto* tr = dynamic_cast<FsmTransitionItem*>(selectedItems().first())) {
+            Q_EMIT transitionClicked(tr->id());
+            event->accept();
+            return;
+        }
     }
     if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
         deleteSelection();
@@ -1064,8 +1498,28 @@ void FsmScene::pushUndoSnapshot() {
 }
 
 void FsmScene::restoreSnapshot(const circus::FsmSpec& snapshot) {
+    QString prevSelectedState;
+    QString prevSelectedTransition;
+    const QList<QGraphicsItem*> sel = selectedItems();
+    if (sel.size() == 1) {
+        if (auto* st = dynamic_cast<FsmStateItem*>(sel.first())) {
+            prevSelectedState = st->id();
+        } else if (auto* tr = dynamic_cast<FsmTransitionItem*>(sel.first())) {
+            prevSelectedTransition = tr->id();
+        }
+    }
+
     restoringHistory_ = true;
     loadSpec(snapshot);
+    if (!prevSelectedState.isEmpty()) {
+        if (FsmStateItem* st = findStateItem(prevSelectedState)) {
+            st->setSelected(true);
+        }
+    } else if (!prevSelectedTransition.isEmpty()) {
+        if (FsmTransitionItem* tr = findTransitionItem(prevSelectedTransition)) {
+            tr->setSelected(true);
+        }
+    }
     restoringHistory_ = false;
     Q_EMIT undoRedoChanged();
     Q_EMIT specModified();

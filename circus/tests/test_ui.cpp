@@ -38,13 +38,17 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QDockWidget>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFrame>
+#include <QGraphicsSceneMouseEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
@@ -947,6 +951,91 @@ void testGroupingTunnelsAndPinning()
     pass("Grouping, Net Tunnels, Click-to-Trace, and external signal pinning");
 }
 
+void testSinglePortOutputFanOut()
+{
+    circus::Diagram diag;
+    diag.topModule = "fanout_top";
+    auto addMod = [&](const std::string& id, double x, double y, circus::BlockShape shape) {
+        circus::DiagramBlock b;
+        b.id = id;
+        b.kind = circus::BlockKind::Module;
+        b.moduleName = id;
+        b.instanceName = id;
+        b.shape = shape;
+        b.x = x;
+        b.y = y;
+        b.w = 180;
+        b.h = 90;
+        diag.blocks.push_back(b);
+    };
+    addMod("alu", 400, 500, circus::BlockShape::Alu);
+    addMod("hold", 720, 500, circus::BlockShape::FlipFlop);
+    addMod("pc_mux", 1300, 120, circus::BlockShape::Mux);
+    addMod("wb_mux", 1300, 880, circus::BlockShape::Mux);
+
+    auto addOut = [&](const std::string& id, const std::string& dst, const std::string& dstPort,
+                      bool pinned) {
+        circus::DiagramWire w;
+        w.id = id;
+        w.sourceBlockId = "alu";
+        w.sourcePort = "port_out";
+        w.targetBlockId = dst;
+        w.targetPort = dstPort;
+        w.signalName = "alu_out";
+        w.width = 32;
+        w.pinned = pinned;
+        diag.wires.push_back(w);
+    };
+    addOut("w_hold", "hold", "addr", true);
+    addOut("w_pc", "pc_mux", "jalr", false);
+    addOut("w_wb", "wb_mux", "alu", false);
+
+    DiagramScene scene;
+    scene.loadDiagram(diag);
+
+    auto* aluBlock = scene.findBlockItem(QStringLiteral("alu"));
+    auto* wHold = scene.findWireItem(QStringLiteral("w_hold"));
+    auto* wPc = scene.findWireItem(QStringLiteral("w_pc"));
+    auto* wWb = scene.findWireItem(QStringLiteral("w_wb"));
+    check(aluBlock != nullptr && wHold != nullptr && wPc != nullptr && wWb != nullptr,
+          "fan-out fixture blocks and wires must exist");
+    check(!wHold->isBusRail() && wPc->isBusRail() && wWb->isBusRail(),
+          "long pc/wb wires should classify as bus rails while direct hold wire does not");
+
+    const QPointF pHold = aluBlock->anchorFor(wHold, true);
+    const QPointF pPc = aluBlock->anchorFor(wPc, true);
+    const QPointF pWb = aluBlock->anchorFor(wWb, true);
+    check(QLineF(pHold, pPc).length() < 0.5,
+          "top bus-rail wire from alu.port_out must exit from the exact same port anchor as direct wire");
+    check(QLineF(pHold, pWb).length() < 0.5,
+          "bottom bus-rail wire from alu.port_out must exit from the exact same port anchor as direct wire");
+    check(std::abs(pHold.x() - aluBlock->sceneBoundingRect().right()) < 12.0,
+          "alu.port_out anchor must sit on the right edge of the ALU block");
+
+    // Also verify opening the self-contained prism-singlecycle datapath picks up
+    // its vcdScope and discovers tb_core_tile in the Testbench menu.
+    circus::ui::MainWindow window;
+    const QString dpPath =
+        QStringLiteral(CIRCUS_REPO_ROOT "/examples/prism-singlecycle/datapath.circus.json");
+    check(window.openPath(dpPath), "failed to open self-contained prism-singlecycle/datapath.circus.json");
+    QApplication::processEvents();
+    check(window.activeWaveformScopePath() == QStringLiteral("core"),
+          "datapath.circus.json root vcdScope should be 'core'");
+    auto* tbMenu = window.findChild<QMenu*>(QStringLiteral("openTestbenchMenu"));
+    check(tbMenu != nullptr, "openTestbenchMenu must exist");
+    QMetaObject::invokeMethod(tbMenu, "aboutToShow", Qt::DirectConnection);
+    bool foundTb = false;
+    for (QAction* act : tbMenu->actions()) {
+        if (act->text().contains(QStringLiteral("tb_core_tile"))) {
+            foundTb = true;
+            break;
+        }
+    }
+    check(foundTb, "Open Testbench menu must discover tb_core_tile for prism-singlecycle/datapath.circus.json");
+
+    pass("Single-port output fan-out anchor sharing and prism-singlecycle project setup");
+}
+
 void testNestedModuleDrillDown()
 {
     circus::ui::MainWindow window;
@@ -1164,86 +1253,222 @@ void testNestedModuleDrillDown()
 }
 
 // -----------------------------------------------------------------------------
-// Test 11: FSM Generator UI workflow (tab, state/transition edit, matrix, SV, VCD)
+// Test 11: FSM editor workflow & cross-surface UX regressions
 // -----------------------------------------------------------------------------
 void testFsmEditorWorkflow()
 {
     circus::ui::MainWindow window;
+    window.resize(1360, 820);
+    window.show();
+    QApplication::processEvents();
+
     auto* addFsmAct = window.findChild<QAction*>(QStringLiteral("addFsmAction"));
     auto* centralTabs = window.findChild<QTabWidget*>(QStringLiteral("centralTabs"));
     auto* mainScene = window.findChild<DiagramScene*>();
-    check(addFsmAct != nullptr && centralTabs != nullptr && mainScene != nullptr,
-          "MainWindow missing FSM action, centralTabs, or main DiagramScene");
+    auto* inspectorDock = window.findChild<QDockWidget*>(QStringLiteral("inspectorDock"));
+    auto* toggleInspAct = window.findChild<QAction*>(QStringLiteral("toggleInspectorAction"));
+    auto* closeTabAct = window.findChild<QAction*>(QStringLiteral("closeTabAction"));
+    auto* mainUndoAct = window.findChild<QAction*>(QStringLiteral("undoAction"));
+    check(addFsmAct && centralTabs && mainScene && inspectorDock && toggleInspAct &&
+              closeTabAct && mainUndoAct,
+          "MainWindow missing FSM actions/widgets");
 
-    // 1. Add an FSM block to the main canvas.
+    // 1. Add an FSM block, rename it (to seed Block undo history), and open via Enter.
     addFsmAct->trigger();
-    check(mainScene->blockItems().size() == 1, "Add FSM should add 1 block to the canvas");
     circus::ui::BlockItem* fsmBlk = mainScene->blockItems().first();
     check(fsmBlk->block().fsm.has_value(), "new FSM block should carry a default FsmSpec");
+    circus::DiagramBlock renamed = fsmBlk->block();
+    renamed.instanceName = "u_ctrl_v2";
+    mainScene->updateBlock(renamed);
+    fsmBlk = mainScene->findBlockItem(QString::fromStdString(renamed.id));
+    mainScene->clearSelection();
+    fsmBlk->setSelected(true);
 
-    // 2. Open the FSM editor tab.
-    auto* editor = window.openFsmEditor(fsmBlk->id());
-    check(editor != nullptr, "openFsmEditor should return an FsmEditorWidget");
-    check(centralTabs->count() == 2 && centralTabs->currentWidget() == editor,
-          "opening FSM editor should add and focus tab #1");
+    QKeyEvent enterOnBlock(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(mainScene, &enterOnBlock);
+    QApplication::processEvents();
+    auto* editor = qobject_cast<circus::ui::FsmEditorWidget*>(centralTabs->currentWidget());
+    check(editor != nullptr && centralTabs->count() == 2,
+          "pressing Enter on a selected FSM block should open its FSM tab");
+    check(!editor->isSidePanelVisible() && inspectorDock->isHidden() && !addFsmAct->isEnabled(),
+          "FSM tab should hide side panels and disable Block-only actions");
 
     auto* fsmScene = editor->fsmScene();
-    check(fsmScene != nullptr && fsmScene->stateItems().size() == 2,
-          "starter FSM should have 2 states (IDLE, ACTIVE)");
+    auto sendSceneMouse = [&](QEvent::Type type, const QPointF& pos, Qt::MouseButton btn, Qt::MouseButtons btns) {
+        QGraphicsSceneMouseEvent ev(type);
+        ev.setScenePos(pos);
+        ev.setLastScenePos(pos);
+        ev.setButton(btn);
+        ev.setButtons(btns);
+        QApplication::sendEvent(fsmScene, &ev);
+        QApplication::processEvents();
+    };
 
-    // 3. Add a 3rd state + transition + self-loop, check live SV preview updates.
-    auto* stNew = fsmScene->addNewState(QPointF(260.0, 120.0));
-    check(stNew != nullptr && fsmScene->stateItems().size() == 3,
-          "addNewState should increase state count to 3");
-    auto* trNew = fsmScene->addTransition(fsmScene->stateItems()[1], stNew);
-    auto* trSelf = fsmScene->addTransition(stNew, stNew);
-    check(trNew != nullptr && trSelf != nullptr, "should create transition and self-loop");
+    // 2. Add state + drag-click transition from state rim -> inline condition commit.
+    auto* stNew = fsmScene->addNewState(QPointF(280.0, 120.0));
+    auto* st0 = fsmScene->stateItems()[0];
+    const QPointF st0Orig = st0->pos();
+    const QPointF rimStart = st0->pos() + QPointF(st0->effectiveRadius() - 2.0, 0.0);
+    sendSceneMouse(QEvent::GraphicsSceneMousePress, rimStart, Qt::LeftButton, Qt::LeftButton);
+    sendSceneMouse(QEvent::GraphicsSceneMouseMove, (st0->pos() + stNew->pos()) * 0.5, Qt::NoButton, Qt::LeftButton);
+    sendSceneMouse(QEvent::GraphicsSceneMouseRelease, stNew->pos(), Qt::LeftButton, Qt::NoButton);
+    check(QLineF(st0->pos(), st0Orig).length() < 0.5, "rim drag should not move source state");
 
-    const QString sv1 = editor->generatedSystemVerilog();
-    check(sv1.contains(QStringLiteral("always_ff")) &&
-          sv1.contains(QStringLiteral("always_comb")) &&
-          sv1.contains(QString::fromStdString(stNew->state().name)),
-          "live SV preview should reflect newly added state immediately");
+    auto* inlineEdit = editor->findChild<QLineEdit*>(QStringLiteral("fsmInlineConditionEdit"));
+    check(inlineEdit != nullptr && inlineEdit->isVisible(),
+          "drag-creating a transition should open the inline condition editor");
+    inlineEdit->setText(QStringLiteral("go && ~busy"));
+    inlineEdit->setModified(true);
+    QKeyEvent enterCond(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(inlineEdit, &enterCond);
+    QApplication::processEvents();
 
-    // 4. Edit the Outputs Matrix cell and verify live SV & parent DiagramBlock stay synced.
-    auto* matrix = editor->findChild<QTableWidget*>(QStringLiteral("fsmOutputsMatrix"));
-    check(matrix != nullptr && matrix->columnCount() >= 1 && matrix->rowCount() >= 4,
-          "Outputs Matrix should have Default + 3 state rows");
-    matrix->item(3, 0)->setText(QStringLiteral("1'b1")); // Set busy=1'b1 in new state
-    check(fsmBlk->block().fsm.has_value() && fsmBlk->block().fsm->states.size() == 3,
-          "parent DiagramBlock should receive live FsmSpec edits");
+    auto* createdTr = fsmScene->transitionItems().last();
+    check(createdTr->transition().condition == "go && ~busy", "Enter should commit inline condition");
 
-    // 5. Verify 3-Block HDL diagram and undo/redo + live VCD active-state highlight.
-    check(editor->threeBlockScene()->findBlockItem(QStringLiteral("b_next_state")) != nullptr &&
-          editor->threeBlockScene()->findBlockItem(QStringLiteral("b_state_reg")) != nullptr &&
-          editor->threeBlockScene()->findBlockItem(QStringLiteral("b_output_logic")) != nullptr,
-          "3-Block HDL scene should contain next_state_logic, state_reg, and output_logic");
+    // Clicking the arrow line (outside pill) selects cleanly so Delete removes the transition.
+    const QPointF arrowPt = st0->pos() + (stNew->pos() - st0->pos()) * 0.25;
+    sendSceneMouse(QEvent::GraphicsSceneMousePress, arrowPt, Qt::LeftButton, Qt::LeftButton);
+    sendSceneMouse(QEvent::GraphicsSceneMouseRelease, arrowPt, Qt::LeftButton, Qt::NoButton);
+    check(editor->findChild<QLineEdit*>(QStringLiteral("fsmInlineConditionEdit")) == nullptr,
+          "clicking arrow line should select without opening inline editor");
+    const int trBeforeDel = fsmScene->transitionItems().size();
+    QKeyEvent delTr(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(fsmScene, &delTr);
+    check(fsmScene->transitionItems().size() == trBeforeDel - 1, "Delete should remove selected transition");
+    check(fsmScene->undo(), "FSM undo should restore deleted transition");
 
+    // Live SV preview, VCD highlight, and read-only 3-Block HDL tab.
+    check(editor->generatedSystemVerilog().contains(QString::fromStdString(stNew->state().name)),
+          "live SV preview should reflect new state");
     fsmScene->setSimulationState(QStringLiteral("ACTIVE"), QStringLiteral("IDLE"));
-    auto* activeItem = fsmScene->findStateItem(QStringLiteral("st_active"));
-    check(activeItem != nullptr && activeItem->isSimActive(),
-          "setSimulationState should highlight the active state circle");
+    check(fsmScene->findStateItem(QStringLiteral("st_active"))->isSimActive(),
+          "setSimulationState should highlight active state");
+    auto* tbScene = editor->threeBlockScene();
+    check(tbScene->isReadOnly() && tbScene->blockItems().size() >= 3, "3-Block HDL should be read-only");
+    tbScene->blockItems().first()->setSelected(true);
+    const int tbBefore = tbScene->blockItems().size();
+    QApplication::sendEvent(tbScene, &delTr);
+    check(tbScene->blockItems().size() == tbBefore, "Delete on read-only 3-Block HDL must be a no-op");
 
-    check(fsmScene->undo(), "FsmScene undo should succeed");
-    check(fsmScene->redo(), "FsmScene redo should succeed");
+    // 3. ShortcutOverride protects tables; Outputs Matrix & Inspector table Delete + Ctrl+Z work.
+    auto* matrix = editor->findChild<QTableWidget*>(QStringLiteral("fsmOutputsMatrix"));
+    matrix->item(3, 0)->setText(QStringLiteral("1'b1"));
+    matrix->setFocus();
+    QKeyEvent overrideO(QEvent::ShortcutOverride, Qt::Key_O, Qt::NoModifier, QStringLiteral("o"));
+    overrideO.ignore();
+    QApplication::sendEvent(matrix, &overrideO);
+    check(overrideO.isAccepted(), "ShortcutOverride should let focused tables receive plain letters");
 
-    // 6. MainWindow Ctrl+Z routes to the active FSM tab without polluting main undo,
-    //    and deleting the FSM block on the main canvas closes its orphaned tab.
-    auto* mainUndoAct = window.findChild<QAction*>(QStringLiteral("undoAction"));
-    check(mainUndoAct != nullptr && mainUndoAct->isEnabled(),
-          "MainWindow undoAction should reflect active FSM tab's undo state");
-    const int statesBeforeUndo = fsmScene->stateItems().size();
-    mainUndoAct->trigger();
-    check(fsmScene->stateItems().size() == statesBeforeUndo,
-          "undoing matrix edit via MainWindow undoAction should stay on FSM tab");
+    matrix->setCurrentCell(3, 0);
+    QKeyEvent delKey(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(matrix, &delKey);
+    QApplication::processEvents();
+    check(matrix->item(3, 0)->text().isEmpty(), "Delete in Outputs Matrix should clear override cell");
+    editor->undo();
+    QApplication::processEvents();
+    check(matrix->item(3, 0)->text() == QStringLiteral("1'b1"), "Undo should restore cleared matrix cell");
 
+    toggleInspAct->trigger();
+    QApplication::processEvents();
+    check(editor->isSidePanelVisible() && inspectorDock->isHidden(),
+          "View > Inspector on FSM tab should toggle FSM side panel");
+    fsmScene->clearSelection();
+    QApplication::processEvents();
+    auto* inputsTable = editor->findChild<QTableWidget*>(QStringLiteral("fsmInputsTable"));
+    const int inputsBefore = inputsTable->rowCount();
+    inputsTable->setFocus();
+    inputsTable->setCurrentCell(0, 0);
+    QApplication::sendEvent(inputsTable, &delKey);
+    QApplication::processEvents();
+    check(inputsTable->rowCount() == inputsBefore - 1, "Delete should remove selected FSM input row");
+    QKeyEvent undoKey(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+    QApplication::sendEvent(inputsTable, &undoKey);
+    QApplication::processEvents();
+    check(inputsTable->rowCount() == inputsBefore, "Ctrl+Z in table should restore deleted FSM input row");
+
+    // 4. Returning to Block Diagram preserves live FSM edits across Block undo; deleting closes tab.
     centralTabs->setCurrentIndex(0);
+    QApplication::processEvents();
+    check(!inspectorDock->isHidden() && addFsmAct->isEnabled(),
+          "returning to Block Diagram should restore dock and Block actions");
+    mainUndoAct->trigger();
+    QApplication::processEvents();
+    fsmBlk = mainScene->findBlockItem(QString::fromStdString(renamed.id));
+    check(fsmBlk && fsmBlk->block().fsm && fsmBlk->block().fsm->states.size() == 3,
+          "Block Diagram undo must preserve live FSM spec edits");
+
     mainScene->selectElement(fsmBlk->id());
     mainScene->deleteSelection();
     check(centralTabs->count() == 1,
           "deleting an FSM block on the main canvas should close its orphaned FSM tab");
 
-    pass("FSM Editor UI: Add FSM, drill-down tab, states/transitions/self-loops, Outputs Matrix, 3-Block HDL, live SV, VCD highlight");
+    pass("FSM Editor UI: drag-connect, inline edit, read-only 3-Block, table Delete/Ctrl+Z, Block undo preservation");
+}
+
+// -----------------------------------------------------------------------------
+// Test 12: Wires route cleanly around intermediate module blocks
+// -----------------------------------------------------------------------------
+void testWireObstacleAvoidance()
+{
+    circus::Diagram diag;
+    diag.topModule = "route_test";
+    diag.blocks = {
+        {"b_src", circus::BlockKind::Module, "src_mod", "u_src", 1, "", "", 0.0, 200.0, 180.0, 90.0, {},
+         circus::BlockShape::Rectangle, "", "", std::nullopt},
+        {"b_mid", circus::BlockKind::Module, "mid_mod", "u_mid", 1, "", "", 360.0, 200.0, 180.0, 90.0, {},
+         circus::BlockShape::Alu, "", "", std::nullopt},
+        {"b_dst", circus::BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 720.0, 200.0, 180.0, 90.0, {},
+         circus::BlockShape::Mux, "", "", std::nullopt},
+    };
+    circus::DiagramWire w;
+    w.id = "w_bypass";
+    w.sourceBlockId = "b_src";
+    w.targetBlockId = "b_dst";
+    w.sourcePort = "en";
+    w.targetPort = "en";
+    w.signalName = "en";
+    w.width = 1;
+    w.pinned = true;
+    diag.wires = {w};
+
+    DiagramScene scene;
+    scene.loadDiagram(diag);
+
+    auto* midBlk = scene.findBlockItem(QStringLiteral("b_mid"));
+    auto* wireItem = scene.findWireItem(QStringLiteral("w_bypass"));
+    check(midBlk != nullptr && wireItem != nullptr && !wireItem->path().isEmpty(),
+          "test scene should have obstacle block and routed wire");
+
+    const QRectF midRect = midBlk->sceneBoundingRect();
+    for (int i = 0; i <= 100; ++i) {
+        check(!midRect.contains(wireItem->path().pointAtPercent(static_cast<double>(i) / 100.0)),
+              "wire path must route around intermediate module instead of passing through it");
+    }
+
+    pass("Wire obstacle avoidance around intermediate modules");
+}
+
+void testAppIcon()
+{
+    const QIcon icon = circus::ui::appIcon();
+    check(!icon.isNull(), "appIcon() should not be null");
+    for (const int sz : {16, 32, 64, 128}) {
+        const QImage img = icon.pixmap(sz, sz).toImage();
+        check(img.width() == sz && img.height() == sz,
+              "appIcon() pixmap should match requested size");
+        bool hasVisiblePixel = false;
+        for (int y = 0; y < img.height() && !hasVisiblePixel; ++y) {
+            for (int x = 0; x < img.width(); ++x) {
+                if (qAlpha(img.pixel(x, y)) > 0) {
+                    hasVisiblePixel = true;
+                    break;
+                }
+            }
+        }
+        check(hasVisiblePixel, "appIcon() pixmap should contain visible pixels");
+    }
+    pass("Application icon renders at standard desktop sizes");
 }
 
 } // namespace
@@ -1287,8 +1512,11 @@ int main(int argc, char* argv[])
     testViewSettings();
     testSvgShapeLoader();
     testGroupingTunnelsAndPinning();
+    testSinglePortOutputFanOut();
     testNestedModuleDrillDown();
     testFsmEditorWorkflow();
+    testWireObstacleAvoidance();
+    testAppIcon();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;

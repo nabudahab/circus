@@ -113,6 +113,154 @@ QString widthBadge(int width)
     return QStringLiteral("[%1:0]").arg(width - 1);
 }
 
+enum class BitLevel { None, High, Low };
+
+BitLevel liveBitLevel(int width, bool liveActive, LiveState state, const QString& liveValue,
+                      const std::string& enumType)
+{
+    if (!liveActive || width != 1 || !enumType.empty() || state != LiveState::Known) {
+        return BitLevel::None;
+    }
+    const QString v = liveValue.trimmed();
+    if (v == QStringLiteral("1") || v == QStringLiteral("1'b1") ||
+        v == QStringLiteral("0x1") || v == QStringLiteral("1'h1")) {
+        return BitLevel::High;
+    }
+    if (v == QStringLiteral("0") || v == QStringLiteral("1'b0") ||
+        v == QStringLiteral("0x0") || v == QStringLiteral("1'h0")) {
+        return BitLevel::Low;
+    }
+    return BitLevel::None;
+}
+
+QVector<QRectF> wireObstacles(QGraphicsScene* scene, const BlockItem* source, const BlockItem* target)
+{
+    QVector<QRectF> rects;
+    if (auto* diagScene = qobject_cast<DiagramScene*>(scene)) {
+        for (const BlockItem* blk : diagScene->blockItems()) {
+            if (blk == nullptr || blk == source || blk == target) continue;
+            rects.append(blk->sceneBoundingRect().adjusted(-12.0, -12.0, 12.0, 12.0));
+        }
+    }
+    return rects;
+}
+
+bool hSegHits(double x1, double x2, double y, const QVector<QRectF>& obs)
+{
+    const double lo = std::min(x1, x2);
+    const double hi = std::max(x1, x2);
+    if (hi - lo < 1e-3) return false;
+    for (const QRectF& r : obs) {
+        if (y > r.top() && y < r.bottom() && hi > r.left() && lo < r.right()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool vSegHits(double x, double y1, double y2, const QVector<QRectF>& obs)
+{
+    const double lo = std::min(y1, y2);
+    const double hi = std::max(y1, y2);
+    if (hi - lo < 1e-3) return false;
+    for (const QRectF& r : obs) {
+        if (x > r.left() && x < r.right() && hi > r.top() && lo < r.bottom()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+double findClearHorizontalY(double x1, double x2, double desiredY,
+                            const QVector<QRectF>& obs, double laneOffset)
+{
+    if (!hSegHits(x1, x2, desiredY, obs)) return desiredY;
+    const double lo = std::min(x1, x2);
+    const double hi = std::max(x1, x2);
+
+    double upY = desiredY;
+    for (int iter = 0; iter < 16; ++iter) {
+        double nextTop = upY;
+        bool hit = false;
+        for (const QRectF& r : obs) {
+            if (upY > r.top() && upY < r.bottom() && hi > r.left() && lo < r.right()) {
+                nextTop = std::min(nextTop, r.top() - 6.0 - laneOffset);
+                hit = true;
+            }
+        }
+        if (!hit) break;
+        upY = std::round(nextTop);
+    }
+
+    double downY = desiredY;
+    for (int iter = 0; iter < 16; ++iter) {
+        double nextBot = downY;
+        bool hit = false;
+        for (const QRectF& r : obs) {
+            if (downY > r.top() && downY < r.bottom() && hi > r.left() && lo < r.right()) {
+                nextBot = std::max(nextBot, r.bottom() + 6.0 + laneOffset);
+                hit = true;
+            }
+        }
+        if (!hit) break;
+        downY = std::round(nextBot);
+    }
+
+    const bool upClear = !hSegHits(x1, x2, upY, obs);
+    const bool downClear = !hSegHits(x1, x2, downY, obs);
+    if (upClear && downClear) {
+        return (std::abs(upY - desiredY) <= std::abs(downY - desiredY)) ? upY : downY;
+    }
+    return upClear ? upY : (downClear ? downY : desiredY);
+}
+
+double findClearVerticalX(double y1, double y2, double desiredX,
+                          const QVector<QRectF>& obs, double laneOffset,
+                          double minBound, double maxBound)
+{
+    const double clampedDesired = std::clamp(desiredX, minBound, maxBound);
+    if (!vSegHits(clampedDesired, y1, y2, obs)) return clampedDesired;
+    const double lo = std::min(y1, y2);
+    const double hi = std::max(y1, y2);
+
+    double leftX = clampedDesired;
+    for (int iter = 0; iter < 16; ++iter) {
+        double nextL = leftX;
+        bool hit = false;
+        for (const QRectF& r : obs) {
+            if (leftX > r.left() && leftX < r.right() && hi > r.top() && lo < r.bottom()) {
+                nextL = std::min(nextL, r.left() - 6.0 - laneOffset);
+                hit = true;
+            }
+        }
+        if (!hit) break;
+        leftX = std::round(nextL);
+    }
+
+    double rightX = clampedDesired;
+    for (int iter = 0; iter < 16; ++iter) {
+        double nextR = rightX;
+        bool hit = false;
+        for (const QRectF& r : obs) {
+            if (rightX > r.left() && rightX < r.right() && hi > r.top() && lo < r.bottom()) {
+                nextR = std::max(nextR, r.right() + 6.0 + laneOffset);
+                hit = true;
+            }
+        }
+        if (!hit) break;
+        rightX = std::round(nextR);
+    }
+
+    const bool leftOk = (leftX >= minBound && leftX <= maxBound && !vSegHits(leftX, y1, y2, obs));
+    const bool rightOk = (rightX >= minBound && rightX <= maxBound && !vSegHits(rightX, y1, y2, obs));
+    if (leftOk && rightOk) {
+        return (std::abs(leftX - clampedDesired) <= std::abs(rightX - clampedDesired)) ? leftX : rightX;
+    }
+    if (leftOk) return leftX;
+    if (rightOk) return rightX;
+    return clampedDesired;
+}
+
 } // namespace
 
 // =============================================================================
@@ -251,28 +399,36 @@ QStringList BlockItem::inputPortNames() const
 QStringList BlockItem::outputPortNames() const
 {
     // Sort output ports by the receiving block's Y-center to minimize crossings.
+    // Include bus-rail wires as well so every fan-out branch of an output port
+    // (such as ALU `port_out`) exits from ONE single port on the right edge.
     struct Entry {
         QString name;
         double  peerY;
+        bool    hasPrimary;
     };
     QList<Entry> entries;
     for (const WireItem* wire : wires_) {
-        if (!wire->isVisible() || wire->isBusRail() || wire->sourceBlock() != this) {
+        if (!wire->isVisible() || wire->sourceBlock() != this) {
             continue;
         }
         const QString name = portNameFor(wire, true);
         const double peerY = wire->targetBlock() != nullptr
                                  ? wire->targetBlock()->sceneBoundingRect().center().y()
                                  : 0.0;
+        const bool isPrimary = !wire->isBusRail();
         bool exists = false;
-        for (const Entry& e : entries) {
+        for (Entry& e : entries) {
             if (e.name == name) {
+                if (isPrimary && !e.hasPrimary) {
+                    e.peerY = peerY;
+                    e.hasPrimary = true;
+                }
                 exists = true;
                 break;
             }
         }
         if (!exists) {
-            entries.append({name, peerY});
+            entries.append({name, peerY, isPrimary});
         }
     }
     std::stable_sort(entries.begin(), entries.end(),
@@ -324,19 +480,26 @@ QPointF BlockItem::anchorFor(const WireItem* wire, bool wireLeavesHere) const
         // the left edge for wires arriving.
         local = wireLeavesHere ? QPointF(size_.width(), size_.height() / 2.0)
                                : QPointF(0.0, size_.height() / 2.0);
+    } else if (wireLeavesHere) {
+        // Outgoing wires always exit from their single named port on the right
+        // edge (even when a branch routes onto a top/bottom bus rail), so one
+        // output port never splits across multiple edges of the block.
+        const int row = std::max<qsizetype>(0, cachedOutputPorts_.indexOf(portNameFor(wire, true)));
+        const double y = portRowY(row);
+        local = QPointF(shapeEdgeX(block_.shape, bodyRect(), y, true), y);
     } else if (wire != nullptr && wire->isBusRail()) {
-        // 4-sided anchoring: Top Control Rail wires attach along the top edge,
-        // Bottom Feedback Rail wires attach along the bottom edge, sorted by
-        // peer X so vertical stems never cross.
+        // Incoming bus-rail wires attach cleanly along the top or bottom edge,
+        // sorted by driving block X so vertical stems never cross.
         const bool isTop = wire->isTopBusRail();
         QList<const WireItem*> edgeWires;
         for (const WireItem* w : wires_) {
-            if (w->isVisible() && w->isBusRail() && w->isTopBusRail() == isTop) {
+            if (w->isVisible() && w->targetBlock() == this && w->isBusRail() &&
+                w->isTopBusRail() == isTop) {
                 edgeWires.append(w);
             }
         }
-        auto peerX = [this](const WireItem* w) {
-            const BlockItem* peer = (w->sourceBlock() == this) ? w->targetBlock() : w->sourceBlock();
+        auto peerX = [](const WireItem* w) {
+            const BlockItem* peer = w->sourceBlock();
             return peer != nullptr ? peer->sceneBoundingRect().center().x() : 0.0;
         };
         std::stable_sort(edgeWires.begin(), edgeWires.end(),
@@ -349,10 +512,6 @@ QPointF BlockItem::anchorFor(const WireItem* wire, bool wireLeavesHere) const
                              ? (size_.width() * 0.5)
                              : (margin + usable * static_cast<double>(idx) / static_cast<double>(count - 1));
         local = QPointF(x, isTop ? 0.0 : size_.height());
-    } else if (wireLeavesHere) {
-        const int row = std::max<qsizetype>(0, cachedOutputPorts_.indexOf(portNameFor(wire, true)));
-        const double y = portRowY(row);
-        local = QPointF(shapeEdgeX(block_.shape, bodyRect(), y, true), y);
     } else {
         const int row = std::max<qsizetype>(0, cachedInputPorts_.indexOf(portNameFor(wire, false)));
         const double y = portRowY(row);
@@ -360,6 +519,33 @@ QPointF BlockItem::anchorFor(const WireItem* wire, bool wireLeavesHere) const
     }
     // mapToScene converts from this item's local coordinates to the scene.
     return mapToScene(local);
+}
+
+int BlockItem::outputPortIndex(const WireItem* wire) const
+{
+    if (isPin() || wire == nullptr) {
+        return 0;
+    }
+    const qsizetype idx = cachedOutputPorts_.indexOf(portNameFor(wire, true));
+    return idx >= 0 ? static_cast<int>(idx) : 0;
+}
+
+int BlockItem::activeOutputFanOut(const WireItem* wire) const
+{
+    if (wire == nullptr) {
+        return 0;
+    }
+    const QString port = isPin() ? QString() : portNameFor(wire, true);
+    int count = 0;
+    for (const WireItem* w : wires_) {
+        if (!w->isVisible() || w->isHiddenTunnel() || w->sourceBlock() != this) {
+            continue;
+        }
+        if (isPin() || portNameFor(w, true) == port) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 void BlockItem::setFlagged(bool flagged, const QString& message)
@@ -646,9 +832,10 @@ void BlockItem::paintModule(QPainter* painter)
     const QStringList& outputs = cachedOutputPorts_;
     for (int i = 0; i < outputs.size(); ++i) {
         const double y = portRowY(i);
-        drawDot(QPointF(body.right(), y));
+        const double edgeX = shapeEdgeX(block_.shape, body, y, true);
+        drawDot(QPointF(edgeX, y));
         painter->setPen(colors::textMuted());
-        painter->drawText(QRectF(body.right() - 10 - labelWidth, y - kPortRowHeight / 2, labelWidth,
+        painter->drawText(QRectF(edgeX - 10 - labelWidth, y - kPortRowHeight / 2, labelWidth,
                                  kPortRowHeight),
                           Qt::AlignVCenter | Qt::AlignRight,
                           portMetrics.elidedText(outputs[i], Qt::ElideRight, labelWidth));
@@ -697,9 +884,14 @@ void BlockItem::paintPin(QPainter* painter)
     flag.quadTo(body.left(), body.top(), body.left() + 6, body.top());
     flag.closeSubpath();
 
-    // Glow for selection or a mismatch finding.
-    if (flagged_ || selected) {
-        QPen glow(flagged_ ? colors::errorSoft() : colors::accentSoft(), 6.0);
+    const BitLevel bitLvl =
+        liveBitLevel(block_.width, !liveValue_.isEmpty(), liveState_, liveValue_, block_.enumType);
+
+    // Glow for selection, mismatch finding, or a lit-up 1-bit high pin.
+    if (flagged_ || selected || bitLvl == BitLevel::High) {
+        QColor glowColor = flagged_ ? colors::errorSoft()
+                                    : (selected ? colors::accentSoft() : colors::bitHighGlow());
+        QPen glow(glowColor, 6.0);
         glow.setJoinStyle(Qt::RoundJoin);
         painter->setPen(glow);
         painter->setBrush(Qt::NoBrush);
@@ -714,6 +906,11 @@ void BlockItem::paintPin(QPainter* painter)
     } else if (selected) {
         edge = colors::accent();
         edgeWidth = 1.8;
+    } else if (bitLvl == BitLevel::High) {
+        edge = colors::bitHigh();
+        edgeWidth = 2.0;
+    } else if (bitLvl == BitLevel::Low) {
+        edge = colors::bitLow();
     } else if (hovered_) {
         edge = edge.lighter(130);
     }
@@ -750,17 +947,27 @@ void BlockItem::paintPin(QPainter* painter)
 
     // Live value pill under the pin while a waveform is loaded.
     if (!liveValue_.isEmpty()) {
-        const QFont valueFont = monospaceFont(8.5);
+        QFont valueFont = monospaceFont(8.5);
+        if (bitLvl == BitLevel::High) {
+            valueFont.setBold(true);
+        }
         const QFontMetricsF metrics(valueFont);
         const QString text = metrics.elidedText(liveValue_, Qt::ElideMiddle, body.width() - 16);
         const double pillWidth = metrics.horizontalAdvance(text) + 16;
         const QRectF pill(body.left() + 4, body.bottom() + kPinPillGap, pillWidth, kPillHeight);
 
-        painter->setPen(QPen(colors::pillBorder(), 1.0));
+        const QColor pillBorder =
+            bitLvl == BitLevel::High ? colors::bitHigh() : colors::pillBorder();
+        const QColor valColor = bitLvl == BitLevel::High
+                                    ? colors::bitHigh()
+                                    : (bitLvl == BitLevel::Low ? colors::bitLowText()
+                                                               : colorForLiveState(liveState_));
+
+        painter->setPen(QPen(pillBorder, bitLvl == BitLevel::High ? 1.3 : 1.0));
         painter->setBrush(colors::pillFill());
         painter->drawRoundedRect(pill, kPillHeight / 2, kPillHeight / 2);
         painter->setFont(valueFont);
-        painter->setPen(colorForLiveState(liveState_));
+        painter->setPen(valColor);
         painter->drawText(pill, Qt::AlignCenter, text);
     }
 }
@@ -814,7 +1021,7 @@ void BlockItem::hoverLeaveEvent(QGraphicsSceneHoverEvent* event)
     QGraphicsObject::hoverLeaveEvent(event);
 }
 
-void BlockItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event)
+void BlockItem::activate()
 {
     // FSM blocks open their state diagram editor; regular submodule blocks drill
     // into (or offer to generate) their nested diagram; inline process blocks
@@ -826,11 +1033,22 @@ void BlockItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event)
     } else {
         Q_EMIT openSourceRequested(id());
     }
+}
+
+void BlockItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event)
+{
+    activate();
     event->accept();
 }
 
 void BlockItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
 {
+    if (auto* diagScene = qobject_cast<DiagramScene*>(scene());
+        diagScene != nullptr && diagScene->isReadOnly()) {
+        event->accept();
+        return;
+    }
+
     // Select the block under the mouse so the Inspector shows what the
     // menu acts on.
     if (!isSelected()) {
@@ -915,37 +1133,92 @@ void WireItem::updatePath()
     QVector<QPointF> points;
     const size_t srcHash = std::hash<std::string>{}(wire_.sourceBlockId);
     const size_t wireHash = std::hash<std::string>{}(wire_.id);
+    const int portIdx = source_->outputPortIndex(this);
+    const double laneOffset = static_cast<double>(wireHash % 5) * 10.0;
+    const QVector<QRectF> obs = wireObstacles(scene(), source_, target_);
+
+    // Every branch leaving the same (sourceBlock, sourcePort) shares one single
+    // horizontal stem out to fanOutX and splits cleanly from that junction.
+    const double fanOutX = std::round(start.x() + stub + static_cast<double>(portIdx % 4) * 10.0);
+    fanOutPt_ = QPointF(fanOutX, start.y());
+    hasFanOutPt_ = true;
 
     if (busRail_) {
-        // Long-range (multi-column) or backward feedback wire: start and end
-        // sit on the top/bottom edges of their blocks, so the wire goes
-        // straight up/down to the shared perimeter bus rail, horizontally along
-        // railY_, and straight into the target's top/bottom edge.
-        points = {start,
-                  QPointF(start.x(), railY_),
-                  QPointF(end.x(), railY_),
-                  end};
+        // Long-range or backward bus-rail wire: exits horizontally from its
+        // right-edge output port, turns vertically to the shared perimeter rail,
+        // travels horizontally along railY_, and enters the target's top/bottom edge.
+        double exitX = fanOutX;
+        if (vSegHits(exitX, start.y(), railY_, obs)) {
+            exitX = findClearVerticalX(start.y(), railY_, fanOutX, obs, laneOffset,
+                                       start.x() + 12.0, std::max(start.x() + 300.0, end.x() + 120.0));
+            fanOutPt_ = QPointF(exitX, start.y());
+        }
+        points = {start, QPointF(exitX, start.y()), QPointF(exitX, railY_)};
+        if (vSegHits(end.x(), railY_, end.y(), obs)) {
+            const QRectF tRect = target_->sceneBoundingRect();
+            const double approachY =
+                topBusRail_ ? (tRect.top() - 16.0 - laneOffset * 0.5)
+                            : (tRect.bottom() + 16.0 + laneOffset * 0.5);
+            const double dropX = findClearVerticalX(
+                railY_, approachY, end.x(), obs, laneOffset,
+                tRect.left() - 260.0, tRect.right() + 260.0);
+            points << QPointF(dropX, railY_) << QPointF(dropX, approachY)
+                   << QPointF(end.x(), approachY) << end;
+        } else {
+            points << QPointF(end.x(), railY_) << end;
+        }
     } else if (end.x() - start.x() >= 2 * stub) {
-        // Primary adjacent-column datapath wire: all wires fanning out from the
-        // same source block share ONE clean vertical trunk X coordinate, just
-        // like textbook CPU schematics, instead of staggered parallel ladders.
-        const double span = end.x() - start.x();
-        const double trunkX = start.x() + stub + 24.0 + static_cast<double>(srcHash % 5) * 18.0;
-        const double midX = std::round(std::clamp(trunkX, start.x() + stub, end.x() - stub));
-        (void)span;
-        points = {start, QPointF(midX, start.y()), QPointF(midX, end.y()), end};
+        // Primary forward datapath wire: try a direct Z-route first; if any leg
+        // crosses an intermediate module, detour cleanly through a clear corridor.
+        const double trunkX =
+            std::max(fanOutX, start.x() + stub + 24.0 + static_cast<double>(srcHash % 5) * 18.0);
+        const double midX = findClearVerticalX(start.y(), end.y(), trunkX, obs, laneOffset,
+                                               start.x() + stub, end.x() - stub);
+        const bool directBlocked = hSegHits(start.x(), midX, start.y(), obs) ||
+                                   vSegHits(midX, start.y(), end.y(), obs) ||
+                                   hSegHits(midX, end.x(), end.y(), obs);
+        if (!directBlocked) {
+            if (midX < fanOutX) {
+                fanOutPt_ = QPointF(midX, start.y());
+            }
+            points = {start, QPointF(midX, start.y()), QPointF(midX, end.y()), end};
+        } else {
+            const double desiredExitX = std::min(fanOutX, end.x() - stub);
+            const double desiredEntryX = std::max(start.x() + stub, end.x() - stub - laneOffset * 0.4);
+            double clearY = findClearHorizontalY(desiredExitX, desiredEntryX,
+                                                 (start.y() + end.y()) * 0.5, obs, laneOffset);
+            const double exitX = findClearVerticalX(start.y(), clearY, desiredExitX, obs, 0.0,
+                                                    start.x() + 12.0, end.x() - 14.0);
+            const double entryX = findClearVerticalX(clearY, end.y(), desiredEntryX, obs, 0.0,
+                                                     start.x() + 14.0, end.x() - 12.0);
+            clearY = findClearHorizontalY(exitX, entryX, clearY, obs, laneOffset);
+            fanOutPt_ = QPointF(exitX, start.y());
+            points = {start,
+                      QPointF(exitX, start.y()),
+                      QPointF(exitX, clearY),
+                      QPointF(entryX, clearY),
+                      QPointF(entryX, end.y()),
+                      end};
+        }
     } else {
-        // Same-column or short backward route: neat loop around the pair.
-        const double below = std::max(source_->sceneBoundingRect().bottom(),
-                                      target_->sceneBoundingRect().bottom()) +
-                             22.0 + static_cast<double>(wireHash % 5) * 12.0;
-        const double outStub = stub + static_cast<double>(srcHash % 4) * 10.0;
+        // Same-column or short backward route: exits along the same port stem
+        // to fanOutX, then loops cleanly around any obstacles underneath.
+        const double rawBelow = std::max(source_->sceneBoundingRect().bottom(),
+                                         target_->sceneBoundingRect().bottom()) +
+                                22.0 + static_cast<double>(wireHash % 5) * 12.0;
         const double inStub = stub + static_cast<double>(wireHash % 4) * 10.0;
+        const double rawEntryX = end.x() - inStub;
+        const double below = findClearHorizontalY(fanOutX, rawEntryX, rawBelow, obs, laneOffset);
+        const double exitX = findClearVerticalX(start.y(), below, fanOutX, obs, 0.0,
+                                                start.x() + 12.0, start.x() + 260.0);
+        const double entryX = findClearVerticalX(below, end.y(), rawEntryX, obs, 0.0,
+                                                 end.x() - 260.0, end.x() - 12.0);
+        fanOutPt_ = QPointF(exitX, start.y());
         points = {start,
-                  QPointF(start.x() + outStub, start.y()),
-                  QPointF(start.x() + outStub, below),
-                  QPointF(end.x() - inStub, below),
-                  QPointF(end.x() - inStub, end.y()),
+                  QPointF(exitX, start.y()),
+                  QPointF(exitX, below),
+                  QPointF(entryX, below),
+                  QPointF(entryX, end.y()),
                   end};
     }
 
@@ -1187,6 +1460,35 @@ void WireItem::updateLabelGeometry()
         return;
     }
 
+    // Pick a sample along the route where the label pill does not cover any block.
+    auto placePillClear = [&](double w, double h) -> QRectF {
+        QVector<QRectF> allBlocks;
+        if (auto* diagScene = qobject_cast<DiagramScene*>(scene())) {
+            for (const BlockItem* blk : diagScene->blockItems()) {
+                if (blk != nullptr) {
+                    allBlocks.append(blk->sceneBoundingRect().adjusted(-4.0, -4.0, 4.0, 4.0));
+                }
+            }
+        }
+        constexpr double samples[] = {0.50, 0.42, 0.58, 0.34, 0.66, 0.25, 0.75, 0.18, 0.82};
+        for (double t : samples) {
+            const QPointF pt = path().pointAtPercent(t);
+            const QRectF cand(pt.x() - w / 2.0, pt.y() - h / 2.0, w, h);
+            bool overlaps = false;
+            for (const QRectF& b : allBlocks) {
+                if (cand.intersects(b)) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (!overlaps) {
+                return cand;
+            }
+        }
+        const QPointF mid = path().pointAtPercent(0.5);
+        return QRectF(mid.x() - w / 2.0, mid.y() - h / 2.0, w, h);
+    };
+
     // In collapsed mode, unpinned submodule-to-submodule wires stay visually
     // quiet until selected, hovered, spotlighted, flagged, or pinned/extracted:
     //   - Background bus/feedback rail or single-signal wire: no pill at all.
@@ -1204,8 +1506,7 @@ void WireItem::updateLabelGeometry()
                                   : QString::number(groupMembers_.size());
         const double width = std::max(18.0, metrics.horizontalAdvance(badge) + 10.0);
         const double height = metrics.height() + 4.0;
-        const QPointF mid = path().pointAtPercent(0.5);
-        labelRect_ = QRectF(mid.x() - width / 2.0, mid.y() - height / 2.0, width, height);
+        labelRect_ = placePillClear(width, height);
         return;
     }
 
@@ -1216,9 +1517,7 @@ void WireItem::updateLabelGeometry()
     const double width = textWidth + 2 * kLabelPadX;
     const double height = metrics.height() + 6.0;
 
-    // Center the pill on the point halfway along the route.
-    const QPointF mid = path().pointAtPercent(0.5);
-    labelRect_ = QRectF(mid.x() - width / 2.0, mid.y() - height / 2.0, width, height);
+    labelRect_ = placePillClear(width, height);
 }
 
 void WireItem::updateToolTip()
@@ -1302,14 +1601,26 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     const bool highlighted = selected || hovered_ || spotlighted_ || wire_.pinned;
     const bool quietBus = busRail_ && !highlighted && !flagged_;
     const QPainterPath route = path();
+    const BitLevel bitLvl =
+        (!isInterface && !isGrouped())
+            ? liveBitLevel(wire_.width, liveActive_, liveState_, liveValue_, wire_.enumType)
+            : BitLevel::None;
+    const bool unknown1Bit =
+        (!isInterface && !isGrouped() && wire_.width == 1 && liveActive_ && liveState_ == LiveState::HasXZ);
 
-    // Calm schematic color hierarchy:
-    //   - Primary datapath wire at rest: refined muted slate-grey.
-    //   - Background bus/control/feedback rail at rest: subtle dashed steel-teal.
-    //   - Selected, hovered, spotlighted, or pinned wire: crisp bright cyan.
+    // Calm schematic color hierarchy, plus lit-up / unlit visual states for 1-bit live signals:
+    //   - 1-bit signal == 1: vibrant lit-up emerald green with a soft glow.
+    //   - 1-bit signal == 0: dimmed unlit slate (unless selected/hovered).
+    //   - 1-bit signal == X/Z: amber warning tone.
     QColor stroke = isInterface ? colors::interfaceWire() : colors::signalWire();
     if (flagged_) {
         stroke = colors::error();
+    } else if (bitLvl == BitLevel::High) {
+        stroke = colors::bitHigh();
+    } else if (unknown1Bit && !selected && !hovered_) {
+        stroke = colors::valueUnknown();
+    } else if (bitLvl == BitLevel::Low && !selected && !hovered_) {
+        stroke = colors::bitLow();
     } else if (highlighted) {
         stroke = colors::accent();
     } else if (quietBus) {
@@ -1325,10 +1636,13 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
 
     painter->setBrush(Qt::NoBrush);
 
-    // 1. Soft halo when selected or flagged.
+    // 1. Soft halo when selected, flagged, or a 1-bit signal is lit up high (1).
     if (selected || flagged_) {
         painter->setPen(makePen(flagged_ ? colors::errorSoft() : colors::accentSoft(),
                                 isInterface ? 11.0 : 8.0));
+        painter->drawPath(route);
+    } else if (bitLvl == BitLevel::High) {
+        painter->setPen(makePen(colors::bitHighGlow(), 6.5));
         painter->drawPath(route);
     }
 
@@ -1340,26 +1654,37 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         painter->setPen(makePen(colors::interfaceCore(), 1.8));
         painter->drawPath(route);
     } else if (busRail_) {
-        painter->setPen(makePen(stroke, highlighted ? 1.8 : 1.1, Qt::DashLine));
+        const double w = (bitLvl == BitLevel::High) ? 2.1 : (highlighted ? 1.8 : 1.1);
+        painter->setPen(makePen(stroke, w, Qt::DashLine));
         painter->drawPath(route);
     } else if (isGrouped()) {
         painter->setPen(makePen(stroke, highlighted ? 2.4 : 1.9));
         painter->drawPath(route);
     } else {
-        painter->setPen(makePen(stroke, highlighted ? 2.1 : 1.5));
+        const double w = (bitLvl == BitLevel::High)
+                             ? 2.3
+                             : (bitLvl == BitLevel::Low && !selected && !hovered_ ? 1.3
+                                                                                  : (highlighted ? 2.1 : 1.5));
+        painter->setPen(makePen(stroke, w));
         painter->drawPath(route);
     }
 
     // 2b. T-junction dots where shared-trunk bus wires tap into their common
-    //     horizontal perimeter rail.
-    if (busRail_ && sharedTrunk_ && source_ != nullptr && target_ != nullptr) {
-        const QPointF startPt = route.pointAtPercent(0.0);
-        const QPointF endPt = route.currentPosition();
+    //     horizontal perimeter rail, plus a single fan-out junction dot outside
+    //     any output port driving multiple visible branches.
+    if (source_ != nullptr && target_ != nullptr) {
+        const double dotR = highlighted ? 3.2 : 2.3;
         painter->setPen(Qt::NoPen);
         painter->setBrush(stroke);
-        const double dotR = highlighted ? 3.2 : 2.3;
-        painter->drawEllipse(QPointF(startPt.x(), railY_), dotR, dotR);
-        painter->drawEllipse(QPointF(endPt.x(), railY_), dotR, dotR);
+        if (busRail_ && sharedTrunk_) {
+            const double stemX = hasFanOutPt_ ? fanOutPt_.x() : route.pointAtPercent(0.0).x();
+            const QPointF endPt = route.currentPosition();
+            painter->drawEllipse(QPointF(stemX, railY_), dotR, dotR);
+            painter->drawEllipse(QPointF(endPt.x(), railY_), dotR, dotR);
+        }
+        if (hasFanOutPt_ && source_->activeOutputFanOut(this) > 1) {
+            painter->drawEllipse(fanOutPt_, dotR, dotR);
+        }
     }
 
     // 3. Directional arrowhead at the target (and at the source when a
@@ -1413,8 +1738,11 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
             const QFontMetricsF metrics(font);
             const LabelParts parts = labelPartsFor(*this);
 
-            painter->setPen(QPen(flagged_ ? colors::error() : (selected ? colors::accent() : colors::pillBorder()),
-                                 1.0));
+            const QColor pillBorder =
+                flagged_ ? colors::error()
+                         : (selected ? colors::accent()
+                                     : (bitLvl == BitLevel::High ? colors::bitHigh() : colors::pillBorder()));
+            painter->setPen(QPen(pillBorder, bitLvl == BitLevel::High ? 1.3 : 1.0));
             painter->setBrush(colors::pillFill());
             painter->drawRoundedRect(labelRect_, labelRect_.height() / 2, labelRect_.height() / 2);
 
@@ -1436,7 +1764,14 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
                                   metrics.elidedText(parts.name, Qt::ElideRight, nameWidth));
                 const QRectF valueArea(textArea.left() + nameWidth, textArea.top(),
                                        textArea.width() - nameWidth, textArea.height());
-                painter->setPen(colorForLiveState(liveState_));
+                QFont valFont = font;
+                if (bitLvl == BitLevel::High) valFont.setBold(true);
+                painter->setFont(valFont);
+                const QColor valColor = bitLvl == BitLevel::High
+                                            ? colors::bitHigh()
+                                            : (bitLvl == BitLevel::Low ? colors::bitLowText()
+                                                                       : colorForLiveState(liveState_));
+                painter->setPen(valColor);
                 painter->drawText(valueArea, Qt::AlignVCenter | Qt::AlignLeft,
                                   metrics.elidedText(parts.value, Qt::ElideRight, valueArea.width()));
             }
