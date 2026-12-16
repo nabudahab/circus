@@ -1,0 +1,591 @@
+// =============================================================================
+// test_core.cpp - End-to-end automated tests for all 6 Circus core requirements
+// =============================================================================
+// Runs real `slang` and real `verilator` on temporary fixtures as well as the
+// repository's own `examples/pipe` design to verify:
+//   1. Diagram -> SystemVerilog RTL + interface + enum pkg + testbench generation
+//   2. Existing RTL -> Diagram import (with slang AST + auto-layout + source lines)
+//   3. Verilator simulation -> VCD parsing -> cycle-by-cycle signal lookup
+//   4. IDE detection and CLI command building (VS Code, Zed, Cursor, System),
+//      and detecting an editor that is already running on another display
+//   5. Diagram-vs-RTL mismatch checking (clean pass + deliberate mismatch cases)
+//   6. Enum decoding ("ADD", "SUB", ...) + Hex/Binary/Unsigned/Signed formatting
+//      for arbitrary bit widths (including >64-bit) and 4-state x/z values
+// =============================================================================
+
+#include "core/DiagramIO.hpp"
+#include "core/IdeLauncher.hpp"
+#include "core/Json.hpp"
+#include "core/MismatchChecker.hpp"
+#include "core/RtlGenerator.hpp"
+#include "core/SlangFrontend.hpp"
+#include "core/Types.hpp"
+#include "core/ValueFormatter.hpp"
+#include "core/VcdWaveform.hpp"
+#include "core/VerilatorSim.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+#ifdef __linux__
+  #include <csignal>
+  #include <sys/wait.h>
+  #include <unistd.h>
+#endif
+
+namespace fs = std::filesystem;
+using namespace circus;
+
+namespace {
+
+int gTestsPassed = 0;
+
+void check(bool condition, const std::string& message) {
+    if (!condition) {
+        std::cerr << "FAIL: " << message << "\n";
+        std::exit(1);
+    }
+}
+
+void pass(const std::string& name) {
+    ++gTestsPassed;
+    std::cout << "[PASS] " << name << "\n";
+}
+
+// Helper to write a text file into a temporary test directory.
+void writeTextFile(const fs::path& path, const std::string& content) {
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path);
+    check(out.good(), "failed to open file for write: " + path.string());
+    out << content;
+}
+
+// -----------------------------------------------------------------------------
+// Test 1: JSON parser/serializer & DiagramIO round-trip
+// -----------------------------------------------------------------------------
+void testJsonAndDiagramIO(const fs::path& tmpRoot) {
+    Diagram d;
+    d.topModule = "alu_top";
+    d.clockName = "clk";
+    d.resetName = "rst_n";
+    d.resetActiveLow = true;
+
+    EnumDef opEnum;
+    opEnum.name = "alu_op_t";
+    opEnum.width = 2;
+    opEnum.values = {{0, "ADD"}, {1, "SUB"}, {2, "AND"}, {3, "XOR"}};
+    d.enums.push_back(opEnum);
+
+    InterfaceDef stream;
+    stream.name = "stream";
+    stream.signals = {
+        {"valid", PortDir::Output, 1, ""},
+        {"ready", PortDir::Input,  1, ""},
+        {"data",  PortDir::Output, 8, ""},
+    };
+    d.interfaces.push_back(stream);
+
+    DiagramBlock pinOp;
+    pinOp.id = "p_op";
+    pinOp.kind = BlockKind::InputPin;
+    pinOp.instanceName = "alu_op";
+    pinOp.width = 2;
+    pinOp.enumType = "alu_op_t";
+    d.blocks.push_back(pinOp);
+
+    DiagramBlock modAlu;
+    modAlu.id = "b_alu";
+    modAlu.kind = BlockKind::Module;
+    modAlu.moduleName = "alu";
+    modAlu.instanceName = "u_alu";
+    modAlu.description = "2-bit opcode ALU";
+    d.blocks.push_back(modAlu);
+
+    DiagramWire w;
+    w.id = "w_op";
+    w.sourceBlockId = "p_op";
+    w.targetBlockId = "b_alu";
+    w.targetPort = "op";
+    w.kind = WireKind::Signal;
+    w.signalName = "alu_op";
+    w.width = 2;
+    w.enumType = "alu_op_t";
+    w.displayFormat = ValueFormat::Enum;
+    d.wires.push_back(w);
+
+    autoLayoutDiagram(d);
+
+    const fs::path file = tmpRoot / "roundtrip.circus.json";
+    std::string err;
+    check(saveDiagramToFile(d, file.string(), &err), "saveDiagramToFile: " + err);
+
+    Diagram loaded;
+    check(loadDiagramFromFile(file.string(), loaded, &err), "loadDiagramFromFile: " + err);
+    check(loaded.topModule == "alu_top", "roundtrip topModule mismatch");
+    check(loaded.blocks.size() == 2, "roundtrip blocks count");
+    check(loaded.wires.size() == 1, "roundtrip wires count");
+    check(loaded.wires[0].enumType == "alu_op_t", "roundtrip enumType");
+    check(loaded.wires[0].displayFormat == ValueFormat::Enum, "roundtrip displayFormat");
+    check(loaded.enums.size() == 1 && loaded.enums[0].lookup(1) == "SUB", "roundtrip enum lookup");
+    check(loaded.interfaces.size() == 1 && loaded.interfaces[0].signals.size() == 3, "roundtrip interface");
+
+    pass("JSON + DiagramIO round-trip & auto-layout");
+}
+
+// -----------------------------------------------------------------------------
+// Test 2: ValueFormatter (Enums, Hex, Binary, Unsigned/Signed Dec, >64-bit, X/Z)
+// -----------------------------------------------------------------------------
+void testValueFormatter() {
+    EnumDef opEnum;
+    opEnum.name = "alu_op_t";
+    opEnum.width = 4;
+    opEnum.values = {{0, "ADD"}, {1, "SUB"}, {2, "AND"}, {3, "XOR"}};
+
+    // Enum decoding in Auto and Enum modes
+    check(formatSignalValue("0000", 4, ValueFormat::Auto, &opEnum) == "ADD", "enum Auto ADD");
+    check(formatSignalValue("0001", 4, ValueFormat::Enum, &opEnum) == "SUB", "enum explicit SUB");
+    check(formatSignalValue("0011", 4, ValueFormat::Auto, &opEnum) == "XOR", "enum Auto XOR");
+
+    // Same signal viewed in Hex, Binary, Unsigned, Signed
+    check(formatSignalValue("1111", 4, ValueFormat::Hex, &opEnum) == "0xF", "4-bit hex");
+    check(formatSignalValue("1010", 4, ValueFormat::Binary, &opEnum) == "4'b1010", "4-bit binary");
+    check(formatSignalValue("1111", 4, ValueFormat::UnsignedDecimal) == "15", "4-bit unsigned dec");
+    check(formatSignalValue("1111", 4, ValueFormat::SignedDecimal) == "-1", "4-bit signed dec");
+    check(formatSignalValue("1000", 4, ValueFormat::SignedDecimal) == "-8", "4-bit signed min");
+
+    // 4-state x / z handling
+    check(formatSignalValue("01x0", 4, ValueFormat::Binary) == "4'b01x0", "binary preserves x");
+    check(formatSignalValue("xxxx", 4, ValueFormat::Hex).find('X') != std::string::npos, "hex preserves X");
+
+    // Arbitrary width (> 64 bits): 72-bit value = 1 << 68 -> 0x100000000000000000
+    std::string bits72 = "0001" + std::string(68, '0');
+    check(formatSignalValue(bits72, 72, ValueFormat::Hex) == "0x100000000000000000", "72-bit hex");
+    check(formatSignalValue(bits72, 72, ValueFormat::UnsignedDecimal) == "295147905179352825856",
+          "72-bit unsigned decimal");
+
+    // SV literal parsing used by SlangFrontend
+    check(parseSvLiteral("4'b0101") == 5, "parseSvLiteral binary");
+    check(parseSvLiteral("8'hA5") == 0xA5, "parseSvLiteral hex");
+    check(parseSvLiteral("32'sd12") == 12, "parseSvLiteral signed decimal");
+
+    pass("ValueFormatter (Enums, Hex, Binary, Dec, Signed, >64-bit, X/Z)");
+}
+
+// -----------------------------------------------------------------------------
+// Test 3: Requirement #1 (Generate SystemVerilog RTL + TB from Diagram)
+//         + elaborate generated RTL with slang + simulate with Verilator!
+// -----------------------------------------------------------------------------
+void testGenerateRtlAndSimulate(const fs::path& tmpRoot) {
+    Diagram d;
+    d.topModule = "mini_pipe";
+    d.clockName = "clk";
+    d.resetName = "rst_n";
+    d.resetActiveLow = true;
+
+    InterfaceDef stream;
+    stream.name = "byte_stream";
+    stream.clock = "clk";
+    stream.reset = "rst_n";
+    stream.signals = {
+        {"valid", PortDir::Output, 1, ""},
+        {"ready", PortDir::Input,  1, ""},
+        {"data",  PortDir::Output, 8, ""},
+    };
+    d.interfaces.push_back(stream);
+
+    d.blocks.push_back({"b_src", BlockKind::Module, "src_mod", "u_src", 1, "", "", 100, 100, 180, 90, {}});
+    d.blocks.push_back({"b_dst", BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 400, 100, 180, 90, {}});
+    d.blocks.push_back({"p_out", BlockKind::OutputPin, "", "result", 8, "", "", 700, 120, 120, 40, {}});
+
+    DiagramWire wIf;
+    wIf.id = "w_stream";
+    wIf.sourceBlockId = "b_src";
+    wIf.targetBlockId = "b_dst";
+    wIf.sourcePort = "out_if";
+    wIf.targetPort = "in_if";
+    wIf.kind = WireKind::Interface;
+    wIf.signalName = "u_byte_stream";
+    wIf.interfaceName = "byte_stream";
+    d.wires.push_back(wIf);
+
+    DiagramWire wOut;
+    wOut.id = "w_res";
+    wOut.sourceBlockId = "b_dst";
+    wOut.targetBlockId = "p_out";
+    wOut.sourcePort = "result";
+    wOut.kind = WireKind::Signal;
+    wOut.signalName = "result";
+    wOut.width = 8;
+    d.wires.push_back(wOut);
+
+    const fs::path outDir = tmpRoot / "gen_rtl";
+    GenerateOptions genOpts;
+    genOpts.outputDir = outDir.string();
+    genOpts.generateTestbench = true;
+    genOpts.overwriteExisting = false;
+
+    auto gen = generateRtlFromDiagram(d, genOpts);
+    check(gen.ok, "generateRtlFromDiagram failed: " + gen.error);
+    check(gen.writtenFiles.size() >= 5, "expected interface + 2 modules + top + tb files");
+
+    // Re-running with overwriteExisting=false must preserve all existing files.
+    auto gen2 = generateRtlFromDiagram(d, genOpts);
+    check(gen2.ok, "second generate call failed");
+    check(gen2.writtenFiles.empty(), "overwriteExisting=false should not overwrite files");
+    check(gen2.skippedFiles.size() == gen.writtenFiles.size(), "all files should be skipped");
+
+    // Verify slang can elaborate the generated design cleanly.
+    std::vector<std::string> rtlOnly;
+    for (const auto& f : gen.writtenFiles) {
+        if (fs::path(f).filename().string().rfind("tb_", 0) != 0) {
+            rtlOnly.push_back(f);
+        }
+    }
+    ElaborateOptions elabOpts;
+    elabOpts.topModule = "mini_pipe";
+    elabOpts.sourceFiles = rtlOnly;
+    auto elab = elaborateRtlWithSlang(elabOpts);
+    check(elab.ok, "slang failed on generated RTL: " + elab.diagnostics);
+
+    // Generated RTL must match the originating diagram with zero mismatches!
+    auto findings = checkDiagramAgainstRtl(d, elab.design);
+    if (!findings.empty()) {
+        for (const auto& f : findings) {
+            std::cerr << "  unexpected finding [" << f.code << "]: " << f.message << "\n";
+        }
+    }
+    check(findings.empty(), "generated RTL should have 0 mismatches against its own diagram");
+
+    // Verify Verilator compiles and simulates the generated testbench and dumps VCD.
+    SimOptions simOpts;
+    simOpts.topTestbench = "tb_mini_pipe";
+    simOpts.sourceFiles = gen.writtenFiles;
+    simOpts.workDir = (tmpRoot / "gen_sim").string();
+    auto sim = runVerilatorSimulation(simOpts);
+    check(sim.ok, "Verilator simulation of generated TB failed:\n" + sim.outputLog);
+    check(!sim.vcdPath.empty() && fs::exists(sim.vcdPath), "expected generated VCD file");
+
+    pass("Req #1: Diagram -> SV RTL & TB generation (elaborates with slang + runs in Verilator)");
+}
+
+// -----------------------------------------------------------------------------
+// Test 4: Requirement #2 (Existing RTL -> Diagram) + Requirement #5 (Mismatch Checker)
+//         tested against the repository's real `examples/pipe` design!
+// -----------------------------------------------------------------------------
+void testImportPipeAndMismatchChecker() {
+    const fs::path pipeRtl = fs::path(CIRCUS_REPO_ROOT) / "examples/pipe/rtl";
+    if (!fs::exists(pipeRtl)) {
+        std::cout << "[SKIP] examples/pipe not found at " << pipeRtl << "\n";
+        return;
+    }
+
+    ElaborateOptions opts;
+    opts.topModule = "pipe";
+    opts.sourceFiles = {
+        (pipeRtl / "stream.sv").string(),
+        (pipeRtl / "producer.sv").string(),
+        (pipeRtl / "filter.sv").string(),
+        (pipeRtl / "consumer.sv").string(),
+        (pipeRtl / "pipe.sv").string(),
+    };
+
+    auto elab = elaborateRtlWithSlang(opts);
+    check(elab.ok, "slang failed on examples/pipe: " + elab.diagnostics);
+
+    Diagram imported = diagramFromRtl(elab.design, "pipe");
+    check(imported.topModule == "pipe", "imported topModule == pipe");
+    check(imported.blocks.size() == 4, "pipe should have 3 modules + 1 output pin (total)");
+    check(imported.wires.size() == 3, "pipe should have 2 interface wires + 1 output wire");
+
+    // Check that every Module block has a valid source file+line for IDE jump (Req #4).
+    for (const auto& b : imported.blocks) {
+        if (b.kind == BlockKind::Module) {
+            check(b.source.isValid(), "module " + b.instanceName + " missing source file:line");
+        }
+    }
+
+    // Clean check: imported diagram vs its RTL must produce 0 findings.
+    auto cleanFindings = checkDiagramAgainstRtl(imported, elab.design);
+    if (!cleanFindings.empty()) {
+        for (const auto& f : cleanFindings) {
+            std::cerr << "  unexpected pipe finding [" << f.code << "]: " << f.message << "\n";
+        }
+    }
+    check(cleanFindings.empty(), "imported pipe diagram should match RTL cleanly");
+
+    // Deliberately break the diagram: remove one wire, add an extra bogus module,
+    // and corrupt a pin's bit width -> MismatchChecker MUST catch all three!
+    Diagram broken = imported;
+    broken.wires.pop_back();
+    broken.blocks.push_back({"b_ghost", BlockKind::Module, "ghost", "u_ghost", 1, "", "", 0, 0, 180, 90, {}});
+    for (auto& b : broken.blocks) {
+        if (b.kind == BlockKind::OutputPin && b.instanceName == "total") {
+            b.width = 8; // RTL has 16 bits!
+        }
+    }
+
+    auto brokenFindings = checkDiagramAgainstRtl(broken, elab.design);
+    bool sawMissingInstance = false;
+    bool sawExtraConn = false;
+    bool sawWidthMismatch = false;
+    for (const auto& f : brokenFindings) {
+        if (f.code == "missing-instance") sawMissingInstance = true;
+        if (f.code == "extra-connection") sawExtraConn = true;
+        if (f.code == "width-mismatch")   sawWidthMismatch = true;
+    }
+    check(sawMissingInstance, "checker must detect missing-instance (u_ghost)");
+    check(sawExtraConn,       "checker must detect extra-connection (deleted wire)");
+    check(sawWidthMismatch,   "checker must detect width-mismatch (total 8 vs 16)");
+
+    pass("Req #2 & #5: Import examples/pipe from RTL + MismatchChecker catches all injected bugs");
+}
+
+// -----------------------------------------------------------------------------
+// Test 5: Requirement #3 & #6 (Real Verilator ALU Enum simulation -> cycle-by-cycle
+//         waveform playback decoding ALU_OP as "ADD", "SUB", "AND", "XOR"!)
+// -----------------------------------------------------------------------------
+void testAluEnumCyclePlayback(const fs::path& tmpRoot) {
+    const fs::path dir = tmpRoot / "alu_enum";
+    const fs::path pkgFile = dir / "alu_pkg.sv";
+    const fs::path aluFile = dir / "alu.sv";
+    const fs::path topFile = dir / "alu_top.sv";
+    const fs::path tbFile  = dir / "tb_alu_top.sv";
+
+    writeTextFile(pkgFile, R"(
+package alu_pkg;
+  typedef enum logic [1:0] {
+    ADD = 2'd0,
+    SUB = 2'd1,
+    AND = 2'd2,
+    XOR = 2'd3
+  } alu_op_t;
+endpackage
+)");
+
+    writeTextFile(aluFile, R"(
+module alu (
+  input  logic clk,
+  input  alu_pkg::alu_op_t op,
+  input  logic [7:0] a,
+  input  logic [7:0] b,
+  output logic [7:0] y
+);
+  always_ff @(posedge clk) begin
+    case (op)
+      alu_pkg::ADD: y <= a + b;
+      alu_pkg::SUB: y <= a - b;
+      alu_pkg::AND: y <= a & b;
+      alu_pkg::XOR: y <= a ^ b;
+    endcase
+  end
+endmodule
+)");
+
+    writeTextFile(topFile, R"(
+module alu_top (
+  input  logic clk,
+  input  alu_pkg::alu_op_t alu_op,
+  input  logic [7:0] a,
+  input  logic [7:0] b,
+  output logic [7:0] y
+);
+  alu u_alu (.clk(clk), .op(alu_op), .a(a), .b(b), .y(y));
+endmodule
+)");
+
+    writeTextFile(tbFile, R"(
+`timescale 1ns/1ps
+module tb_alu_top;
+  logic clk = 1'b0;
+  always #5 clk = ~clk;
+
+  alu_pkg::alu_op_t alu_op = alu_pkg::ADD;
+  logic [7:0] a = 8'd10;
+  logic [7:0] b = 8'd3;
+  logic [7:0] y;
+
+  alu_top dut (.clk(clk), .alu_op(alu_op), .a(a), .b(b), .y(y));
+
+  initial begin
+    $dumpfile("tb_alu_top.vcd");
+    $dumpvars(0, tb_alu_top);
+    @(negedge clk); alu_op = alu_pkg::ADD;
+    @(negedge clk); alu_op = alu_pkg::SUB;
+    @(negedge clk); alu_op = alu_pkg::AND;
+    @(negedge clk); alu_op = alu_pkg::XOR;
+    @(negedge clk);
+    $finish;
+  end
+endmodule
+)");
+
+    // 1. Elaborate with slang and confirm enum values were extracted automatically.
+    ElaborateOptions elabOpts;
+    elabOpts.topModule = "alu_top";
+    elabOpts.sourceFiles = {pkgFile.string(), aluFile.string(), topFile.string()};
+    auto elab = elaborateRtlWithSlang(elabOpts);
+    check(elab.ok, "slang failed on alu_enum: " + elab.diagnostics);
+
+    const EnumDef* opEnum = elab.design.findEnum("alu_op_t");
+    check(opEnum != nullptr, "slang should extract alu_op_t EnumDef");
+    check(opEnum->lookup(0) == "ADD" && opEnum->lookup(1) == "SUB" &&
+          opEnum->lookup(2) == "AND" && opEnum->lookup(3) == "XOR",
+          "enum member names must match ADD/SUB/AND/XOR");
+
+    // 2. Run Verilator simulation and load VCD.
+    SimOptions simOpts;
+    simOpts.topTestbench = "tb_alu_top";
+    simOpts.sourceFiles = {pkgFile.string(), aluFile.string(), topFile.string(), tbFile.string()};
+    simOpts.workDir = (dir / "sim_build").string();
+    auto sim = runVerilatorSimulation(simOpts);
+    check(sim.ok, "Verilator failed on tb_alu_top:\n" + sim.outputLog);
+
+    VcdWaveform wave;
+    std::string err;
+    check(wave.loadFromFile(sim.vcdPath, &err), "VcdWaveform::loadFromFile failed: " + err);
+
+    auto cycles = wave.extractClockCycles("clk");
+    check(cycles.size() >= 4, "expected at least 4 rising clock edges");
+
+    // 3. Step through clock cycles and verify ALU_OP decodes to ADD, SUB, AND, XOR!
+    bool sawAdd = false, sawSub = false, sawAnd = false, sawXor = false;
+    for (uint64_t t : cycles) {
+        auto bits = wave.valueAtTime("alu_op", t);
+        check(bits.has_value(), "alu_op should have a value at every clock edge");
+        std::string label = formatSignalValue(*bits, 2, ValueFormat::Auto, opEnum);
+        if (label == "ADD") sawAdd = true;
+        if (label == "SUB") sawSub = true;
+        if (label == "AND") sawAnd = true;
+        if (label == "XOR") sawXor = true;
+    }
+    check(sawAdd && sawSub && sawAnd && sawXor,
+          "expected to observe ADD, SUB, AND, and XOR across clock cycles");
+
+    pass("Req #3 & #6: Verilator VCD cycle-by-cycle playback decodes ALU_OP as ADD/SUB/AND/XOR");
+}
+
+// -----------------------------------------------------------------------------
+// Test 6: Requirement #4 (IDE Launcher detection & CLI flag building)
+// -----------------------------------------------------------------------------
+void testIdeLauncher() {
+    auto ides = detectInstalledIdes();
+    check(!ides.empty(), "detectInstalledIdes should always include at least System Default");
+
+    IdeInfo vscode{"vscode", "VS Code", "code", true, "code"};
+    auto vsCmd = buildIdeCommand(vscode, "/tmp/alu.sv", 42);
+    check(vsCmd.size() == 3 && vsCmd[1] == "--goto" && vsCmd[2] == "/tmp/alu.sv:42",
+          "VS Code command should use --goto file:line");
+
+    IdeInfo zed{"zed", "Zed", "zed", true, "zed-editor"};
+    auto zedCmd = buildIdeCommand(zed, "/tmp/alu.sv", 42);
+    check(zedCmd.size() == 2 && zedCmd[1] == "/tmp/alu.sv:42",
+          "Zed command should pass file:line");
+
+    pass("Req #4: IDE Launcher detection & VS Code / Zed command formatting");
+}
+
+#ifdef __linux__
+// Starts a copy of `sleep` named `binary` with DISPLAY set to `display`, and
+// waits until the kernel lists it under its new name. Returns its pid.
+pid_t startFakeEditor(const fs::path& binary, const std::string& display) {
+    const pid_t pid = ::fork();
+    check(pid >= 0, "fork failed");
+    if (pid == 0) {
+        ::setenv("DISPLAY", display.c_str(), 1);
+        ::execl(binary.c_str(), binary.c_str(), "30", static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+    // Until exec finishes, /proc/<pid>/comm still shows this test's name.
+    const fs::path comm = fs::path("/proc") / std::to_string(pid) / "comm";
+    for (int attempt = 0; attempt < 200; ++attempt) {
+        std::ifstream in(comm);
+        std::string name;
+        std::getline(in, name);
+        if (name == binary.filename().string()) {
+            return pid;
+        }
+        ::usleep(10 * 1000);
+    }
+    check(false, "fake editor did not start: " + binary.string());
+    return pid;
+}
+
+void stopFakeEditor(pid_t pid) {
+    ::kill(pid, SIGKILL);
+    ::waitpid(pid, nullptr, 0);
+}
+#endif
+
+// -----------------------------------------------------------------------------
+// Test 7: an editor that is already running on another display
+// -----------------------------------------------------------------------------
+// The mistake this guards against: `code --goto file:line` succeeds, VS Code's
+// one running instance opens the file on a VNC display, nothing appears on the
+// user's screen, and Circus reports "Opened".
+void testEditorOnOtherDisplay(const fs::path& tmpRoot) {
+    check(displayWithoutScreen(":50.0") == ":50", "screen number should be dropped");
+    check(displayWithoutScreen(":1") == ":1", "display without a screen is unchanged");
+    check(displayWithoutScreen("host.example:10.1") == "host.example:10",
+          "only the part after the colon is a screen");
+    check(displayWithoutScreen("wayland-0") == "wayland-0", "Wayland names are unchanged");
+
+#ifdef __linux__
+    // A stand-in editor: `sleep` under a process name nothing else uses.
+    const fs::path fakeEditor = tmpRoot / "circus_fake_ed";
+    fs::copy_file("/bin/sleep", fakeEditor, fs::copy_options::overwrite_existing);
+    const IdeInfo ide{"fake", "Fake Editor", fakeEditor.string(), true, "circus_fake_ed"};
+
+    // Pretend this test runs on display :986.
+    const char* savedDisplay = std::getenv("DISPLAY");
+    const std::string restoreDisplay = savedDisplay ? savedDisplay : "";
+    ::setenv("DISPLAY", ":986", 1);
+
+    check(otherDisplayOfRunningEditor(ide).empty(), "an editor that is not running is on no display");
+
+    pid_t pid = startFakeEditor(fakeEditor, ":987.0");
+    check(otherDisplayOfRunningEditor(ide) == ":987",
+          "an editor running only on :987 must be reported from :986");
+    stopFakeEditor(pid);
+
+    pid = startFakeEditor(fakeEditor, ":986.0");
+    check(otherDisplayOfRunningEditor(ide).empty(), "an editor on this display is not reported");
+    stopFakeEditor(pid);
+
+    const IdeInfo systemDefault{"system", "System Default", "xdg-open", true, ""};
+    check(otherDisplayOfRunningEditor(systemDefault).empty(),
+          "an editor without a known process name is never reported");
+
+    if (savedDisplay) {
+        ::setenv("DISPLAY", restoreDisplay.c_str(), 1);
+    } else {
+        ::unsetenv("DISPLAY");
+    }
+#endif
+    pass("Req #4: an editor already running on another display is detected");
+}
+
+} // namespace
+
+int main() {
+    const fs::path tmpRoot = fs::temp_directory_path() / "circus_qt_core_tests";
+    std::error_code ec;
+    fs::remove_all(tmpRoot, ec);
+    fs::create_directories(tmpRoot, ec);
+
+    testJsonAndDiagramIO(tmpRoot);
+    testValueFormatter();
+    testGenerateRtlAndSimulate(tmpRoot);
+    testImportPipeAndMismatchChecker();
+    testAluEnumCyclePlayback(tmpRoot);
+    testIdeLauncher();
+    testEditorOnOtherDisplay(tmpRoot);
+
+    fs::remove_all(tmpRoot, ec);
+    std::cout << "\nAll " << gTestsPassed << " core tests passed.\n";
+    return 0;
+}

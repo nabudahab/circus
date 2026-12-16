@@ -1,0 +1,214 @@
+#pragma once
+
+// Core headers use `signals` as a member name (InterfaceDef::signals,
+// VcdWaveform::signals()), which clashes with Qt's `signals` keyword macro.
+// QT_NO_KEYWORDS turns Qt's lowercase keywords off; this file uses the
+// equivalent Q_SIGNALS / Q_EMIT macros instead. It must come before any
+// Qt include.
+#ifndef QT_NO_KEYWORDS
+#define QT_NO_KEYWORDS
+#endif
+
+// =============================================================================
+// MainWindow.hpp - The Circus application window.
+// =============================================================================
+// QMainWindow provides the standard desktop layout used here:
+//
+//   +--------------------------------------------------------------+
+//   | Menu bar                                                     |
+//   | Main toolbar (file, canvas tools, RTL actions, IDE selector) |
+//   +----------------------------------------------+---------------+
+//   |                                              |               |
+//   |  Central widget: DiagramView (the canvas)    |  Inspector    |
+//   |                                              |  (dock)       |
+//   +----------------------------------------------+---------------+
+//   | Problems | Output Log      (tabbed bottom docks)             |
+//   +--------------------------------------------------------------+
+//   | Simulation toolbar (run, load VCD, clock, cycle scrubber)    |
+//   | Status bar                                                   |
+//   +--------------------------------------------------------------+
+//
+// MainWindow owns the application state that is not part of the diagram:
+// the open file, the RTL source list, the loaded waveform and the IDE choice.
+// Slow work (slang elaboration, Verilator) runs on a background thread so
+// the window stays responsive.
+// =============================================================================
+
+#include "core/IdeLauncher.hpp"
+#include "core/Types.hpp"
+#include "core/VcdWaveform.hpp"
+
+#include <QMainWindow>
+#include <QStringList>
+
+#include <functional>
+#include <vector>
+
+class QAction;
+class QComboBox;
+class QDockWidget;
+class QLabel;
+class QListWidget;
+class QListWidgetItem;
+class QPlainTextEdit;
+class QThread;
+
+namespace circus::ui {
+
+class DiagramScene;
+class DiagramView;
+class InspectorPanel;
+class SimToolbar;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+    // Opens a `.circus.json` diagram, or a project folder (loads the first
+    // `*.circus.json` in it and collects its RTL files). Used for the
+    // command-line argument. Returns false and shows a message on failure.
+    bool openPath(const QString& path);
+
+    // Loads a `.vcd` waveform file directly (also usable from `--vcd`).
+    bool loadVcd(const QString& path);
+    // Jumps the cycle scrubber to `cycleIndex` (clamped to valid range).
+    void goToCycle(int cycleIndex);
+    // Selects a block or wire by its ID (e.g. `w_alu_op` or `b_alu`).
+    void selectElement(const QString& id);
+
+protected:
+    // Asks to save unsaved changes and waits for a running task on close.
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    // ---- Window construction ----
+    void createActions();
+    void createMenus();
+    void createToolbars();
+    void createDocks();
+    void createStatusBar();
+    void connectSignals();
+
+    // ---- File ----
+    void newDiagram();
+    void openDiagram();
+    bool saveDiagram();
+    bool saveDiagramAs();
+    bool loadDiagramFile(const QString& path);
+    bool writeDiagramFile(const QString& path);
+    // Returns false if the user cancelled (unsaved changes kept on screen).
+    bool maybeSave();
+    void setCurrentFile(const QString& path);
+    // Folder used as the starting point of file dialogs.
+    QString projectDir() const;
+
+    // ---- RTL sources ----
+    void chooseRtlSources();
+    // Makes sure there are RTL files to work on; offers to pick them.
+    bool ensureRtlSources();
+    // All .sv/.v files under `dir`, packages first (skips build folders).
+    QStringList collectRtlFiles(const QString& dir) const;
+    // Sorts files so packages (`*_pkg.sv`) come first, as Verilator needs.
+    static QStringList orderRtlFiles(QStringList files);
+    // Searches the RTL files for `module <name>` and returns its location.
+    circus::SourceLocation findModuleDeclaration(const std::string& moduleName) const;
+    // Links every module block without a source to its declaration.
+    int linkBlocksToRtl();
+    std::vector<std::string> rtlFilesAsStd() const;
+
+    // ---- Canvas ----
+    void addBlockAtViewCenter(circus::BlockKind kind);
+    void onWireModeChanged(bool enabled);
+
+    // ---- RTL and verification ----
+    void generateRtl();
+    void importFromRtlFiles();
+    void importFromRtlFolder();
+    void importFromRtl(const QStringList& files);
+    void checkMismatches();
+
+    // ---- Simulation ----
+    void runVerilator();
+    void loadVcdDialog();
+    // Recounts cycles on the selected clock and refreshes the scrubber.
+    void recomputeCycles();
+    void onCycleChanged(int cycleIndex, quint64 timestamp);
+    QString simulationWorkDir() const;
+
+    // ---- IDE ----
+    void populateIdes();
+    circus::IdeInfo currentIde() const;
+    void openBlockSource(const QString& blockId);
+    void openLocation(const circus::SourceLocation& location);
+
+    // ---- Problems and log ----
+    void showFindings(const std::vector<circus::Finding>& findings);
+    // Replaces the Problems list with one informational line.
+    void showProblemsNote(const QString& text, bool isError);
+    void onProblemClicked(QListWidgetItem* item);
+    void onProblemDoubleClicked(QListWidgetItem* item);
+    void log(const QString& text);
+    // Logs a multi-line tool output under a heading.
+    void logBlock(const QString& heading, const QString& text);
+    void showLog();
+
+    // ---- Background tasks ----
+    // Runs `work` on a worker thread, then `onDone` back on the GUI thread.
+    // `work` must not touch any widget. Only one task runs at a time.
+    void runInBackground(const QString& busyText, std::function<void()> work,
+                         std::function<void()> onDone);
+    void setBusy(bool busy, const QString& text = QString());
+
+    // ---- Widgets (all owned through Qt parent-child relationships) ----
+    DiagramScene*   scene_ = nullptr;
+    DiagramView*    view_ = nullptr;
+    InspectorPanel* inspector_ = nullptr;
+    SimToolbar*     simToolbar_ = nullptr;
+    QDockWidget*    inspectorDock_ = nullptr;
+    QDockWidget*    problemsDock_ = nullptr;
+    QDockWidget*    logDock_ = nullptr;
+    QListWidget*    problemsList_ = nullptr;
+    QPlainTextEdit* logView_ = nullptr;
+    QComboBox*      ideCombo_ = nullptr;
+    QLabel*         zoomLabel_ = nullptr;
+
+    // ---- Actions (menu and toolbar entries) ----
+    QAction* newAction_ = nullptr;
+    QAction* openAction_ = nullptr;
+    QAction* saveAction_ = nullptr;
+    QAction* saveAsAction_ = nullptr;
+    QAction* rtlSourcesAction_ = nullptr;
+    QAction* quitAction_ = nullptr;
+    QAction* deleteAction_ = nullptr;
+    QAction* selectAllAction_ = nullptr;
+    QAction* addModuleAction_ = nullptr;
+    QAction* addInputAction_ = nullptr;
+    QAction* addOutputAction_ = nullptr;
+    QAction* wireModeAction_ = nullptr;
+    QAction* fitViewAction_ = nullptr;
+    QAction* resetZoomAction_ = nullptr;
+    QAction* generateAction_ = nullptr;
+    QAction* importFilesAction_ = nullptr;
+    QAction* importFolderAction_ = nullptr;
+    QAction* checkAction_ = nullptr;
+    QAction* runSimAction_ = nullptr;
+    QAction* loadVcdAction_ = nullptr;
+    QAction* controlsAction_ = nullptr;
+    QAction* aboutAction_ = nullptr;
+    // Actions disabled while a background task runs.
+    QList<QAction*> busyActions_;
+
+    // ---- Application state ----
+    QString                      currentFile_;  // Empty for an unsaved diagram
+    QStringList                  rtlFiles_;     // RTL sources for check and simulation
+    std::vector<circus::IdeInfo> ides_;
+    circus::VcdWaveform          waveform_;     // The scene keeps a pointer to it
+    bool                         waveformLoaded_ = false;
+    QString                      vcdPath_;
+    QThread*                     worker_ = nullptr; // Running background task
+};
+
+} // namespace circus::ui

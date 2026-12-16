@@ -1,0 +1,2027 @@
+{
+  "blocks": [
+    {
+      "h": 44,
+      "id": "pin_halted",
+      "instanceName": "halted",
+      "kind": "output_pin",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "line": 21
+      },
+      "w": 140,
+      "width": 1,
+      "x": 1528,
+      "y": 114
+    },
+    {
+      "h": 44,
+      "id": "pin_flushed",
+      "instanceName": "flushed",
+      "kind": "output_pin",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "line": 22
+      },
+      "w": 140,
+      "width": 1,
+      "x": 1528,
+      "y": 222
+    },
+    {
+      "h": 44,
+      "id": "pin_soft_irq",
+      "instanceName": "soft_irq",
+      "kind": "input_pin",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "line": 23
+      },
+      "w": 140,
+      "width": 1,
+      "x": 60,
+      "y": 60
+    },
+    {
+      "h": 44,
+      "id": "pin_timer_irq",
+      "instanceName": "timer_irq",
+      "kind": "input_pin",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "line": 24
+      },
+      "w": 140,
+      "width": 1,
+      "x": 60,
+      "y": 168
+    },
+    {
+      "h": 44,
+      "id": "pin_external_irq",
+      "instanceName": "external_irq",
+      "kind": "input_pin",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/core_tile.sv",
+        "line": 25
+      },
+      "w": 140,
+      "width": 1,
+      "x": 60,
+      "y": 276
+    },
+    {
+      "h": 124,
+      "id": "b_core",
+      "instanceName": "core",
+      "kind": "module",
+      "moduleName": "datapath",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
+        "line": 22
+      },
+      "w": 190,
+      "width": 1,
+      "x": 380,
+      "y": 128
+    },
+    {
+      "h": 90,
+      "id": "b_instruction_cache",
+      "instanceName": "instruction_cache",
+      "kind": "module",
+      "moduleName": "uncached_instruction",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/caches/uncached/rtl/uncached_instruction.sv",
+        "line": 10
+      },
+      "w": 228,
+      "width": 1,
+      "x": 750,
+      "y": 145
+    },
+    {
+      "h": 100,
+      "id": "b_data_cache",
+      "instanceName": "data_cache",
+      "kind": "module",
+      "moduleName": "uncached_data",
+      "source": {
+        "file": "/home/nabudahab/Documents/Prism/source/caches/uncached/rtl/uncached_data.sv",
+        "line": 18
+      },
+      "w": 190,
+      "width": 1,
+      "x": 1158,
+      "y": 140
+    }
+  ],
+  "clockName": "clk",
+  "enums": [
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 19
+      },
+      "name": "opcode_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "LOAD",
+          "value": 3
+        },
+        {
+          "name": "ITYPE",
+          "value": 19
+        },
+        {
+          "name": "AUIPC",
+          "value": 23
+        },
+        {
+          "name": "STYPE",
+          "value": 35
+        },
+        {
+          "name": "AMO",
+          "value": 47
+        },
+        {
+          "name": "RTYPE",
+          "value": 51
+        },
+        {
+          "name": "LUI",
+          "value": 55
+        },
+        {
+          "name": "BTYPE",
+          "value": 99
+        },
+        {
+          "name": "JALR",
+          "value": 103
+        },
+        {
+          "name": "JAL",
+          "value": 111
+        },
+        {
+          "name": "SYSTEM",
+          "value": 115
+        }
+      ],
+      "width": 7
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 33
+      },
+      "name": "funct5_atomic_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "LR",
+          "value": 2
+        },
+        {
+          "name": "SC",
+          "value": 3
+        }
+      ],
+      "width": 5
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 39
+      },
+      "name": "funct3_r_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "ADD_SUB",
+          "value": 0
+        },
+        {
+          "name": "SLL",
+          "value": 1
+        },
+        {
+          "name": "SLT",
+          "value": 2
+        },
+        {
+          "name": "SLTU",
+          "value": 3
+        },
+        {
+          "name": "XOR",
+          "value": 4
+        },
+        {
+          "name": "SRL_SRA",
+          "value": 5
+        },
+        {
+          "name": "OR",
+          "value": 6
+        },
+        {
+          "name": "AND",
+          "value": 7
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 51
+      },
+      "name": "funct3_i_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "ADDI",
+          "value": 0
+        },
+        {
+          "name": "SLLI",
+          "value": 1
+        },
+        {
+          "name": "SLTI",
+          "value": 2
+        },
+        {
+          "name": "SLTIU",
+          "value": 3
+        },
+        {
+          "name": "XORI",
+          "value": 4
+        },
+        {
+          "name": "SRLI_SRAI",
+          "value": 5
+        },
+        {
+          "name": "ORI",
+          "value": 6
+        },
+        {
+          "name": "ANDI",
+          "value": 7
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 63
+      },
+      "name": "funct3_ld_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "LB",
+          "value": 0
+        },
+        {
+          "name": "LH",
+          "value": 1
+        },
+        {
+          "name": "LW",
+          "value": 2
+        },
+        {
+          "name": "LBU",
+          "value": 4
+        },
+        {
+          "name": "LHU",
+          "value": 5
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 72
+      },
+      "name": "funct3_s_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "SB",
+          "value": 0
+        },
+        {
+          "name": "SH",
+          "value": 1
+        },
+        {
+          "name": "SW",
+          "value": 2
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 79
+      },
+      "name": "funct3_b_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "BEQ",
+          "value": 0
+        },
+        {
+          "name": "BNE",
+          "value": 1
+        },
+        {
+          "name": "BLT",
+          "value": 4
+        },
+        {
+          "name": "BGE",
+          "value": 5
+        },
+        {
+          "name": "BLTU",
+          "value": 6
+        },
+        {
+          "name": "BGEU",
+          "value": 7
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 90
+      },
+      "name": "funct3_system_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "PRIV",
+          "value": 0
+        },
+        {
+          "name": "CSRRW",
+          "value": 1
+        },
+        {
+          "name": "CSRRS",
+          "value": 2
+        },
+        {
+          "name": "CSRRC",
+          "value": 3
+        },
+        {
+          "name": "CSRRWI",
+          "value": 5
+        },
+        {
+          "name": "CSRRSI",
+          "value": 6
+        },
+        {
+          "name": "CSRRCI",
+          "value": 7
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 102
+      },
+      "name": "funct7_r_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "ADD",
+          "value": 0
+        },
+        {
+          "name": "MULDIV",
+          "value": 1
+        }
+      ],
+      "width": 7
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 108
+      },
+      "name": "funct7_sh_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "SRA",
+          "value": 32
+        }
+      ],
+      "width": 7
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 117
+      },
+      "name": "csr_addr_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "CSR_MSTATUS",
+          "value": 768
+        },
+        {
+          "name": "CSR_MISA",
+          "value": 769
+        },
+        {
+          "name": "CSR_MIE",
+          "value": 772
+        },
+        {
+          "name": "CSR_MTVEC",
+          "value": 773
+        },
+        {
+          "name": "CSR_MSTATUSH",
+          "value": 784
+        },
+        {
+          "name": "CSR_MSCRATCH",
+          "value": 832
+        },
+        {
+          "name": "CSR_MEPC",
+          "value": 833
+        },
+        {
+          "name": "CSR_MCAUSE",
+          "value": 834
+        },
+        {
+          "name": "CSR_MTVAL",
+          "value": 835
+        },
+        {
+          "name": "CSR_MIP",
+          "value": 836
+        },
+        {
+          "name": "CSR_MWBERR",
+          "value": 1984
+        },
+        {
+          "name": "CSR_MCYCLE",
+          "value": 2816
+        },
+        {
+          "name": "CSR_MINSTRET",
+          "value": 2818
+        },
+        {
+          "name": "CSR_MCYCLEH",
+          "value": 2944
+        },
+        {
+          "name": "CSR_MINSTRETH",
+          "value": 2946
+        },
+        {
+          "name": "CSR_MHARTID",
+          "value": 3860
+        }
+      ],
+      "width": 12
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 140
+      },
+      "name": "mstatus_bit_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MSTATUS_SIE_BIT",
+          "value": 1
+        },
+        {
+          "name": "MSTATUS_MIE_BIT",
+          "value": 3
+        },
+        {
+          "name": "MSTATUS_SPIE_BIT",
+          "value": 5
+        },
+        {
+          "name": "MSTATUS_UBE_BIT",
+          "value": 6
+        },
+        {
+          "name": "MSTATUS_MPIE_BIT",
+          "value": 7
+        },
+        {
+          "name": "MSTATUS_SPP_BIT",
+          "value": 8
+        },
+        {
+          "name": "MSTATUS_VS_LSB",
+          "value": 9
+        },
+        {
+          "name": "MSTATUS_VS_MSB",
+          "value": 10
+        },
+        {
+          "name": "MSTATUS_MPP_LSB",
+          "value": 11
+        },
+        {
+          "name": "MSTATUS_MPP_MSB",
+          "value": 12
+        },
+        {
+          "name": "MSTATUS_FS_LSB",
+          "value": 13
+        },
+        {
+          "name": "MSTATUS_FS_MSB",
+          "value": 14
+        },
+        {
+          "name": "MSTATUS_XS_LSB",
+          "value": 15
+        },
+        {
+          "name": "MSTATUS_XS_MSB",
+          "value": 16
+        },
+        {
+          "name": "MSTATUS_MPRV_BIT",
+          "value": 17
+        },
+        {
+          "name": "MSTATUS_SUM_BIT",
+          "value": 18
+        },
+        {
+          "name": "MSTATUS_MXR_BIT",
+          "value": 19
+        },
+        {
+          "name": "MSTATUS_TVM_BIT",
+          "value": 20
+        },
+        {
+          "name": "MSTATUS_TW_BIT",
+          "value": 21
+        },
+        {
+          "name": "MSTATUS_TSR_BIT",
+          "value": 22
+        },
+        {
+          "name": "MSTATUS_SPELP_BIT",
+          "value": 23
+        },
+        {
+          "name": "MSTATUS_SDT_BIT",
+          "value": 24
+        },
+        {
+          "name": "MSTATUS_SD_BIT",
+          "value": 31
+        }
+      ],
+      "width": 5
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 166
+      },
+      "name": "mstatus_mask_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MSTATUS_SIE_MASK",
+          "value": 2
+        },
+        {
+          "name": "MSTATUS_MIE_MASK",
+          "value": 8
+        },
+        {
+          "name": "MSTATUS_SPIE_MASK",
+          "value": 32
+        },
+        {
+          "name": "MSTATUS_UBE_MASK",
+          "value": 64
+        },
+        {
+          "name": "MSTATUS_MPIE_MASK",
+          "value": 128
+        },
+        {
+          "name": "MSTATUS_SPP_MASK",
+          "value": 256
+        },
+        {
+          "name": "MSTATUS_VS_MASK",
+          "value": 1536
+        },
+        {
+          "name": "MSTATUS_MPP_MASK",
+          "value": 6144
+        },
+        {
+          "name": "MSTATUS_FS_MASK",
+          "value": 24576
+        },
+        {
+          "name": "MSTATUS_XS_MASK",
+          "value": 98304
+        },
+        {
+          "name": "MSTATUS_MPRV_MASK",
+          "value": 131072
+        },
+        {
+          "name": "MSTATUS_SUM_MASK",
+          "value": 262144
+        },
+        {
+          "name": "MSTATUS_MXR_MASK",
+          "value": 524288
+        },
+        {
+          "name": "MSTATUS_TVM_MASK",
+          "value": 1048576
+        },
+        {
+          "name": "MSTATUS_TW_MASK",
+          "value": 2097152
+        },
+        {
+          "name": "MSTATUS_TSR_MASK",
+          "value": 4194304
+        },
+        {
+          "name": "MSTATUS_SPELP_MASK",
+          "value": 8388608
+        },
+        {
+          "name": "MSTATUS_SDT_MASK",
+          "value": 16777216
+        },
+        {
+          "name": "MSTATUS_RESERVED_MASK",
+          "value": 2113929237
+        },
+        {
+          "name": "MSTATUS_SD_MASK",
+          "value": 2147483648
+        }
+      ],
+      "width": 32
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 191
+      },
+      "name": "mstatush_bit_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MSTATUSH_SBE_BIT",
+          "value": 4
+        },
+        {
+          "name": "MSTATUSH_MBE_BIT",
+          "value": 5
+        },
+        {
+          "name": "MSTATUSH_GVA_BIT",
+          "value": 6
+        },
+        {
+          "name": "MSTATUSH_MPV_BIT",
+          "value": 7
+        },
+        {
+          "name": "MSTATUSH_MPELP_BIT",
+          "value": 9
+        },
+        {
+          "name": "MSTATUSH_MDT_BIT",
+          "value": 10
+        }
+      ],
+      "width": 5
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 199
+      },
+      "name": "mstatush_mask_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MSTATUSH_SBE_MASK",
+          "value": 16
+        },
+        {
+          "name": "MSTATUSH_MBE_MASK",
+          "value": 32
+        },
+        {
+          "name": "MSTATUSH_GVA_MASK",
+          "value": 64
+        },
+        {
+          "name": "MSTATUSH_MPV_MASK",
+          "value": 128
+        },
+        {
+          "name": "MSTATUSH_MPELP_MASK",
+          "value": 512
+        },
+        {
+          "name": "MSTATUSH_MDT_MASK",
+          "value": 1024
+        },
+        {
+          "name": "MSTATUSH_RESERVED_MASK",
+          "value": 4294965519
+        }
+      ],
+      "width": 32
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 212
+      },
+      "name": "mie_bit_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MIE_MSIE_BIT",
+          "value": 3
+        },
+        {
+          "name": "MIE_MTIE_BIT",
+          "value": 7
+        },
+        {
+          "name": "MIE_MEIE_BIT",
+          "value": 11
+        },
+        {
+          "name": "MIE_WBEIE_BIT",
+          "value": 16
+        }
+      ],
+      "width": 5
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 219
+      },
+      "name": "mie_mask_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MIE_MSIE_MASK",
+          "value": 8
+        },
+        {
+          "name": "MIE_MTIE_MASK",
+          "value": 128
+        },
+        {
+          "name": "MIE_MEIE_MASK",
+          "value": 2048
+        },
+        {
+          "name": "MIE_WBEIE_MASK",
+          "value": 65536
+        },
+        {
+          "name": "MIE_MACHINE_MASK",
+          "value": 67720
+        }
+      ],
+      "width": 32
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 227
+      },
+      "name": "mip_bit_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MIP_MSIP_BIT",
+          "value": 3
+        },
+        {
+          "name": "MIP_MTIP_BIT",
+          "value": 7
+        },
+        {
+          "name": "MIP_MEIP_BIT",
+          "value": 11
+        },
+        {
+          "name": "MIP_WBEIP_BIT",
+          "value": 16
+        }
+      ],
+      "width": 5
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/riscv_pkg.vh",
+        "line": 234
+      },
+      "name": "mip_mask_t",
+      "packageName": "riscv_pkg",
+      "values": [
+        {
+          "name": "MIP_MSIP_MASK",
+          "value": 8
+        },
+        {
+          "name": "MIP_MTIP_MASK",
+          "value": 128
+        },
+        {
+          "name": "MIP_MEIP_MASK",
+          "value": 2048
+        },
+        {
+          "name": "MIP_WBEIP_MASK",
+          "value": 65536
+        },
+        {
+          "name": "MIP_MACHINE_MASK",
+          "value": 67720
+        }
+      ],
+      "width": 32
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/common/compressed_control/rtl/compressed_pkg.vh",
+        "line": 12
+      },
+      "name": "compressed_opcode_t",
+      "packageName": "compressed_pkg",
+      "values": [
+        {
+          "name": "COMPRESSED_OP_IMM",
+          "value": 0
+        },
+        {
+          "name": "COMPRESSED_OP",
+          "value": 1
+        },
+        {
+          "name": "COMPRESSED_LUI",
+          "value": 2
+        },
+        {
+          "name": "COMPRESSED_LOAD",
+          "value": 3
+        },
+        {
+          "name": "COMPRESSED_STORE",
+          "value": 4
+        },
+        {
+          "name": "COMPRESSED_JAL",
+          "value": 5
+        },
+        {
+          "name": "COMPRESSED_JALR",
+          "value": 6
+        },
+        {
+          "name": "COMPRESSED_BRANCH",
+          "value": 7
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/core_memory_pkg.vh",
+        "line": 7
+      },
+      "name": "access_size_t",
+      "packageName": "core_memory_pkg",
+      "values": [
+        {
+          "name": "ACCESS_WORD",
+          "value": 0
+        },
+        {
+          "name": "ACCESS_BYTE",
+          "value": 1
+        },
+        {
+          "name": "ACCESS_HALF",
+          "value": 2
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/packages/core_uarch_pkg.vh",
+        "line": 39
+      },
+      "name": "aluop_t",
+      "packageName": "core_uarch_pkg",
+      "values": [
+        {
+          "name": "ALU_SLL",
+          "value": 0
+        },
+        {
+          "name": "ALU_SRL",
+          "value": 1
+        },
+        {
+          "name": "ALU_SRA",
+          "value": 2
+        },
+        {
+          "name": "ALU_ADD",
+          "value": 3
+        },
+        {
+          "name": "ALU_SUB",
+          "value": 4
+        },
+        {
+          "name": "ALU_AND",
+          "value": 5
+        },
+        {
+          "name": "ALU_OR",
+          "value": 6
+        },
+        {
+          "name": "ALU_XOR",
+          "value": 7
+        },
+        {
+          "name": "ALU_PASS_B",
+          "value": 8
+        },
+        {
+          "name": "ALU_SLT",
+          "value": 10
+        },
+        {
+          "name": "ALU_SLTU",
+          "value": 11
+        },
+        {
+          "name": "ALU_MIN",
+          "value": 12
+        },
+        {
+          "name": "ALU_MAX",
+          "value": 13
+        },
+        {
+          "name": "ALU_MINU",
+          "value": 14
+        },
+        {
+          "name": "ALU_MAXU",
+          "value": 15
+        }
+      ],
+      "width": 4
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/packages/control_types_pkg.vh",
+        "line": 10
+      },
+      "name": "reg_src_t",
+      "packageName": "control_types_pkg",
+      "values": [
+        {
+          "name": "ALU_OUT",
+          "value": 0
+        },
+        {
+          "name": "MEM_DATA",
+          "value": 1
+        },
+        {
+          "name": "RETURN_ADDRESS",
+          "value": 2
+        },
+        {
+          "name": "R_IMMEDIATE",
+          "value": 3
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/packages/control_types_pkg.vh",
+        "line": 14
+      },
+      "name": "pc_src_t",
+      "packageName": "control_types_pkg",
+      "values": [
+        {
+          "name": "CONTINUE",
+          "value": 0
+        },
+        {
+          "name": "BRANCH",
+          "value": 1
+        },
+        {
+          "name": "PC_JALR",
+          "value": 2
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/memory_bus_pkg.vh",
+        "line": 13
+      },
+      "name": "memory_operation_t",
+      "packageName": "memory_bus_pkg",
+      "values": [
+        {
+          "name": "MEMORY_READ",
+          "value": 0
+        },
+        {
+          "name": "MEMORY_WRITE",
+          "value": 1
+        },
+        {
+          "name": "MEMORY_FETCH",
+          "value": 2
+        },
+        {
+          "name": "MEMORY_INVALID",
+          "value": 3
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "line": 24
+      },
+      "name": "coherence_protocol_t",
+      "packageName": "coherence_pkg",
+      "values": [
+        {
+          "name": "MSI",
+          "value": 0
+        },
+        {
+          "name": "MESI",
+          "value": 1
+        }
+      ],
+      "width": 1
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "line": 31
+      },
+      "name": "cache_state_t",
+      "packageName": "coherence_pkg",
+      "values": [
+        {
+          "name": "INVALID",
+          "value": 0
+        },
+        {
+          "name": "SHARED",
+          "value": 1
+        },
+        {
+          "name": "EXCLUSIVE",
+          "value": 2
+        },
+        {
+          "name": "MODIFIED",
+          "value": 3
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "line": 40
+      },
+      "name": "coherent_request_t",
+      "packageName": "coherence_pkg",
+      "values": [
+        {
+          "name": "COHERENT_NONE",
+          "value": 0
+        },
+        {
+          "name": "COHERENT_READ",
+          "value": 1
+        },
+        {
+          "name": "COHERENT_READ_EXCLUSIVE",
+          "value": 2
+        },
+        {
+          "name": "COHERENT_WRITEBACK",
+          "value": 3
+        },
+        {
+          "name": "COHERENT_UPGRADE",
+          "value": 4
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "line": 49
+      },
+      "name": "snoop_command_t",
+      "packageName": "coherence_pkg",
+      "values": [
+        {
+          "name": "SNOOP_NONE",
+          "value": 0
+        },
+        {
+          "name": "SNOOP_READ",
+          "value": 1
+        },
+        {
+          "name": "SNOOP_INVALIDATE",
+          "value": 2
+        },
+        {
+          "name": "SNOOP_WRITE_FAILED",
+          "value": 3
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/packages/coherence_pkg.vh",
+        "line": 59
+      },
+      "name": "snoop_response_t",
+      "packageName": "coherence_pkg",
+      "values": [
+        {
+          "name": "SNOOP_PENDING",
+          "value": 0
+        },
+        {
+          "name": "SNOOP_MISS",
+          "value": 1
+        },
+        {
+          "name": "SNOOP_CLEAN",
+          "value": 2
+        },
+        {
+          "name": "SNOOP_DIRTY",
+          "value": 3
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/soc/packages/memory_map_pkg.vh",
+        "line": 30
+      },
+      "name": "memory_target_t",
+      "packageName": "memory_map_pkg",
+      "values": [
+        {
+          "name": "TARGET_RESERVED",
+          "value": 0
+        },
+        {
+          "name": "TARGET_RAM",
+          "value": 1
+        },
+        {
+          "name": "TARGET_BOOT_ROM",
+          "value": 2
+        },
+        {
+          "name": "TARGET_SYSCTRL",
+          "value": 3
+        },
+        {
+          "name": "TARGET_TIMER",
+          "value": 4
+        },
+        {
+          "name": "TARGET_IRQ",
+          "value": 5
+        },
+        {
+          "name": "TARGET_GPIO",
+          "value": 6
+        },
+        {
+          "name": "TARGET_UART",
+          "value": 7
+        },
+        {
+          "name": "TARGET_SPI",
+          "value": 8
+        },
+        {
+          "name": "TARGET_I2C",
+          "value": 9
+        }
+      ],
+      "width": 4
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
+        "line": 125
+      },
+      "name": "lock_state_t",
+      "values": [
+        {
+          "name": "LOCK_IDLE",
+          "value": 0
+        },
+        {
+          "name": "LOCK_WAIT",
+          "value": 1
+        },
+        {
+          "name": "LOCK_ACCESS",
+          "value": 2
+        },
+        {
+          "name": "LOCK_DRAIN",
+          "value": 3
+        }
+      ],
+      "width": 2
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
+        "line": 132
+      },
+      "name": "fence_state_t",
+      "values": [
+        {
+          "name": "FENCE_IDLE",
+          "value": 0
+        },
+        {
+          "name": "FENCE_CLEAN",
+          "value": 1
+        },
+        {
+          "name": "FENCE_INVALIDATE",
+          "value": 2
+        },
+        {
+          "name": "FENCE_RELEASE",
+          "value": 3
+        }
+      ],
+      "width": 3
+    },
+    {
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/tb/core_tile_tb_cache_faults.svh",
+        "line": 137
+      },
+      "name": "lost_line_t",
+      "values": [
+        {
+          "name": "EVICT",
+          "value": 0
+        },
+        {
+          "name": "EVICT_IRQ",
+          "value": 1
+        },
+        {
+          "name": "FENCE_I",
+          "value": 2
+        },
+        {
+          "name": "FENCE_I_IRQ",
+          "value": 3
+        },
+        {
+          "name": "OVERFLOW",
+          "value": 4
+        },
+        {
+          "name": "WFI_FLUSH",
+          "value": 5
+        }
+      ],
+      "width": 3
+    }
+  ],
+  "formatVersion": 1,
+  "interfaces": [
+    {
+      "clock": "clk",
+      "initiatorModport": "icache",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/cache_fabric_if.vh",
+        "line": 40
+      },
+      "name": "cache_fabric_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "output",
+          "name": "instruction_read",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "instruction_wait",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "instruction_error",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "instruction_address",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "instruction_data",
+          "width": 64
+        },
+        {
+          "dir": "output",
+          "name": "data_read",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "data_write",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "data_wait",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "data_error",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "data_address",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "data_write_data",
+          "width": 64
+        },
+        {
+          "dir": "output",
+          "name": "data_read_data",
+          "width": 64
+        },
+        {
+          "dir": "output",
+          "name": "data_mask",
+          "width": 8
+        }
+      ],
+      "targetModport": "dcache"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "cache",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/coherent_bus_if.vh",
+        "line": 79
+      },
+      "name": "coherent_bus_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "output",
+          "enumType": "coherence_pkg::coherent_request_t",
+          "name": "request",
+          "width": 3
+        },
+        {
+          "dir": "input",
+          "name": "shared",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "upgrade_wait",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "enumType": "coherence_pkg::snoop_command_t",
+          "name": "snoop_command",
+          "width": 2
+        },
+        {
+          "dir": "input",
+          "name": "snoop_address",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "enumType": "coherence_pkg::snoop_response_t",
+          "name": "snoop_response",
+          "width": 2
+        },
+        {
+          "dir": "output",
+          "name": "snoop_line",
+          "width": 128
+        },
+        {
+          "dir": "output",
+          "name": "lock",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "lock_address",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "lock_wait",
+          "width": 1
+        }
+      ],
+      "targetModport": "bus"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "producer",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/datapath_report_if.vh",
+        "line": 27
+      },
+      "name": "datapath_report_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "output",
+          "name": "retired",
+          "width": 64
+        }
+      ],
+      "targetModport": "consumer"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "hart",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/icache_if.vh",
+        "line": 19
+      },
+      "name": "icache_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "output",
+          "name": "read_enable",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "hit",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "invalidate",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "invalidate_done",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "access_fault",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "address",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "read_data",
+          "width": 32
+        }
+      ],
+      "targetModport": "cache"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "hart",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/contracts/interfaces/dcache_if.vh",
+        "line": 71
+      },
+      "name": "dcache_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "output",
+          "name": "read_enable",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "write_enable",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "lock",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "lock_wait",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "snooped",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "snooped_address",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "hit",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "access_fault",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "writeback_failed",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "writeback_failed_line",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "halt",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "flushed",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "clean",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "clean_done",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "probe_accept",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "probe_address",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "enumType": "core_memory_pkg::access_size_t",
+          "name": "probe_size",
+          "width": 2
+        },
+        {
+          "dir": "output",
+          "enumType": "core_memory_pkg::access_size_t",
+          "name": "size",
+          "width": 2
+        },
+        {
+          "dir": "output",
+          "name": "address",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "write_data",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "read_data",
+          "width": 32
+        }
+      ],
+      "targetModport": "cache"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "c",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/interfaces/control_if.vh",
+        "line": 9
+      },
+      "name": "control_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "input",
+          "name": "instruction",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "control",
+          "width": 1
+        }
+      ],
+      "targetModport": "target"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "file",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/common/register_file/rtl/register_file_if.vh",
+        "line": 21
+      },
+      "name": "register_file_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "input",
+          "name": "read_address",
+          "width": 10
+        },
+        {
+          "dir": "output",
+          "name": "read_data",
+          "width": 64
+        },
+        {
+          "dir": "output",
+          "name": "read_invalid",
+          "width": 2
+        },
+        {
+          "dir": "input",
+          "name": "write_address",
+          "width": 5
+        },
+        {
+          "dir": "input",
+          "name": "write_data",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "write_enable",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "write_invalid",
+          "width": 1
+        }
+      ],
+      "targetModport": "client"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "alu",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/interfaces/alu_if.vh",
+        "line": 11
+      },
+      "name": "alu_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "output",
+          "name": "neg",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "overflow",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "zero",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "port_a",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "port_b",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "port_out",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "enumType": "core_uarch_pkg::aluop_t",
+          "name": "op",
+          "width": 4
+        }
+      ],
+      "targetModport": "tb"
+    },
+    {
+      "clock": "clk",
+      "initiatorModport": "rf",
+      "location": {
+        "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/interfaces/csr_file_if.vh",
+        "line": 17
+      },
+      "name": "csr_file_if",
+      "reset": "rst_n",
+      "signals": [
+        {
+          "dir": "input",
+          "name": "address",
+          "width": 12
+        },
+        {
+          "dir": "input",
+          "name": "operand",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "read_data",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "operation",
+          "width": 3
+        },
+        {
+          "dir": "input",
+          "name": "operand_nonzero",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "exists",
+          "width": 1
+        },
+        {
+          "dir": "output",
+          "name": "write_illegal",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "commit",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "retired",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "mret",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "trap_enter",
+          "width": 1
+        },
+        {
+          "dir": "input",
+          "name": "trap_pc",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "trap_cause",
+          "width": 32
+        },
+        {
+          "dir": "input",
+          "name": "trap_value",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "mepc",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "mtvec",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "mstatus",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "mie",
+          "width": 32
+        },
+        {
+          "dir": "output",
+          "name": "pending",
+          "width": 32
+        }
+      ],
+      "targetModport": "target"
+    }
+  ],
+  "resetActiveLow": true,
+  "resetName": "n_rst",
+  "topModule": "core_tile",
+  "wires": [
+    {
+      "displayFormat": "Auto",
+      "id": "w_1",
+      "interfaceName": "cache_fabric_if",
+      "kind": "interface",
+      "signalName": "bus",
+      "sourceBlockId": "b_instruction_cache",
+      "sourcePort": "cache_bus",
+      "targetBlockId": "b_data_cache",
+      "targetPort": "cache_bus",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_2",
+      "interfaceName": "dcache_if",
+      "kind": "interface",
+      "signalName": "data",
+      "sourceBlockId": "b_core",
+      "sourcePort": "data",
+      "targetBlockId": "b_data_cache",
+      "targetPort": "data",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_3",
+      "interfaceName": "icache_if",
+      "kind": "interface",
+      "signalName": "fetch",
+      "sourceBlockId": "b_core",
+      "sourcePort": "fetch",
+      "targetBlockId": "b_instruction_cache",
+      "targetPort": "fetch",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_4",
+      "kind": "signal",
+      "signalName": "external_irq",
+      "sourceBlockId": "pin_external_irq",
+      "targetBlockId": "b_core",
+      "targetPort": "external_irq",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_5",
+      "kind": "signal",
+      "signalName": "halted",
+      "sourceBlockId": "b_core",
+      "sourcePort": "halted",
+      "targetBlockId": "pin_halted",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_6",
+      "kind": "signal",
+      "signalName": "soft_irq",
+      "sourceBlockId": "pin_soft_irq",
+      "targetBlockId": "b_core",
+      "targetPort": "soft_irq",
+      "width": 1
+    },
+    {
+      "displayFormat": "Auto",
+      "id": "w_7",
+      "kind": "signal",
+      "signalName": "timer_irq",
+      "sourceBlockId": "pin_timer_irq",
+      "targetBlockId": "b_core",
+      "targetPort": "timer_irq",
+      "width": 1
+    }
+  ]
+}

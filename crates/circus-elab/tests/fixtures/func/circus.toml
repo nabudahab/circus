@@ -1,3 +1,0 @@
-[design]
-sources = ["rtl/*.sv"]
-top = "func"

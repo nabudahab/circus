@@ -1,0 +1,598 @@
+// =============================================================================
+// test_ui.cpp - Automated tests for the canvas and the main toolbar
+// =============================================================================
+// Drives the real DiagramScene, DiagramView and MainWindow with synthetic
+// mouse and wheel events, and checks:
+//   1. The canvas follows the diagram: every block lies well inside the
+//      scene rectangle, however far right or down it sits.
+//   2. Every block can be dragged to the middle and to every corner of the
+//      window, at every zoom from 5% to 600%.
+//   3. Scrolling (mouse wheel or touchpad, with or without Ctrl) zooms around
+//      the cursor and never scrolls the canvas.
+//   4. Dragging pans, the canvas stays glued to the cursor, and a plain click
+//      on empty canvas clears the selection.
+//   5. The "Open HDL in" editor picker is always visible in the toolbar.
+//
+// Run through ctest, which sets QT_QPA_PLATFORM=offscreen: no display needed
+// and no window appears. To run the canvas tests on your own diagrams too:
+//   QT_QPA_PLATFORM=offscreen build/circus_ui_tests my.circus.json ...
+// =============================================================================
+
+// Core headers use `signals` as a member name, which clashes with Qt's
+// `signals` keyword macro. It must come before any Qt include.
+#ifndef QT_NO_KEYWORDS
+#define QT_NO_KEYWORDS
+#endif
+
+#include "core/DiagramIO.hpp"
+#include "core/Types.hpp"
+#include "ui/DiagramItems.hpp"
+#include "ui/DiagramScene.hpp"
+#include "ui/DiagramView.hpp"
+#include "ui/MainWindow.hpp"
+#include "ui/Theme.hpp"
+
+#include <QApplication>
+#include <QComboBox>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QScrollBar>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QToolBar>
+#include <QToolButton>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
+using circus::ui::BlockItem;
+using circus::ui::DiagramScene;
+using circus::ui::DiagramView;
+
+namespace {
+
+int gTestsPassed = 0;
+
+void check(bool condition, const std::string& message)
+{
+    if (!condition) {
+        std::cerr << "FAIL: " << message << "\n";
+        std::exit(1);
+    }
+}
+
+void pass(const std::string& name)
+{
+    ++gTestsPassed;
+    std::cout << "[PASS] " << name << "\n";
+}
+
+std::string describe(const QPointF& p)
+{
+    return "(" + std::to_string(p.x()) + ", " + std::to_string(p.y()) + ")";
+}
+
+// -----------------------------------------------------------------------------
+// Fixture: a diagram as wide as the Prism single-cycle datapath
+// -----------------------------------------------------------------------------
+// Blocks span x = [60, 5678] and y = [60, 2356]. The old fixed scene rectangle
+// ended at x = 5000, so the right-hand column could not be reached.
+circus::Diagram wideDiagram()
+{
+    circus::Diagram diagram;
+    diagram.topModule = "datapath";
+
+    auto addBlock = [&diagram](const std::string& id, circus::BlockKind kind, double x, double y,
+                               double w, double h) {
+        circus::DiagramBlock block;
+        block.id = id;
+        block.kind = kind;
+        block.moduleName = id;
+        block.instanceName = (kind == circus::BlockKind::Module ? "u_" : "") + id;
+        block.x = x;
+        block.y = y;
+        block.w = w;
+        block.h = h;
+        diagram.blocks.push_back(block);
+    };
+    addBlock("irq", circus::BlockKind::InputPin, 60, 1078, 140, 44);
+    addBlock("fetch", circus::BlockKind::Module, 400, 60, 240, 300);
+    addBlock("decode", circus::BlockKind::Module, 1500, 700, 260, 420);
+    addBlock("alu", circus::BlockKind::Module, 2900, 1200, 220, 260);
+    addBlock("csr", circus::BlockKind::Module, 4300, 2000, 240, 356);
+    addBlock("halted", circus::BlockKind::OutputPin, 5538, 1132, 140, 44);
+
+    auto addWire = [&diagram](const std::string& id, const std::string& from, const std::string& to,
+                              const std::string& fromPort, const std::string& toPort) {
+        circus::DiagramWire wire;
+        wire.id = id;
+        wire.sourceBlockId = from;
+        wire.targetBlockId = to;
+        wire.sourcePort = fromPort;
+        wire.targetPort = toPort;
+        wire.signalName = id;
+        diagram.wires.push_back(wire);
+    };
+    addWire("w_irq", "irq", "fetch", "", "irq");
+    addWire("w_instr", "fetch", "decode", "instr", "instr");
+    addWire("w_op", "decode", "alu", "op", "op");
+    addWire("w_result", "alu", "csr", "result", "wdata");
+    addWire("w_halted", "csr", "halted", "halted", "");
+    return diagram;
+}
+
+// -----------------------------------------------------------------------------
+// Synthetic input
+// -----------------------------------------------------------------------------
+
+void sendMouse(DiagramView& view, QEvent::Type type, const QPoint& pos, Qt::MouseButton button,
+               Qt::MouseButtons held, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    QMouseEvent event(type, QPointF(pos), QPointF(view.viewport()->mapToGlobal(pos)), button, held,
+                      modifiers);
+    QApplication::sendEvent(view.viewport(), &event);
+}
+
+// Presses `button` at `from`, moves to `to` in `steps` straight steps, and
+// releases. Calls `afterEachMove(cursor)` after every move, if given.
+template <typename AfterMove>
+void dragWith(DiagramView& view, Qt::MouseButton button, const QPoint& from, const QPoint& to,
+              int steps, Qt::KeyboardModifiers modifiers, AfterMove afterEachMove)
+{
+    sendMouse(view, QEvent::MouseButtonPress, from, button, button, modifiers);
+    for (int step = 1; step <= steps; ++step) {
+        const QPoint cursor = from + (to - from) * step / steps;
+        sendMouse(view, QEvent::MouseMove, cursor, Qt::NoButton, button, modifiers);
+        afterEachMove(cursor);
+    }
+    sendMouse(view, QEvent::MouseButtonRelease, to, button, Qt::NoButton, modifiers);
+}
+
+void drag(DiagramView& view, Qt::MouseButton button, const QPoint& from, const QPoint& to,
+          int steps = 8, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    dragWith(view, button, from, to, steps, modifiers, [](const QPoint&) {});
+}
+
+// Sends one scroll step. A touchpad fills `pixelDelta`; a mouse wheel leaves
+// it null and reports `angleDelta` (120 per notch). Returns whether the view
+// accepted the event (an ignored one would go on to scroll the canvas).
+bool sendWheel(DiagramView& view, const QPoint& pos, const QPoint& pixelDelta, const QPoint& angleDelta,
+               Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    QWheelEvent event(QPointF(pos), QPointF(view.viewport()->mapToGlobal(pos)), pixelDelta, angleDelta,
+                      Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+    event.ignore();
+    QApplication::sendEvent(view.viewport(), &event);
+    return event.isAccepted();
+}
+
+// How many window pixels `scenePoint` is away from `viewportPos`, along the
+// worse of the two axes. A scene point rarely falls exactly on a pixel, so a
+// point that was grabbed and carried somewhere can read as 1 pixel off.
+int pixelsApart(const DiagramView& view, const QPointF& scenePoint, const QPoint& viewportPos)
+{
+    const QPoint offset = view.mapFromScene(scenePoint) - viewportPos;
+    return std::max(std::abs(offset.x()), std::abs(offset.y()));
+}
+
+// Sets the zoom through the wheel, as a user would, and checks it arrived.
+void zoomTo(DiagramView& view, double zoom)
+{
+    const QPoint center = view.viewport()->rect().center();
+    for (int guard = 0; guard < 400 && std::abs(view.zoomFactor() - zoom) > 1e-9; ++guard) {
+        // The wheel angle (in notches) that takes the current zoom to `zoom`.
+        const double notches = std::log(zoom / view.zoomFactor()) / std::log(DiagramView::kZoomPerNotch);
+        const int angle = std::clamp(static_cast<int>(std::lround(notches * 120.0)), -1200, 1200);
+        if (angle == 0) {
+            break;
+        }
+        sendWheel(view, center, QPoint(), QPoint(0, angle));
+    }
+    check(std::abs(view.zoomFactor() - zoom) < zoom * 0.01,
+          "could not reach zoom " + std::to_string(zoom) + ", got " + std::to_string(view.zoomFactor()));
+}
+
+// A viewport position with no block or wire under it, after scrolling the
+// far top-left margin of the canvas into view.
+QPoint emptyCanvasPoint(DiagramView& view, DiagramScene& scene)
+{
+    const QPointF beyondDiagram = scene.itemsBoundingRect().topLeft() - QPointF(1500, 1500);
+    const QPoint center = view.viewport()->rect().center();
+    const QPoint now = view.mapFromScene(beyondDiagram);
+    drag(view, Qt::MiddleButton, now, center, 4);
+    check(view.itemAt(center) == nullptr, "expected empty canvas beyond the diagram's corner");
+    return center;
+}
+
+// -----------------------------------------------------------------------------
+// Test 1: the scene rectangle follows the diagram
+// -----------------------------------------------------------------------------
+void testSceneRectFollowsDiagram(DiagramScene& scene, DiagramView& view, const std::string& label)
+{
+    const double margin = DiagramScene::kCanvasMargin;
+    check(margin >= 4000.0, "the canvas margin should be at least 4000 scene units");
+
+    // True when `block` and `margin` units around it lie inside both the
+    // scene's rectangle and the view's pannable area.
+    auto wellInside = [&](const BlockItem* block) {
+        const QRectF needed = block->sceneBoundingRect().adjusted(-margin, -margin, margin, margin);
+        // A hair of tolerance: the rectangle is built from the same numbers.
+        const QRectF sceneRect = scene.sceneRect().adjusted(-0.5, -0.5, 0.5, 0.5);
+        const QRectF pannable = view.sceneRect().adjusted(-0.5, -0.5, 0.5, 0.5);
+        return sceneRect.contains(needed) && pannable.contains(needed);
+    };
+
+    check(!scene.blockItems().isEmpty(), label + ": the diagram has no blocks");
+    double rightmost = 0.0;
+    for (const BlockItem* block : scene.blockItems()) {
+        rightmost = std::max(rightmost, block->sceneBoundingRect().right());
+        check(wellInside(block), label + ": block " + block->id().toStdString() +
+                                     " is not well inside the scene rectangle");
+    }
+
+    // Move a block far away: the rectangle follows once events are processed.
+    BlockItem* moved = scene.blockItems().first();
+    const QPointF home = moved->pos();
+    moved->setPos(21000.0, -9000.0);
+    QApplication::processEvents();
+    check(wellInside(moved), label + ": the scene rectangle did not follow a moved block");
+
+    // Move it back: the rectangle shrinks again (it is not grow-only).
+    moved->setPos(home);
+    QApplication::processEvents();
+    check(scene.sceneRect().right() < 21000.0, label + ": the scene rectangle did not shrink back");
+
+    // Add a block far below, then delete it.
+    BlockItem* added = scene.addNewBlock(circus::BlockKind::Module, QPointF(900.0, 15000.0));
+    QApplication::processEvents();
+    check(wellInside(added), label + ": the scene rectangle did not follow an added block");
+    scene.clearSelection();
+    added->setSelected(true);
+    scene.deleteSelection();
+    QApplication::processEvents();
+    check(scene.sceneRect().bottom() < 15000.0, label + ": the scene rectangle kept a deleted block");
+    scene.clearSelection();
+
+    pass(label + ": every block is at least " + std::to_string(static_cast<int>(margin)) +
+         " units inside the scene rectangle (rightmost edge x = " +
+         std::to_string(static_cast<int>(rightmost)) + ")");
+}
+
+// -----------------------------------------------------------------------------
+// Test 2: every block can be dragged anywhere in the window, at any zoom
+// -----------------------------------------------------------------------------
+void testEveryBlockReachable(DiagramScene& scene, DiagramView& view, const std::string& label)
+{
+    const QRect window = view.viewport()->rect();
+    const QPoint targets[] = {window.center(), window.topLeft(), window.topRight(),
+                              window.bottomLeft(), window.bottomRight()};
+    int drags = 0;
+    for (const double zoom : {DiagramView::kMinZoom, 0.3, 1.0, DiagramView::kMaxZoom}) {
+        zoomTo(view, zoom);
+        // Scrolling needs a range: a 0..0 scrollbar is what froze panning.
+        check(view.horizontalScrollBar()->maximum() > view.horizontalScrollBar()->minimum(),
+              label + ": no horizontal scroll range at zoom " + std::to_string(zoom));
+        check(view.verticalScrollBar()->maximum() > view.verticalScrollBar()->minimum(),
+              label + ": no vertical scroll range at zoom " + std::to_string(zoom));
+
+        for (const BlockItem* block : scene.blockItems()) {
+            const QPointF blockCenter = block->sceneBoundingRect().center();
+            for (const QPoint& target : targets) {
+                // Grab the block's center with the middle button (which pans
+                // even over a block) and carry it to the target.
+                drag(view, Qt::MiddleButton, view.mapFromScene(blockCenter), target, 3);
+                ++drags;
+                check(pixelsApart(view, blockCenter, target) <= 1,
+                      label + ": block " + block->id().toStdString() + " could not be dragged to " +
+                          describe(target) + " at zoom " + std::to_string(zoom) + "; it stopped at " +
+                          describe(view.mapFromScene(blockCenter)));
+            }
+        }
+    }
+    pass(label + ": every block reaches the window's center and corners at 5%, 30%, 100% and 600% (" +
+         std::to_string(drags) + " drags)");
+}
+
+// -----------------------------------------------------------------------------
+// Test 3: scrolling zooms around the cursor and never scrolls the canvas
+// -----------------------------------------------------------------------------
+void testScrollZooms(DiagramScene& scene, DiagramView& view, const std::string& label)
+{
+    view.fitDiagramInView();
+    const QPoint cursor(617, 203); // Deliberately off-center.
+
+    // Sends one scroll step at `cursor` and checks: the zoom changed by
+    // exactly `expectedFactor`, the event was consumed, and the scene point
+    // under the cursor did not move (so nothing scrolled).
+    auto expectZoom = [&](const QPoint& pixelDelta, const QPoint& angleDelta,
+                          Qt::KeyboardModifiers modifiers, double expectedFactor,
+                          const std::string& what) {
+        const double before = view.zoomFactor();
+        const QPointF underCursor = view.mapToScene(cursor);
+        check(sendWheel(view, cursor, pixelDelta, angleDelta, modifiers),
+              label + ": " + what + " was not consumed, so the canvas would scroll");
+        const double factor = view.zoomFactor() / before;
+        check(std::abs(factor - expectedFactor) < 1e-9,
+              label + ": " + what + " zoomed by " + std::to_string(factor) + ", expected " +
+                  std::to_string(expectedFactor));
+        check(pixelsApart(view, underCursor, cursor) <= 1,
+              label + ": " + what + " moved the point under the cursor to " +
+                  describe(view.mapFromScene(underCursor)));
+    };
+
+    const double perPixel = DiagramView::kZoomPerPixel;
+    const double perNotch = DiagramView::kZoomPerNotch;
+
+    // Touchpad two-finger scroll: this used to move the canvas up and down.
+    expectZoom(QPoint(0, 30), QPoint(0, 60), Qt::NoModifier, std::pow(perPixel, 30), "touchpad scroll up");
+    expectZoom(QPoint(0, -30), QPoint(0, -60), Qt::NoModifier, std::pow(perPixel, -30),
+               "touchpad scroll down");
+    expectZoom(QPoint(0, 12), QPoint(0, 24), Qt::ControlModifier, std::pow(perPixel, 12),
+               "Ctrl + touchpad scroll");
+    // A diagonal swipe zooms by its vertical part only.
+    expectZoom(QPoint(25, 10), QPoint(50, 20), Qt::NoModifier, std::pow(perPixel, 10),
+               "diagonal touchpad scroll");
+
+    // Mouse wheel: one notch is 120.
+    expectZoom(QPoint(), QPoint(0, 120), Qt::NoModifier, perNotch, "wheel notch up");
+    expectZoom(QPoint(), QPoint(0, -120), Qt::NoModifier, 1.0 / perNotch, "wheel notch down");
+    expectZoom(QPoint(), QPoint(0, 120), Qt::ControlModifier, perNotch, "Ctrl + wheel notch");
+    // X11 touchpads report fractions of a notch and no pixel distance.
+    expectZoom(QPoint(), QPoint(0, 15), Qt::NoModifier, std::pow(perNotch, 15.0 / 120.0),
+               "fractional wheel step");
+
+    // A sideways scroll changes nothing at all.
+    const int scrollX = view.horizontalScrollBar()->value();
+    const int scrollY = view.verticalScrollBar()->value();
+    expectZoom(QPoint(40, 0), QPoint(80, 0), Qt::NoModifier, 1.0, "sideways touchpad scroll");
+    expectZoom(QPoint(), QPoint(120, 0), Qt::NoModifier, 1.0, "sideways wheel");
+    check(view.horizontalScrollBar()->value() == scrollX && view.verticalScrollBar()->value() == scrollY,
+          label + ": a sideways scroll moved the canvas");
+
+    // Smoothness: a long touchpad swipe arrives as many small steps. Each
+    // step changes the zoom by under 2%, and the canvas does not creep: after
+    // 120 steps in and 120 back out, the point that started under the cursor
+    // is under it again. (Re-reading the point under the cursor at every
+    // step, instead of holding one anchor, lets it creep by several pixels.)
+    // Start at 50%: the swipe multiplies the zoom by about 6.8, and must
+    // stay under the 600% limit to keep zooming at every step.
+    zoomTo(view, 0.5);
+    const QPointF held = view.mapToScene(cursor);
+    const double startZoom = view.zoomFactor();
+    for (const int pixels : {4, -4}) {
+        for (int step = 0; step < 120; ++step) {
+            const double before = view.zoomFactor();
+            sendWheel(view, cursor, QPoint(0, pixels), QPoint(0, pixels * 2));
+            const double change = std::abs(view.zoomFactor() / before - 1.0);
+            check(change > 0.0 && change < 0.02, label + ": a touchpad step jumped the zoom by " +
+                                                   std::to_string(change * 100.0) + "%");
+            // `held` sits within half a pixel of the anchor at the start,
+            // and that distance scales with the zoom like everything else.
+            const double allowed = 1.0 + 0.5 * view.zoomFactor() / startZoom;
+            check(pixelsApart(view, held, cursor) <= allowed,
+                  label + ": the point under the cursor crept to " + describe(view.mapFromScene(held)) +
+                      " during a smooth zoom");
+        }
+    }
+    check(std::abs(view.zoomFactor() / startZoom - 1.0) < 1e-6,
+          label + ": zooming in and back out did not return to the same zoom");
+    check(pixelsApart(view, held, cursor) <= 1,
+          label + ": after zooming in and back out the point under the cursor is at " +
+              describe(view.mapFromScene(held)));
+
+    // The zoom stops at its limits. Do it over the rightmost block, from 5%
+    // to 600% and back: the block must stay under the cursor all the way.
+    double rightEdge = 0.0;
+    const BlockItem* rightmost = nullptr;
+    for (const BlockItem* block : scene.blockItems()) {
+        if (block->sceneBoundingRect().right() > rightEdge) {
+            rightEdge = block->sceneBoundingRect().right();
+            rightmost = block;
+        }
+    }
+    zoomTo(view, DiagramView::kMinZoom);
+    drag(view, Qt::MiddleButton, view.mapFromScene(rightmost->sceneBoundingRect().center()), cursor, 3);
+    auto rightmostUnderCursor = [&]() {
+        return rightmost->sceneBoundingRect().contains(view.mapToScene(cursor));
+    };
+    check(rightmostUnderCursor(), label + ": could not bring the rightmost block under the cursor");
+    for (int notch = 0; notch < 60; ++notch) {
+        sendWheel(view, cursor, QPoint(), QPoint(0, 120));
+        check(rightmostUnderCursor(), label + ": zooming in over the rightmost block lost it at zoom " +
+                                          std::to_string(view.zoomFactor()));
+    }
+    check(std::abs(view.zoomFactor() - DiagramView::kMaxZoom) < 1e-9, label + ": zoom-in limit not reached");
+    for (int notch = 0; notch < 80; ++notch) {
+        sendWheel(view, cursor, QPoint(), QPoint(0, -120));
+        check(rightmostUnderCursor(), label + ": zooming out over the rightmost block lost it at zoom " +
+                                          std::to_string(view.zoomFactor()));
+    }
+    check(std::abs(view.zoomFactor() - DiagramView::kMinZoom) < 1e-9, label + ": zoom-out limit not reached");
+
+    pass(label + ": wheel and touchpad scrolling zoom around the cursor and never scroll the canvas");
+}
+
+// -----------------------------------------------------------------------------
+// Test 4: dragging pans; clicking empty canvas clears the selection
+// -----------------------------------------------------------------------------
+void testDragPans(DiagramScene& scene, DiagramView& view, const std::string& label)
+{
+    zoomTo(view, 0.6);
+    BlockItem* block = scene.blockItems().first();
+    const QPointF blockCenter = block->sceneBoundingRect().center();
+    const QPoint windowCenter = view.viewport()->rect().center();
+
+    // --- Left-drag on empty canvas: the grabbed point follows the cursor on
+    //     every single move, and the selection survives the drag.
+    const QPoint empty = emptyCanvasPoint(view, scene);
+    scene.clearSelection();
+    block->setSelected(true);
+    const QPointF grabbed = view.mapToScene(empty);
+    dragWith(view, Qt::LeftButton, empty, empty + QPoint(-233, 141), 47, Qt::NoModifier,
+             [&](const QPoint& cursor) {
+                 check(pixelsApart(view, grabbed, cursor) == 0,
+                       label + ": the canvas slipped under the cursor during a left-drag pan");
+             });
+    check(block->isSelected(), label + ": a pan drag cleared the selection");
+
+    // --- Zooming straight after a pan must not jump: the point under the
+    //     cursor stays put. (Qt's AnchorUnderMouse got this wrong.)
+    const QPoint afterPan = empty + QPoint(-233, 141);
+    const QPointF underCursor = view.mapToScene(afterPan);
+    sendWheel(view, afterPan, QPoint(0, 20), QPoint(0, 40));
+    check(pixelsApart(view, underCursor, afterPan) <= 1, label + ": the first zoom after a pan jumped");
+    sendWheel(view, afterPan, QPoint(0, -20), QPoint(0, -40));
+
+    // --- A click on empty canvas, without moving, clears the selection and
+    //     does not move the canvas.
+    check(view.itemAt(afterPan) == nullptr, label + ": expected empty canvas for the click test");
+    const QPointF beforeClick = view.mapToScene(afterPan);
+    sendMouse(view, QEvent::MouseButtonPress, afterPan, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(view, QEvent::MouseButtonRelease, afterPan, Qt::LeftButton, Qt::NoButton);
+    check(scene.selectedItems().isEmpty(), label + ": a click on empty canvas kept the selection");
+    check(pixelsApart(view, beforeClick, afterPan) == 0, label + ": a click moved the canvas");
+
+    // --- Shift + left-drag on empty canvas selects; it does not pan.
+    const QPointF beforeShift = view.mapToScene(afterPan);
+    drag(view, Qt::LeftButton, afterPan, afterPan + QPoint(90, 70), 6, Qt::ShiftModifier);
+    check(pixelsApart(view, beforeShift, afterPan) == 0, label + ": Shift + drag panned the canvas");
+
+    // --- Middle-drag starting over a block pans; the block stays put.
+    drag(view, Qt::MiddleButton, view.mapFromScene(blockCenter), windowCenter, 4);
+    const QPointF blockPos = block->pos();
+    check(view.itemAt(windowCenter) != nullptr, label + ": expected the block under the window center");
+    drag(view, Qt::MiddleButton, windowCenter, windowCenter + QPoint(120, -80), 10);
+    check(block->pos() == blockPos, label + ": a middle-drag moved the block");
+    check(pixelsApart(view, blockCenter, windowCenter + QPoint(120, -80)) == 0,
+          label + ": a middle-drag over a block did not pan");
+
+    // --- Space + left-drag over a block pans too.
+    drag(view, Qt::MiddleButton, view.mapFromScene(blockCenter), windowCenter, 4);
+    QKeyEvent spaceDown(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+    QApplication::sendEvent(&view, &spaceDown);
+    drag(view, Qt::LeftButton, windowCenter, windowCenter + QPoint(-150, 60), 10);
+    QKeyEvent spaceUp(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+    QApplication::sendEvent(&view, &spaceUp);
+    check(block->pos() == blockPos, label + ": Space + drag moved the block");
+    check(pixelsApart(view, blockCenter, windowCenter + QPoint(-150, 60)) == 0,
+          label + ": Space + drag over a block did not pan");
+
+    // --- A plain left-drag on a block still moves the block, not the canvas.
+    drag(view, Qt::MiddleButton, view.mapFromScene(blockCenter), windowCenter, 4);
+    const QPointF emptyCorner = view.mapToScene(QPoint(5, 5));
+    drag(view, Qt::LeftButton, windowCenter, windowCenter + QPoint(60, 40), 10);
+    check(block->pos() != blockPos, label + ": a left-drag on a block did not move it");
+    check(pixelsApart(view, emptyCorner, QPoint(5, 5)) == 0, label + ": moving a block panned the canvas");
+    block->setPos(blockPos);
+    scene.clearSelection();
+    QApplication::processEvents();
+
+    pass(label + ": drags pan with the canvas glued to the cursor; clicks clear the selection");
+}
+
+// Runs the four canvas tests on one diagram.
+void testCanvas(const circus::Diagram& diagram, const std::string& label)
+{
+    DiagramScene scene;
+    DiagramView view(&scene);
+    view.resize(1000, 700);
+    view.show();
+    QApplication::processEvents();
+
+    scene.loadDiagram(diagram);
+    view.fitDiagramInView();
+    QApplication::processEvents();
+
+    // Fit View shows the whole diagram.
+    const QRectF shown = view.visibleSceneRect();
+    check(shown.contains(scene.itemsBoundingRect()), label + ": Fit View does not show the whole diagram");
+
+    testSceneRectFollowsDiagram(scene, view, label);
+    testEveryBlockReachable(scene, view, label);
+    testScrollZooms(scene, view, label);
+    testDragPans(scene, view, label);
+}
+
+// -----------------------------------------------------------------------------
+// Test 5: the editor picker is always visible in the toolbar
+// -----------------------------------------------------------------------------
+void testEditorPickerAlwaysVisible()
+{
+    circus::ui::MainWindow window;
+    check(window.minimumWidth() <= 1280,
+          "the window's minimum width (" + std::to_string(window.minimumWidth()) +
+              ") should allow a 1280-pixel window");
+
+    auto* toolbar = window.findChild<QToolBar*>(QStringLiteral("mainToolbar"));
+    auto* picker = window.findChild<QComboBox*>(QStringLiteral("ideCombo"));
+    check(toolbar != nullptr && picker != nullptr, "main toolbar or editor picker not found");
+    check(picker->count() > 0, "the editor picker lists no editors");
+
+    // Try the narrowest window the user can make, then common sizes. A
+    // request below the minimum is raised to the minimum by Qt.
+    window.show();
+    for (const int width : {200, 1280, 1440}) {
+        window.resize(width, 800);
+        QApplication::processEvents();
+
+        // The picker's rectangle, in window coordinates.
+        const QRect pickerRect(picker->mapTo(&window, QPoint(0, 0)), picker->size());
+        check(picker->isVisible(), "the editor picker is hidden at window width " +
+                                       std::to_string(window.width()));
+        check(window.rect().contains(pickerRect),
+              "the editor picker is cut off at window width " + std::to_string(window.width()));
+
+        // Qt's overflow (">>") button appears when toolbar items do not fit.
+        auto* overflow = toolbar->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
+        check(overflow == nullptr || !overflow->isVisible(),
+              "toolbar items overflow at window width " + std::to_string(window.width()));
+    }
+    pass("the \"Open HDL in\" editor picker is fully visible from the minimum window width (" +
+         std::to_string(window.minimumWidth()) + " px) up");
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    QApplication app(argc, argv);
+
+    // Keep QSettings (the remembered editor) out of the user's real config.
+    QTemporaryDir settingsDir;
+    check(settingsDir.isValid(), "could not create a temporary settings folder");
+    QApplication::setApplicationName(QStringLiteral("CircusUiTests"));
+    QApplication::setOrganizationName(QStringLiteral("CircusUiTests"));
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
+
+    // The same theme as the application: it sets fonts and paddings, which
+    // decide how wide the toolbar is.
+    circus::ui::applyCircusDarkTheme(app);
+
+    // The fixture must reach past x = 5000, where the canvas used to end.
+    const circus::Diagram fixture = wideDiagram();
+    double fixtureRight = 0.0;
+    for (const circus::DiagramBlock& block : fixture.blocks) {
+        fixtureRight = std::max(fixtureRight, block.x + block.w);
+    }
+    check(fixtureRight > 5000.0, "the wide fixture should reach past x = 5000");
+    testCanvas(fixture, "wide fixture");
+
+    // Extra diagrams named on the command line.
+    for (int i = 1; i < argc; ++i) {
+        circus::Diagram diagram;
+        std::string error;
+        check(circus::loadDiagramFromFile(argv[i], diagram, &error),
+              std::string("cannot load ") + argv[i] + ": " + error);
+        testCanvas(diagram, argv[i]);
+    }
+
+    testEditorPickerAlwaysVisible();
+
+    std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
+    return 0;
+}

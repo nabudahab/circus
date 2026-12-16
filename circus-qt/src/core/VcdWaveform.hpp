@@ -1,0 +1,81 @@
+#pragma once
+
+// =============================================================================
+// VcdWaveform.hpp - Plain C++20 VCD waveform reader & clock-cycle indexer
+// =============================================================================
+// Reads standard IEEE 1364 VCD files produced by Verilator (or Icarus, Vivado
+// xsim, Questa, etc.) and indexes signal changes by timestamp and by clock
+// cycle so Circus can scrub cycle-by-cycle and display any wire's exact bits
+// (including arbitrary widths > 64 bits and 4-state 0/1/x/z values).
+// =============================================================================
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace circus {
+
+// Metadata for one signal declared in a VCD header ($var ... $end).
+struct VcdSignal {
+    std::string idCode;   // Short VCD identifier symbol (e.g. "!", "#")
+    std::string fullName; // Dot-separated hierarchy path, e.g. "tb_pipe.dut.total"
+    std::string shortName;// Leaf signal name, e.g. "total"
+    int         width = 1;
+};
+
+// One value change event for a signal at a specific simulation timestamp.
+struct VcdSample {
+    uint64_t    time = 0;
+    std::string bits; // MSB-first bit string using '0', '1', 'x', 'z'
+};
+
+class VcdWaveform {
+public:
+    // Loads and parses a `.vcd` file from disk.
+    // Returns true on success; populates `errorOut` on failure.
+    bool loadFromFile(const std::string& filePath, std::string* errorOut = nullptr);
+
+    // Metadata queries
+    const std::string&            timescale() const { return timescale_; }
+    uint64_t                      maxTime() const { return maxTime_; }
+    const std::vector<VcdSignal>& signals() const { return signals_; }
+
+    // Finds a signal by exact hierarchical name, or by best suffix match
+    // (e.g., querying "u_alu.op" matches "tb_top.dut.u_alu.op").
+    // Returns -1 if no signal matches.
+    int findSignalIndex(const std::string& nameOrSuffix) const;
+
+    // Returns the bit string (MSB-first, e.g. "0101" or "x") of `signalIndex`
+    // at simulation timestamp `time`. Returns std::nullopt if no value exists
+    // at or before `time`.
+    std::optional<std::string> valueAtTime(int signalIndex, uint64_t time) const;
+
+    // Convenience overload: looks up by signal name/suffix and queries `time`.
+    std::optional<std::string> valueAtTime(const std::string& nameOrSuffix,
+                                           uint64_t time) const;
+
+    // Scans a clock signal (defaulting to the first signal named "clk" if
+    // `clockName` is empty) and returns the timestamps of every rising edge
+    // (0 -> 1 transition). Each entry index corresponds to clock cycle 0, 1, 2...
+    std::vector<uint64_t> extractClockCycles(const std::string& clockName = "clk",
+                                             bool risingEdge = true) const;
+
+    // Returns all unique simulation timestamps present in the waveform.
+    const std::vector<uint64_t>& timestamps() const { return timestamps_; }
+
+private:
+    std::string timescale_ = "1ns";
+    uint64_t    maxTime_   = 0;
+
+    std::vector<VcdSignal> signals_;
+    // Maps VCD short idCode -> list of signal indices sharing that alias.
+    std::unordered_map<std::string, std::vector<int>> idToSignalIndices_;
+    // Indexed by signalIndex -> chronologically sorted value changes.
+    std::vector<std::vector<VcdSample>> samples_;
+    // All unique timestamps encountered in the dump.
+    std::vector<uint64_t> timestamps_;
+};
+
+} // namespace circus

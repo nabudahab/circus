@@ -1,0 +1,1388 @@
+// =============================================================================
+// MainWindow.cpp - Menus, toolbars, docks and the RTL / simulation workflows.
+// =============================================================================
+
+// Core headers use `signals` as a member name (InterfaceDef::signals,
+// VcdWaveform::signals()), which clashes with Qt's `signals` keyword macro.
+// QT_NO_KEYWORDS turns Qt's lowercase keywords off; this file uses the
+// equivalent Q_SIGNALS / Q_EMIT macros instead. It must come before any
+// Qt include.
+#ifndef QT_NO_KEYWORDS
+#define QT_NO_KEYWORDS
+#endif
+
+#include "ui/MainWindow.hpp"
+
+#include "core/DiagramIO.hpp"
+#include "core/MismatchChecker.hpp"
+#include "core/RtlGenerator.hpp"
+#include "core/SlangFrontend.hpp"
+#include "core/VerilatorSim.hpp"
+#include "ui/DiagramItems.hpp"
+#include "ui/DiagramScene.hpp"
+#include "ui/DiagramView.hpp"
+#include "ui/InspectorPanel.hpp"
+#include "ui/SimToolbar.hpp"
+#include "ui/Theme.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDir>
+#include <QDirIterator>
+#include <QDockWidget>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QInputDialog>
+#include <QKeySequence>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStatusBar>
+#include <QStyle>
+#include <QTextStream>
+#include <QThread>
+#include <QTime>
+#include <QToolBar>
+
+#include <memory>
+
+namespace circus::ui {
+
+namespace {
+
+// Extra data stored on each Problems list row.
+constexpr int kRoleElementId = Qt::UserRole;      // Block or wire id to select
+constexpr int kRoleFile = Qt::UserRole + 1;       // RTL file to open
+constexpr int kRoleLine = Qt::UserRole + 2;       // 1-based RTL line
+
+const QString kDiagramSuffix = QStringLiteral(".circus.json");
+
+QString toQ(const std::string& text)
+{
+    return QString::fromStdString(text);
+}
+
+// "path/to/file.sv:12"
+QString describeLocation(const circus::SourceLocation& location)
+{
+    return QStringLiteral("%1:%2").arg(toQ(location.file)).arg(location.line);
+}
+
+} // namespace
+
+// =============================================================================
+// Construction
+// =============================================================================
+
+MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
+{
+    // The scene holds the diagram; the view shows it. Passing `this` as the
+    // parent makes Qt delete them together with the window.
+    scene_ = new DiagramScene(this);
+    view_ = new DiagramView(scene_, this);
+    setCentralWidget(view_);
+
+    createActions();
+    createMenus();
+    createToolbars();
+    createDocks();
+    createStatusBar();
+    connectSignals();
+    populateIdes();
+
+    resize(1440, 900);
+    setCurrentFile(QString());
+    showProblemsNote(tr("Check not run yet. Use RTL > Check Mismatches."), false);
+    log(tr("Circus ready. Draw a diagram, or use RTL > Import from RTL to start from code."));
+}
+
+MainWindow::~MainWindow()
+{
+    // A QThread must not be destroyed while running: wait for the task.
+    if (worker_ != nullptr && worker_->isRunning()) {
+        worker_->wait();
+    }
+    // Detach the scene from our `waveform_` member and disconnect selection
+    // signals BEFORE C++ destroys `waveform_` (which happens before Qt's
+    // ~QMainWindow() deletes child QObjects like `scene_` and `inspector_`).
+    if (scene_ != nullptr) {
+        scene_->disconnect();
+        scene_->clearLiveValues();
+    }
+}
+
+void MainWindow::createActions()
+{
+    // A QAction is one command that can appear in menus and toolbars at the
+    // same time, with one shortcut, one enabled state and one handler.
+    auto makeAction = [this](const QString& text, const QKeySequence& shortcut,
+                             const QString& tip) {
+        auto* action = new QAction(text, this);
+        if (!shortcut.isEmpty()) {
+            action->setShortcut(shortcut);
+        }
+        action->setToolTip(shortcut.isEmpty()
+                               ? tip
+                               : QStringLiteral("%1 (%2)").arg(tip, shortcut.toString(QKeySequence::NativeText)));
+        action->setStatusTip(tip);
+        return action;
+    };
+    QStyle* s = style();
+
+    // ---- File ----
+    newAction_ = makeAction(tr("&New Diagram"), QKeySequence::New, tr("Start an empty diagram"));
+    newAction_->setIcon(s->standardIcon(QStyle::SP_FileIcon));
+    openAction_ = makeAction(tr("&Open..."), QKeySequence::Open, tr("Open a .circus.json diagram"));
+    openAction_->setIcon(s->standardIcon(QStyle::SP_DialogOpenButton));
+    saveAction_ = makeAction(tr("&Save"), QKeySequence::Save, tr("Save the diagram"));
+    saveAction_->setIcon(s->standardIcon(QStyle::SP_DialogSaveButton));
+    saveAsAction_ = makeAction(tr("Save &As..."), QKeySequence::SaveAs, tr("Save the diagram to a new file"));
+    rtlSourcesAction_ = makeAction(tr("Set RTL &Sources..."), QKeySequence(),
+                                   tr("Choose the SystemVerilog files used for checks and simulation"));
+    quitAction_ = makeAction(tr("&Quit"), QKeySequence::Quit, tr("Close Circus"));
+
+    // ---- Edit ----
+    // Delete/Backspace on the canvas is handled by the scene (so typing in
+    // Inspector fields is never mistaken for a delete). The menu entry is
+    // here for discoverability.
+    deleteAction_ = makeAction(tr("&Delete Selected\tDel"), QKeySequence(),
+                               tr("Delete the selected blocks and wires"));
+    selectAllAction_ = makeAction(tr("Select &All"), QKeySequence::SelectAll, tr("Select every block and wire"));
+
+    // ---- Canvas ----
+    addModuleAction_ = makeAction(tr("Add &Module"), QKeySequence(Qt::Key_M), tr("Add a module instance block"));
+    addInputAction_ = makeAction(tr("Add &Input Pin"), QKeySequence(Qt::Key_I), tr("Add a top-level input pin"));
+    addOutputAction_ = makeAction(tr("Add &Output Pin"), QKeySequence(Qt::Key_O), tr("Add a top-level output pin"));
+    wireModeAction_ = makeAction(tr("Draw &Wire"), QKeySequence(Qt::Key_W),
+                                 tr("Click a source block, then a target block, to connect them"));
+    wireModeAction_->setCheckable(true); // Toggle: stays pressed while active
+    fitViewAction_ = makeAction(tr("&Fit View"), QKeySequence(Qt::Key_F), tr("Zoom to show the whole diagram"));
+    resetZoomAction_ = makeAction(tr("&Reset Zoom"), QKeySequence(Qt::CTRL | Qt::Key_0), tr("Zoom to 100%"));
+
+    // ---- RTL & verification ----
+    generateAction_ = makeAction(tr("&Generate RTL..."), QKeySequence(Qt::CTRL | Qt::Key_G),
+                                 tr("Write SystemVerilog skeletons and a testbench from the diagram"));
+    importFilesAction_ = makeAction(tr("&Import from RTL Files..."), QKeySequence(Qt::CTRL | Qt::Key_I),
+                                    tr("Build a diagram from SystemVerilog files (elaborated with slang)"));
+    importFolderAction_ = makeAction(tr("Import from RTL &Folder..."), QKeySequence(),
+                                     tr("Build a diagram from every SystemVerilog file in a folder"));
+    checkAction_ = makeAction(tr("&Check Mismatches"), QKeySequence(Qt::Key_F5),
+                              tr("Compare the diagram with the elaborated RTL"));
+    checkAction_->setIcon(s->standardIcon(QStyle::SP_DialogApplyButton));
+
+    // ---- Simulation ----
+    runSimAction_ = makeAction(tr("&Run Verilator"), QKeySequence(Qt::CTRL | Qt::Key_R),
+                               tr("Simulate the testbench with Verilator and load the waveform"));
+    loadVcdAction_ = makeAction(tr("&Load VCD..."), QKeySequence(Qt::CTRL | Qt::Key_L),
+                                tr("Open an existing VCD waveform"));
+
+    // ---- Help ----
+    controlsAction_ = makeAction(tr("Canvas &Controls"), QKeySequence(), tr("Mouse and keyboard controls"));
+    aboutAction_ = makeAction(tr("&About Circus"), QKeySequence(), tr("About Circus"));
+
+    busyActions_ = {newAction_,          openAction_,  generateAction_, importFilesAction_,
+                    importFolderAction_, checkAction_, runSimAction_,   loadVcdAction_};
+}
+
+void MainWindow::createMenus()
+{
+    // menuBar() creates the QMenuBar on first use; addMenu() adds a menu.
+    QMenu* file = menuBar()->addMenu(tr("&File"));
+    file->addActions({newAction_, openAction_, saveAction_, saveAsAction_});
+    file->addSeparator();
+    file->addAction(rtlSourcesAction_);
+    file->addSeparator();
+    file->addAction(quitAction_);
+
+    QMenu* edit = menuBar()->addMenu(tr("&Edit"));
+    edit->addActions({deleteAction_, selectAllAction_});
+
+    QMenu* canvas = menuBar()->addMenu(tr("&Canvas"));
+    canvas->addActions({addModuleAction_, addInputAction_, addOutputAction_});
+    canvas->addSeparator();
+    canvas->addAction(wireModeAction_);
+    canvas->addSeparator();
+    canvas->addActions({fitViewAction_, resetZoomAction_});
+
+    QMenu* rtl = menuBar()->addMenu(tr("&RTL"));
+    rtl->addAction(generateAction_);
+    rtl->addSeparator();
+    rtl->addActions({importFilesAction_, importFolderAction_});
+    rtl->addSeparator();
+    rtl->addAction(checkAction_);
+
+    QMenu* sim = menuBar()->addMenu(tr("&Simulation"));
+    sim->addActions({runSimAction_, loadVcdAction_});
+
+    // The View menu is filled in createDocks() with each dock's toggle.
+    menuBar()->addMenu(tr("&View"))->setObjectName(QStringLiteral("viewMenu"));
+
+    QMenu* help = menuBar()->addMenu(tr("&Help"));
+    help->addActions({controlsAction_, aboutAction_});
+}
+
+void MainWindow::createToolbars()
+{
+    // ---- Main toolbar (top) ----
+    QToolBar* main = addToolBar(tr("Main"));
+    main->setObjectName(QStringLiteral("mainToolbar"));
+    main->setMovable(false);
+    main->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
+    main->addActions({newAction_, openAction_, saveAction_});
+    main->addSeparator();
+    main->addActions({addModuleAction_, addInputAction_, addOutputAction_, wireModeAction_, fitViewAction_});
+    main->addSeparator();
+    main->addActions({generateAction_, importFilesAction_, checkAction_});
+
+    // A toolbar button shows its action's iconText. The menus keep the full
+    // names ("Import from RTL Files..."); the toolbar uses these short ones so
+    // the whole row, editor picker included, fits in a narrow window. Each
+    // button's tooltip still gives the full description and shortcut.
+    newAction_->setIconText(tr("New"));
+    addModuleAction_->setIconText(tr("Module"));
+    addInputAction_->setIconText(tr("Input"));
+    addOutputAction_->setIconText(tr("Output"));
+    wireModeAction_->setIconText(tr("Wire"));
+    fitViewAction_->setIconText(tr("Fit"));
+    generateAction_->setIconText(tr("Generate RTL"));
+    importFilesAction_->setIconText(tr("Import RTL"));
+    checkAction_->setIconText(tr("Check"));
+
+    // An expanding blank widget pushes the IDE selector to the right edge.
+    auto* spacer = new QWidget(main);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    main->addWidget(spacer);
+
+    auto* ideLabel = new QLabel(tr("Open HDL in "), main);
+    main->addWidget(ideLabel);
+    ideCombo_ = new QComboBox(main);
+    ideCombo_->setObjectName(QStringLiteral("ideCombo"));
+    ideCombo_->setToolTip(tr("Editor used when you double-click a module or press Open HDL"));
+    // Wide enough for the longest editor name, "System Default".
+    ideCombo_->setMinimumContentsLength(14);
+    ideCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    main->addWidget(ideCombo_);
+
+    // A toolbar that does not fit hides its last items behind a ">>" button,
+    // and the last item here is the editor picker. Never let the window get
+    // narrower than the toolbar, so the picker is always on screen.
+    setMinimumWidth(main->sizeHint().width());
+
+    // ---- Simulation toolbar (bottom) ----
+    simToolbar_ = new SimToolbar(this);
+    addToolBar(Qt::BottomToolBarArea, simToolbar_);
+}
+
+void MainWindow::createDocks()
+{
+    // A QDockWidget is a panel the user can move, float, tab or close.
+    // setObjectName() lets Qt remember its position between sessions.
+
+    // ---- Inspector (right) ----
+    inspector_ = new InspectorPanel(scene_, this);
+    inspectorDock_ = new QDockWidget(tr("Inspector"), this);
+    inspectorDock_->setObjectName(QStringLiteral("inspectorDock"));
+    inspectorDock_->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+    inspectorDock_->setWidget(inspector_);
+    addDockWidget(Qt::RightDockWidgetArea, inspectorDock_);
+
+    // ---- Problems (bottom) ----
+    problemsList_ = new QListWidget(this);
+    problemsList_->setWordWrap(true);
+    problemsList_->setToolTip(tr("Click to select the element; double-click to open the RTL line"));
+    problemsDock_ = new QDockWidget(tr("Problems"), this);
+    problemsDock_->setObjectName(QStringLiteral("problemsDock"));
+    problemsDock_->setWidget(problemsList_);
+    addDockWidget(Qt::BottomDockWidgetArea, problemsDock_);
+
+    // ---- Output log (bottom, tabbed with Problems) ----
+    logView_ = new QPlainTextEdit(this);
+    logView_->setReadOnly(true);
+    logView_->setFont(monospaceFont(9.0));
+    logView_->setMaximumBlockCount(10000); // Drop the oldest lines past this
+    logView_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    logDock_ = new QDockWidget(tr("Output Log"), this);
+    logDock_->setObjectName(QStringLiteral("logDock"));
+    logDock_->setWidget(logView_);
+    addDockWidget(Qt::BottomDockWidgetArea, logDock_);
+
+    // tabifyDockWidget() stacks the two bottom docks as tabs.
+    tabifyDockWidget(problemsDock_, logDock_);
+    problemsDock_->raise();
+    resizeDocks({problemsDock_}, {180}, Qt::Vertical);
+    resizeDocks({inspectorDock_}, {340}, Qt::Horizontal);
+
+    // View menu: each dock provides a checkable show/hide action.
+    if (auto* viewMenu = menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))) {
+        viewMenu->addAction(inspectorDock_->toggleViewAction());
+        viewMenu->addAction(problemsDock_->toggleViewAction());
+        viewMenu->addAction(logDock_->toggleViewAction());
+    }
+}
+
+void MainWindow::createStatusBar()
+{
+    // A permanent widget sits at the right of the status bar; temporary
+    // messages (showMessage) appear on the left.
+    zoomLabel_ = new QLabel(QStringLiteral("100%"), this);
+    zoomLabel_->setMinimumWidth(50);
+    statusBar()->addPermanentWidget(zoomLabel_);
+    statusBar()->showMessage(tr("Ready"), 3000);
+}
+
+void MainWindow::connectSignals()
+{
+    // connect(sender, &Sender::signal, receiver, &Receiver::slot) calls the
+    // slot every time the signal is emitted. A lambda can stand in for the
+    // slot; the receiver (`this`) then ensures the lambda is disconnected
+    // when the window is destroyed.
+
+    // ---- File ----
+    connect(newAction_, &QAction::triggered, this, &MainWindow::newDiagram);
+    connect(openAction_, &QAction::triggered, this, &MainWindow::openDiagram);
+    connect(saveAction_, &QAction::triggered, this, &MainWindow::saveDiagram);
+    connect(saveAsAction_, &QAction::triggered, this, &MainWindow::saveDiagramAs);
+    connect(rtlSourcesAction_, &QAction::triggered, this, &MainWindow::chooseRtlSources);
+    connect(quitAction_, &QAction::triggered, this, &MainWindow::close);
+
+    // ---- Edit ----
+    connect(deleteAction_, &QAction::triggered, scene_, &DiagramScene::deleteSelection);
+    connect(selectAllAction_, &QAction::triggered, this, [this]() {
+        for (QGraphicsItem* item : scene_->items()) {
+            if (item->flags() & QGraphicsItem::ItemIsSelectable) {
+                item->setSelected(true);
+            }
+        }
+    });
+
+    // ---- Canvas ----
+    connect(addModuleAction_, &QAction::triggered, this,
+            [this]() { addBlockAtViewCenter(circus::BlockKind::Module); });
+    connect(addInputAction_, &QAction::triggered, this,
+            [this]() { addBlockAtViewCenter(circus::BlockKind::InputPin); });
+    connect(addOutputAction_, &QAction::triggered, this,
+            [this]() { addBlockAtViewCenter(circus::BlockKind::OutputPin); });
+    connect(wireModeAction_, &QAction::toggled, scene_, &DiagramScene::setWireMode);
+    connect(scene_, &DiagramScene::wireModeChanged, this, &MainWindow::onWireModeChanged);
+    connect(fitViewAction_, &QAction::triggered, view_, &DiagramView::fitDiagramInView);
+    connect(resetZoomAction_, &QAction::triggered, view_, &DiagramView::resetZoom);
+    connect(view_, &DiagramView::zoomChanged, this, [this](double factor) {
+        zoomLabel_->setText(QStringLiteral("%1%").arg(qRound(factor * 100.0)));
+    });
+
+    // ---- RTL & verification ----
+    connect(generateAction_, &QAction::triggered, this, &MainWindow::generateRtl);
+    connect(importFilesAction_, &QAction::triggered, this, &MainWindow::importFromRtlFiles);
+    connect(importFolderAction_, &QAction::triggered, this, &MainWindow::importFromRtlFolder);
+    connect(checkAction_, &QAction::triggered, this, &MainWindow::checkMismatches);
+
+    // ---- Simulation ----
+    connect(runSimAction_, &QAction::triggered, this, &MainWindow::runVerilator);
+    connect(loadVcdAction_, &QAction::triggered, this, &MainWindow::loadVcdDialog);
+    connect(simToolbar_, &SimToolbar::runVerilatorRequested, this, &MainWindow::runVerilator);
+    connect(simToolbar_, &SimToolbar::loadVcdRequested, this, &MainWindow::loadVcdDialog);
+    connect(simToolbar_, &SimToolbar::clockSignalChanged, this, &MainWindow::recomputeCycles);
+    connect(simToolbar_, &SimToolbar::cycleChanged, this, &MainWindow::onCycleChanged);
+
+    // ---- Scene and Inspector ----
+    connect(scene_, &DiagramScene::diagramModified, this, [this]() { setWindowModified(true); });
+    connect(scene_, &DiagramScene::statusMessage, this,
+            [this](const QString& message) { statusBar()->showMessage(message, 6000); });
+    connect(scene_, &DiagramScene::openSourceRequested, this, &MainWindow::openBlockSource);
+    connect(inspector_, &InspectorPanel::openSourceRequested, this, &MainWindow::openBlockSource);
+
+    // ---- Problems ----
+    connect(problemsList_, &QListWidget::itemClicked, this, &MainWindow::onProblemClicked);
+    connect(problemsList_, &QListWidget::itemDoubleClicked, this, &MainWindow::onProblemDoubleClicked);
+
+    // ---- IDE selector: remember the choice across sessions ----
+    connect(ideCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0 || index >= static_cast<int>(ides_.size())) {
+            return;
+        }
+        QSettings().setValue(QStringLiteral("ide"), toQ(ides_[static_cast<size_t>(index)].id));
+        inspector_->setIdeName(toQ(ides_[static_cast<size_t>(index)].displayName));
+    });
+
+    // ---- Help ----
+    connect(controlsAction_, &QAction::triggered, this, [this]() {
+        QMessageBox::information(
+            this, tr("Canvas Controls"),
+            tr("Mouse wheel or two-finger scroll: zoom around the cursor\n"
+               "Drag on empty canvas: pan\n"
+               "Middle-drag, or Space + drag: pan from anywhere\n"
+               "Shift + drag on empty canvas: select several items\n"
+               "Double-click a module: open its HDL in the chosen IDE\n"
+               "Right-click a block: open HDL or delete\n"
+               "W: draw wires (click source, then target); Esc: stop\n"
+               "M / I / O: add module / input pin / output pin\n"
+               "Delete or Backspace: delete the selection\n"
+               "F: fit the diagram in view\n"
+               "Alt+Left / Alt+Right: previous / next simulation cycle"));
+    });
+    connect(aboutAction_, &QAction::triggered, this, [this]() {
+        QMessageBox::about(this, tr("About Circus"),
+                           tr("<b>Circus</b><br>Block diagrams checked against your RTL, with "
+                              "simulation values on every wire.<br><br>Built with Qt %1.")
+                               .arg(QString::fromLatin1(qVersion())));
+    });
+}
+
+// =============================================================================
+// File
+// =============================================================================
+
+bool MainWindow::openPath(const QString& path)
+{
+    const QFileInfo info(path);
+    if (!info.exists()) {
+        QMessageBox::warning(this, tr("Open"), tr("%1 does not exist.").arg(path));
+        return false;
+    }
+
+    if (info.isDir()) {
+        // A project folder: collect its RTL, then open its diagram if any.
+        rtlFiles_ = collectRtlFiles(info.absoluteFilePath());
+        log(tr("Project folder %1: found %2 RTL file(s).").arg(info.absoluteFilePath()).arg(rtlFiles_.size()));
+        const QDir dir(info.absoluteFilePath());
+        const QStringList diagrams =
+            dir.entryList({QStringLiteral("*") + kDiagramSuffix}, QDir::Files, QDir::Name);
+        if (diagrams.isEmpty()) {
+            log(tr("No %1 file in the folder. Use RTL > Import from RTL to draft one.").arg(kDiagramSuffix));
+            return true;
+        }
+        const QStringList keepRtl = rtlFiles_;
+        const bool ok = loadDiagramFile(dir.filePath(diagrams.first()));
+        rtlFiles_ = keepRtl;
+        return ok;
+    }
+    return loadDiagramFile(info.absoluteFilePath());
+}
+
+void MainWindow::newDiagram()
+{
+    if (!maybeSave()) {
+        return;
+    }
+    scene_->loadDiagram(circus::Diagram{});
+    rtlFiles_.clear();
+    setCurrentFile(QString());
+    view_->resetZoom();
+    view_->centerOn(0, 0);
+    showProblemsNote(tr("Check not run yet."), false);
+    log(tr("New diagram."));
+}
+
+void MainWindow::openDiagram()
+{
+    if (!maybeSave()) {
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Open Diagram"), projectDir(),
+        tr("Circus diagrams (*%1);;JSON files (*.json);;All files (*)").arg(kDiagramSuffix));
+    if (!path.isEmpty()) {
+        loadDiagramFile(path);
+    }
+}
+
+bool MainWindow::loadDiagramFile(const QString& path)
+{
+    circus::Diagram diagram;
+    std::string error;
+    if (!circus::loadDiagramFromFile(path.toStdString(), diagram, &error)) {
+        QMessageBox::warning(this, tr("Open Diagram"),
+                             tr("Could not open %1:\n%2").arg(path, toQ(error)));
+        return false;
+    }
+    scene_->loadDiagram(diagram);
+    setCurrentFile(path);
+
+    // Pick up the RTL that lives next to the diagram.
+    rtlFiles_ = collectRtlFiles(QFileInfo(path).absolutePath());
+    log(tr("Opened %1 (%2 blocks, %3 wires). RTL sources: %4 file(s).")
+            .arg(path)
+            .arg(diagram.blocks.size())
+            .arg(diagram.wires.size())
+            .arg(rtlFiles_.size()));
+
+    // Keep showing the loaded waveform on the new diagram.
+    if (waveformLoaded_) {
+        scene_->updateLiveValues(waveform_, simToolbar_->currentTime());
+    }
+    showProblemsNote(tr("Check not run yet. Use RTL > Check Mismatches."), false);
+    view_->fitDiagramInView();
+    return true;
+}
+
+bool MainWindow::saveDiagram()
+{
+    if (currentFile_.isEmpty()) {
+        return saveDiagramAs();
+    }
+    return writeDiagramFile(currentFile_);
+}
+
+bool MainWindow::saveDiagramAs()
+{
+    const QString suggested =
+        QDir(projectDir()).filePath(toQ(scene_->settings().topModule) + kDiagramSuffix);
+    QString path = QFileDialog::getSaveFileName(this, tr("Save Diagram As"), suggested,
+                                                tr("Circus diagrams (*%1)").arg(kDiagramSuffix));
+    if (path.isEmpty()) {
+        return false;
+    }
+    if (!path.endsWith(kDiagramSuffix)) {
+        if (path.endsWith(QStringLiteral(".json"))) {
+            path.chop(5);
+        }
+        path += kDiagramSuffix;
+    }
+    return writeDiagramFile(path);
+}
+
+bool MainWindow::writeDiagramFile(const QString& path)
+{
+    std::string error;
+    if (!circus::saveDiagramToFile(scene_->diagram(), path.toStdString(), &error)) {
+        QMessageBox::warning(this, tr("Save Diagram"), tr("Could not save %1:\n%2").arg(path, toQ(error)));
+        return false;
+    }
+    setCurrentFile(path);
+    statusBar()->showMessage(tr("Saved %1").arg(path), 4000);
+    log(tr("Saved %1").arg(path));
+    return true;
+}
+
+bool MainWindow::maybeSave()
+{
+    if (!isWindowModified()) {
+        return true;
+    }
+    const auto answer = QMessageBox::question(
+        this, tr("Unsaved Changes"), tr("The diagram has unsaved changes. Save them first?"),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (answer == QMessageBox::Save) {
+        return saveDiagram();
+    }
+    return answer == QMessageBox::Discard;
+}
+
+void MainWindow::setCurrentFile(const QString& path)
+{
+    currentFile_ = path;
+    // "[*]" in the title is replaced by "*" while setWindowModified(true).
+    const QString name = path.isEmpty() ? tr("Untitled") : QFileInfo(path).fileName();
+    setWindowTitle(tr("%1[*] - Circus").arg(name));
+    setWindowModified(false);
+}
+
+QString MainWindow::projectDir() const
+{
+    if (!currentFile_.isEmpty()) {
+        return QFileInfo(currentFile_).absolutePath();
+    }
+    if (!rtlFiles_.isEmpty()) {
+        return QFileInfo(rtlFiles_.first()).absolutePath();
+    }
+    return QDir::currentPath();
+}
+
+// =============================================================================
+// RTL sources
+// =============================================================================
+
+void MainWindow::chooseRtlSources()
+{
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, tr("Choose RTL Sources (include the testbench for simulation)"), projectDir(),
+        tr("SystemVerilog (*.sv *.svh *.v);;All files (*)"));
+    if (files.isEmpty()) {
+        return;
+    }
+    rtlFiles_ = orderRtlFiles(files);
+    log(tr("RTL sources set (%1 file(s)):\n  %2").arg(rtlFiles_.size()).arg(rtlFiles_.join(QStringLiteral("\n  "))));
+    statusBar()->showMessage(tr("%1 RTL file(s) selected.").arg(rtlFiles_.size()), 4000);
+}
+
+bool MainWindow::ensureRtlSources()
+{
+    // Drop files that have disappeared since they were chosen.
+    QStringList existing;
+    for (const QString& file : rtlFiles_) {
+        if (QFileInfo::exists(file)) {
+            existing << file;
+        }
+    }
+    rtlFiles_ = existing;
+    if (!rtlFiles_.isEmpty()) {
+        return true;
+    }
+    const auto answer = QMessageBox::question(
+        this, tr("No RTL Sources"),
+        tr("Circus does not know which SystemVerilog files belong to this design yet.\n\n"
+           "Choose them now? (Generate RTL and Import from RTL set them automatically.)"));
+    if (answer == QMessageBox::Yes) {
+        chooseRtlSources();
+    }
+    return !rtlFiles_.isEmpty();
+}
+
+QStringList MainWindow::collectRtlFiles(const QString& dir) const
+{
+    // Generated output folders are skipped: they hold copies, not sources.
+    static const QStringList skippedDirs = {QStringLiteral("build"), QStringLiteral("obj_dir"),
+                                            QStringLiteral("node_modules"), QStringLiteral("target")};
+    QStringList files;
+    QDirIterator it(dir, {QStringLiteral("*.sv"), QStringLiteral("*.v")}, QDir::Files,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QString relative = QDir(dir).relativeFilePath(path);
+        bool skip = false;
+        for (const QString& part : relative.split(QLatin1Char('/'))) {
+            if (part.startsWith(QLatin1Char('.')) || skippedDirs.contains(part)) {
+                skip = true;
+                break;
+            }
+        }
+        if (!skip) {
+            files << QFileInfo(path).absoluteFilePath();
+        }
+    }
+    return orderRtlFiles(files);
+}
+
+QStringList MainWindow::orderRtlFiles(QStringList files)
+{
+    // Sort alphabetically for a stable order, then move packages to the
+    // front: Verilator needs a package compiled before its users.
+    files.sort();
+    QStringList packages;
+    QStringList others;
+    for (const QString& file : files) {
+        const QString base = QFileInfo(file).completeBaseName();
+        (base.endsWith(QStringLiteral("_pkg")) ? packages : others) << file;
+    }
+    return packages + others;
+}
+
+circus::SourceLocation MainWindow::findModuleDeclaration(const std::string& moduleName) const
+{
+    if (moduleName.empty()) {
+        return {};
+    }
+    // Matches "module alu" at the start of a line, followed by anything
+    // that cannot continue the name: space, '(', '#', ';' or end of line.
+    const QRegularExpression pattern(QStringLiteral("^\\s*module\\s+%1(?![A-Za-z0-9_$])")
+                                         .arg(QRegularExpression::escape(toQ(moduleName))));
+    for (const QString& path : rtlFiles_) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            continue;
+        }
+        QTextStream stream(&file);
+        int lineNumber = 0;
+        while (!stream.atEnd()) {
+            ++lineNumber;
+            if (pattern.match(stream.readLine()).hasMatch()) {
+                return {path.toStdString(), lineNumber};
+            }
+        }
+    }
+    return {};
+}
+
+int MainWindow::linkBlocksToRtl()
+{
+    int linked = 0;
+    // Copy the list: updateBlock() leaves membership alone, but the copy
+    // keeps the loop obviously safe.
+    const QList<BlockItem*> blocks = scene_->blockItems();
+    for (BlockItem* item : blocks) {
+        circus::DiagramBlock block = item->block();
+        if (block.kind != circus::BlockKind::Module) {
+            continue;
+        }
+        const circus::SourceLocation location = findModuleDeclaration(block.moduleName);
+        if (location.isValid() &&
+            (location.file != block.source.file || location.line != block.source.line)) {
+            block.source = location;
+            scene_->updateBlock(block);
+            ++linked;
+        }
+    }
+    return linked;
+}
+
+std::vector<std::string> MainWindow::rtlFilesAsStd() const
+{
+    std::vector<std::string> files;
+    for (const QString& file : rtlFiles_) {
+        files.push_back(file.toStdString());
+    }
+    return files;
+}
+
+// =============================================================================
+// Canvas
+// =============================================================================
+
+void MainWindow::addBlockAtViewCenter(circus::BlockKind kind)
+{
+    // mapToScene converts the viewport center (pixels) to scene coordinates.
+    QPointF center = view_->mapToScene(view_->viewport()->rect().center());
+    // Nudge each new block so repeated adds don't stack exactly.
+    const double offset = (scene_->blockItems().size() % 6) * 20.0;
+    center += QPointF(offset, offset);
+    scene_->addNewBlock(kind, center);
+    view_->setFocus(); // So Delete/Escape go to the canvas next
+}
+
+void MainWindow::onWireModeChanged(bool enabled)
+{
+    // Keep the toolbar button in step (Escape can end wire mode too).
+    wireModeAction_->setChecked(enabled);
+    // In wire mode, a crosshair cursor and no rubber-band selection.
+    view_->setIdleCursor(enabled ? Qt::CrossCursor : Qt::ArrowCursor);
+    view_->setDragMode(enabled ? QGraphicsView::NoDrag : QGraphicsView::RubberBandDrag);
+    if (enabled) {
+        view_->setFocus();
+    }
+}
+
+// =============================================================================
+// RTL generation, import and mismatch check
+// =============================================================================
+
+void MainWindow::generateRtl()
+{
+    if (scene_->blockItems().isEmpty()) {
+        QMessageBox::information(this, tr("Generate RTL"), tr("Draw some blocks first."));
+        return;
+    }
+    const QString dir = QFileDialog::getExistingDirectory(
+        this, tr("Choose a Folder for the Generated SystemVerilog"), projectDir());
+    if (dir.isEmpty()) {
+        return;
+    }
+
+    circus::GenerateOptions options;
+    options.outputDir = dir.toStdString();
+    options.generateTestbench = true;
+    options.overwriteExisting = false; // Never replace hand-written RTL
+
+    // Generation only writes small text files, so it runs right here.
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const circus::GenerateResult result = circus::generateRtlFromDiagram(scene_->diagram(), options);
+    QApplication::restoreOverrideCursor();
+
+    if (!result.ok) {
+        logBlock(tr("Generate RTL failed"), toQ(result.error));
+        QMessageBox::warning(this, tr("Generate RTL"), tr("Generation failed:\n%1").arg(toQ(result.error)));
+        return;
+    }
+
+    QStringList files;
+    QStringList report;
+    for (const std::string& file : result.writtenFiles) {
+        files << toQ(file);
+        report << tr("  wrote    %1").arg(toQ(file));
+    }
+    for (const std::string& file : result.skippedFiles) {
+        files << toQ(file);
+        report << tr("  kept     %1 (already exists, not overwritten)").arg(toQ(file));
+    }
+    logBlock(tr("Generate RTL into %1").arg(dir), report.join(QLatin1Char('\n')));
+
+    // The generated files become the design's RTL sources, and each module
+    // block links to the file declaring it.
+    rtlFiles_ = orderRtlFiles(files);
+    const int linked = linkBlocksToRtl();
+    statusBar()->showMessage(tr("Generated %1 file(s), kept %2 existing; linked %3 block(s).")
+                                 .arg(result.writtenFiles.size())
+                                 .arg(result.skippedFiles.size())
+                                 .arg(linked),
+                             8000);
+}
+
+void MainWindow::importFromRtlFiles()
+{
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, tr("Import from RTL: choose SystemVerilog files"), projectDir(),
+        tr("SystemVerilog (*.sv *.svh *.v);;All files (*)"));
+    if (!files.isEmpty()) {
+        importFromRtl(orderRtlFiles(files));
+    }
+}
+
+void MainWindow::importFromRtlFolder()
+{
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("Import from RTL Folder"), projectDir());
+    if (dir.isEmpty()) {
+        return;
+    }
+    const QStringList files = collectRtlFiles(dir);
+    if (files.isEmpty()) {
+        QMessageBox::information(this, tr("Import from RTL"), tr("No .sv or .v files in %1.").arg(dir));
+        return;
+    }
+    importFromRtl(files);
+}
+
+void MainWindow::importFromRtl(const QStringList& files)
+{
+    if (!maybeSave()) {
+        return;
+    }
+    bool ok = false;
+    const QString top = QInputDialog::getText(
+        this, tr("Import from RTL"), tr("Top module (leave empty to let slang pick it):"),
+        QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok) {
+        return;
+    }
+
+    // Everything the worker needs is copied in; results come back through
+    // a shared struct that the GUI thread reads after the worker finishes.
+    struct ImportJob {
+        circus::ElaborateOptions options;
+        circus::ElaborateResult  result;
+        circus::Diagram          diagram;
+    };
+    auto job = std::make_shared<ImportJob>();
+    job->options.topModule = top.toStdString();
+    for (const QString& file : files) {
+        job->options.sourceFiles.push_back(file.toStdString());
+    }
+
+    log(tr("Import: elaborating %1 file(s) with slang...").arg(files.size()));
+    runInBackground(
+        tr("Elaborating RTL with slang..."),
+        [job]() {
+            job->result = circus::elaborateRtlWithSlang(job->options);
+            if (job->result.ok) {
+                job->diagram = circus::diagramFromRtl(job->result.design, job->options.topModule);
+            }
+        },
+        [this, job, files]() {
+            if (!job->result.ok) {
+                logBlock(tr("Import failed: slang reported errors"), toQ(job->result.diagnostics));
+                showProblemsNote(tr("Import could not run: slang failed. See the Output Log."), true);
+                showLog();
+                return;
+            }
+            if (!job->result.diagnostics.empty()) {
+                logBlock(tr("slang messages"), toQ(job->result.diagnostics));
+            }
+            scene_->loadDiagram(job->diagram);
+            scene_->setRtlEnums(job->result.design.enums);
+            rtlFiles_ = files;
+            setCurrentFile(QString());
+            setWindowModified(true); // A new, unsaved diagram
+            view_->fitDiagramInView();
+            showProblemsNote(tr("Imported from RTL. Check not run yet."), false);
+            log(tr("Imported top module %1: %2 blocks, %3 wires, %4 interfaces, %5 enums.")
+                    .arg(toQ(job->diagram.topModule))
+                    .arg(job->diagram.blocks.size())
+                    .arg(job->diagram.wires.size())
+                    .arg(job->diagram.interfaces.size())
+                    .arg(job->diagram.enums.size()));
+            statusBar()->showMessage(tr("Imported %1 from RTL. Save it to keep the diagram.")
+                                         .arg(toQ(job->diagram.topModule)),
+                                     8000);
+        });
+}
+
+void MainWindow::checkMismatches()
+{
+    if (!ensureRtlSources()) {
+        showProblemsNote(tr("Check not run: no RTL sources chosen."), true);
+        return;
+    }
+
+    struct CheckJob {
+        circus::Diagram              diagram;
+        circus::ElaborateOptions     options;
+        circus::ElaborateResult      result;
+        std::vector<circus::Finding> findings;
+    };
+    auto job = std::make_shared<CheckJob>();
+    job->diagram = scene_->diagram();
+    job->options.topModule = job->diagram.topModule;
+    job->options.sourceFiles = rtlFilesAsStd();
+
+    log(tr("Check: elaborating %1 file(s) with slang (top %2)...")
+            .arg(rtlFiles_.size())
+            .arg(toQ(job->diagram.topModule)));
+    runInBackground(
+        tr("Checking the diagram against the RTL..."),
+        [job]() {
+            job->result = circus::elaborateRtlWithSlang(job->options);
+            if (job->result.ok) {
+                job->findings = circus::checkDiagramAgainstRtl(job->diagram, job->result.design);
+            }
+        },
+        [this, job]() {
+            if (!job->result.ok) {
+                // Elaboration failed: report the check as not run, never as passed.
+                scene_->clearFindings();
+                logBlock(tr("Check not run: slang reported errors"), toQ(job->result.diagnostics));
+                showProblemsNote(tr("Check not run: slang could not elaborate the RTL. See the Output Log."),
+                                 true);
+                showLog();
+                return;
+            }
+            scene_->setRtlEnums(job->result.design.enums);
+            scene_->setFindings(job->findings);
+            showFindings(job->findings);
+            log(tr("Check finished: %n finding(s).", "", static_cast<int>(job->findings.size())));
+        });
+}
+
+// =============================================================================
+// Simulation
+// =============================================================================
+
+QString MainWindow::simulationWorkDir() const
+{
+    // Build output goes under build/circus-sim next to the project, which
+    // collectRtlFiles() skips.
+    const QString dir = QDir(projectDir()).filePath(QStringLiteral("build/circus-sim"));
+    QDir().mkpath(dir);
+    return dir;
+}
+
+void MainWindow::runVerilator()
+{
+    if (!ensureRtlSources()) {
+        return;
+    }
+    const std::string testbench = "tb_" + scene_->settings().topModule;
+    if (!findModuleDeclaration(testbench).isValid()) {
+        QMessageBox::information(
+            this, tr("Run Verilator"),
+            tr("No testbench module %1 was found in the RTL sources.\n\n"
+               "Generate RTL writes one, or add your own testbench with File > Set RTL Sources.")
+                .arg(toQ(testbench)));
+        return;
+    }
+
+    struct SimJob {
+        circus::SimOptions options;
+        circus::SimResult  result;
+    };
+    auto job = std::make_shared<SimJob>();
+    job->options.topTestbench = testbench;
+    job->options.sourceFiles = rtlFilesAsStd();
+    job->options.workDir = simulationWorkDir().toStdString();
+
+    log(tr("Simulation: building %1 with Verilator in %2...")
+            .arg(toQ(testbench), toQ(job->options.workDir)));
+    simToolbar_->setRunning(true);
+    runInBackground(
+        tr("Running Verilator..."),
+        [job]() { job->result = circus::runVerilatorSimulation(job->options); },
+        [this, job]() {
+            simToolbar_->setRunning(false);
+            logBlock(tr("Verilator output (exit code %1)").arg(job->result.exitCode),
+                     toQ(job->result.outputLog));
+            if (!job->result.ok) {
+                statusBar()->showMessage(tr("Simulation failed. See the Output Log."), 8000);
+                showLog();
+                return;
+            }
+            if (job->result.vcdPath.empty()) {
+                log(tr("Simulation finished but wrote no VCD. Does the testbench call $dumpfile?"));
+                showLog();
+                return;
+            }
+            loadVcd(toQ(job->result.vcdPath));
+        });
+}
+
+void MainWindow::loadVcdDialog()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Load VCD Waveform"), projectDir(),
+                                                      tr("VCD waveforms (*.vcd);;All files (*)"));
+    if (!path.isEmpty()) {
+        loadVcd(path);
+    }
+}
+
+bool MainWindow::loadVcd(const QString& path)
+{
+    circus::VcdWaveform fresh;
+    std::string error;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool ok = fresh.loadFromFile(path.toStdString(), &error);
+    QApplication::restoreOverrideCursor();
+    if (!ok) {
+        QMessageBox::warning(this, tr("Load VCD"), tr("Could not read %1:\n%2").arg(path, toQ(error)));
+        return false;
+    }
+
+    // The scene points at waveform_: detach it before replacing the data.
+    scene_->clearLiveValues();
+    waveform_ = std::move(fresh);
+    waveformLoaded_ = true;
+    vcdPath_ = path;
+
+    // Offer every 1-bit signal that looks like a clock; prefer the
+    // diagram's clock name.
+    const QString clockName = toQ(scene_->settings().clockName);
+    QStringList candidates;
+    QString preferred;
+    for (const circus::VcdSignal& signal : waveform_.signals()) {
+        const QString shortName = toQ(signal.shortName);
+        const bool looksLikeClock = shortName == clockName || shortName.contains(QStringLiteral("clk"), Qt::CaseInsensitive) ||
+                                    shortName.contains(QStringLiteral("clock"), Qt::CaseInsensitive);
+        if (signal.width == 1 && looksLikeClock) {
+            const QString fullName = toQ(signal.fullName);
+            if (!candidates.contains(fullName)) {
+                candidates << fullName;
+            }
+            if (preferred.isEmpty() && shortName == clockName) {
+                preferred = fullName;
+            }
+        }
+    }
+    if (preferred.isEmpty() && !candidates.isEmpty()) {
+        preferred = candidates.first();
+    }
+    simToolbar_->setClockCandidates(candidates, preferred);
+
+    log(tr("Loaded %1: %2 signals, timescale %3.")
+            .arg(path)
+            .arg(waveform_.signals().size())
+            .arg(toQ(waveform_.timescale())));
+    recomputeCycles();
+    return true;
+}
+
+void MainWindow::recomputeCycles()
+{
+    if (!waveformLoaded_) {
+        return;
+    }
+    const QString clock = simToolbar_->currentClock();
+    std::vector<uint64_t> cycles;
+    if (!clock.isEmpty()) {
+        cycles = waveform_.extractClockCycles(clock.toStdString(), true);
+    }
+    if (cycles.empty()) {
+        // No clock edges: step through every timestamp instead.
+        cycles = waveform_.timestamps();
+        log(clock.isEmpty() ? tr("No clock signal found; stepping through every timestamp.")
+                            : tr("No rising edges on %1; stepping through every timestamp.").arg(clock));
+    } else {
+        log(tr("%1 cycles on %2.").arg(cycles.size()).arg(clock));
+    }
+    // setCycles() emits cycleChanged(0, ...), which pushes values to the scene.
+    simToolbar_->setCycles(cycles, toQ(waveform_.timescale()));
+    if (cycles.empty()) {
+        scene_->clearLiveValues();
+    }
+}
+
+void MainWindow::onCycleChanged(int cycleIndex, quint64 timestamp)
+{
+    Q_UNUSED(cycleIndex);
+    if (waveformLoaded_) {
+        scene_->updateLiveValues(waveform_, static_cast<uint64_t>(timestamp));
+    }
+}
+
+void MainWindow::goToCycle(int cycleIndex)
+{
+    if (waveformLoaded_) {
+        simToolbar_->goToCycle(cycleIndex);
+    }
+}
+
+void MainWindow::selectElement(const QString& id)
+{
+    scene_->selectElement(id);
+}
+
+// =============================================================================
+// IDE integration
+// =============================================================================
+
+void MainWindow::populateIdes()
+{
+    ides_.clear();
+    for (const circus::IdeInfo& ide : circus::detectInstalledIdes()) {
+        if (ide.available) {
+            ides_.push_back(ide);
+        }
+    }
+    if (ides_.empty()) {
+        // detectInstalledIdes() always adds "System Default"; this is a
+        // safety net so the selector is never empty.
+        ides_.push_back({"system", "System Default", "", true, ""});
+    }
+
+    const QString saved = QSettings().value(QStringLiteral("ide")).toString();
+    int selected = 0;
+    ideCombo_->clear();
+    for (size_t i = 0; i < ides_.size(); ++i) {
+        ideCombo_->addItem(toQ(ides_[i].displayName));
+        if (toQ(ides_[i].id) == saved) {
+            selected = static_cast<int>(i);
+        }
+    }
+    ideCombo_->setCurrentIndex(selected);
+    inspector_->setIdeName(toQ(ides_[static_cast<size_t>(selected)].displayName));
+}
+
+circus::IdeInfo MainWindow::currentIde() const
+{
+    const int index = ideCombo_->currentIndex();
+    if (index >= 0 && index < static_cast<int>(ides_.size())) {
+        return ides_[static_cast<size_t>(index)];
+    }
+    return ides_.front();
+}
+
+void MainWindow::openBlockSource(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr) {
+        return;
+    }
+    circus::DiagramBlock block = item->block();
+    circus::SourceLocation location = block.source;
+
+    // Not linked yet: look for `module <name>` in the RTL sources and
+    // remember the link on the block.
+    if (!location.isValid() && block.kind == circus::BlockKind::Module) {
+        location = findModuleDeclaration(block.moduleName);
+        if (location.isValid()) {
+            block.source = location;
+            scene_->updateBlock(block);
+            log(tr("Linked %1 to %2.").arg(toQ(block.instanceName), describeLocation(location)));
+        }
+    }
+    if (!location.isValid()) {
+        QMessageBox::information(
+            this, tr("Open HDL"),
+            tr("No HDL file is linked to %1.\n\nGenerate RTL, Import from RTL, or set the RTL "
+               "sources (File > Set RTL Sources) so Circus can find \"module %2\".")
+                .arg(toQ(block.instanceName), toQ(block.moduleName)));
+        return;
+    }
+    openLocation(location);
+}
+
+void MainWindow::openLocation(const circus::SourceLocation& location)
+{
+    const circus::IdeInfo ide = currentIde();
+    const QString editor = toQ(ide.displayName);
+    const QString where = describeLocation(location);
+
+    // Ask before launching: afterwards a freshly started editor would count.
+    const QString otherDisplay = toQ(circus::otherDisplayOfRunningEditor(ide));
+
+    std::string error;
+    if (!circus::openFileInIde(ide, location.file, std::max(1, location.line), &error)) {
+        log(tr("Could not open %1 in %2: %3").arg(where, editor, toQ(error)));
+        QMessageBox::warning(this, tr("Open HDL"),
+                             tr("Could not open %1 in %2:\n%3").arg(where, editor, toQ(error)));
+        return;
+    }
+
+    // The editor took the file, but its only running instance shows it on
+    // another display (see otherDisplayOfRunningEditor). Say so: reporting
+    // "Opened" while nothing appears on this screen would be wrong.
+    if (!otherDisplay.isEmpty()) {
+        log(tr("%1 is running on display %2, not on this screen: %3 opened there.")
+                .arg(editor, otherDisplay, where));
+        QMessageBox::warning(
+            this, tr("Open HDL"),
+            tr("%1 is already running on another display (%2), so it opened %3 there, "
+               "not on this screen.\n\n"
+               "Quit that %1 and try again, or choose another editor with "
+               "\"Open HDL in\" in the toolbar.")
+                .arg(editor, otherDisplay, where));
+        return;
+    }
+    statusBar()->showMessage(tr("Opened %1 in %2").arg(where, editor), 4000);
+}
+
+// =============================================================================
+// Problems and log
+// =============================================================================
+
+void MainWindow::showFindings(const std::vector<circus::Finding>& findings)
+{
+    problemsList_->clear();
+    if (findings.empty()) {
+        auto* item = new QListWidgetItem(style()->standardIcon(QStyle::SP_DialogApplyButton),
+                                         tr("No mismatches: the diagram matches the RTL."));
+        problemsList_->addItem(item);
+        problemsDock_->setWindowTitle(tr("Problems"));
+        problemsDock_->raise();
+        return;
+    }
+
+    int errors = 0;
+    for (const circus::Finding& finding : findings) {
+        const bool isError = finding.severity == circus::FindingSeverity::Error;
+        errors += isError ? 1 : 0;
+        QString text = QStringLiteral("[%1] %2").arg(toQ(finding.code), toQ(finding.message));
+        if (finding.location.isValid()) {
+            text += QStringLiteral("    (%1)").arg(describeLocation(finding.location));
+        }
+        auto* item = new QListWidgetItem(
+            style()->standardIcon(isError ? QStyle::SP_MessageBoxCritical : QStyle::SP_MessageBoxWarning),
+            text);
+        // Stash where this finding points, for clicks and double-clicks.
+        item->setData(kRoleElementId, toQ(finding.elementId));
+        item->setData(kRoleFile, toQ(finding.location.file));
+        item->setData(kRoleLine, finding.location.line);
+        problemsList_->addItem(item);
+    }
+    problemsDock_->setWindowTitle(tr("Problems (%1 errors, %2 warnings)")
+                                      .arg(errors)
+                                      .arg(static_cast<int>(findings.size()) - errors));
+    problemsDock_->show();
+    problemsDock_->raise();
+}
+
+void MainWindow::showProblemsNote(const QString& text, bool isError)
+{
+    problemsList_->clear();
+    problemsList_->addItem(new QListWidgetItem(
+        style()->standardIcon(isError ? QStyle::SP_MessageBoxCritical : QStyle::SP_MessageBoxInformation),
+        text));
+    problemsDock_->setWindowTitle(tr("Problems"));
+    if (isError) {
+        problemsDock_->show();
+        problemsDock_->raise();
+    }
+}
+
+void MainWindow::onProblemClicked(QListWidgetItem* item)
+{
+    // Select the offending block or wire and scroll it into view.
+    const QString elementId = item->data(kRoleElementId).toString();
+    if (elementId.isEmpty()) {
+        return;
+    }
+    if (QGraphicsItem* element = scene_->selectElement(elementId)) {
+        view_->centerOn(element);
+    } else {
+        statusBar()->showMessage(tr("%1 is not on the canvas any more.").arg(elementId), 4000);
+    }
+}
+
+void MainWindow::onProblemDoubleClicked(QListWidgetItem* item)
+{
+    // Open the RTL line the finding points at; otherwise the block's HDL.
+    const circus::SourceLocation location{item->data(kRoleFile).toString().toStdString(),
+                                          item->data(kRoleLine).toInt()};
+    if (location.isValid()) {
+        openLocation(location);
+        return;
+    }
+    const QString elementId = item->data(kRoleElementId).toString();
+    if (scene_->findBlockItem(elementId) != nullptr) {
+        openBlockSource(elementId);
+    }
+}
+
+void MainWindow::log(const QString& text)
+{
+    logView_->appendPlainText(
+        QStringLiteral("[%1] %2").arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), text));
+}
+
+void MainWindow::logBlock(const QString& heading, const QString& text)
+{
+    log(heading);
+    const QString body = text.trimmed();
+    if (!body.isEmpty()) {
+        logView_->appendPlainText(body);
+    }
+}
+
+void MainWindow::showLog()
+{
+    logDock_->show();
+    logDock_->raise();
+}
+
+// =============================================================================
+// Background tasks
+// =============================================================================
+
+void MainWindow::runInBackground(const QString& busyText, std::function<void()> work,
+                                 std::function<void()> onDone)
+{
+    if (worker_ != nullptr) {
+        statusBar()->showMessage(tr("Another task is still running."), 4000);
+        return;
+    }
+    setBusy(true, busyText);
+
+    // QThread::create() wraps a function in a thread object; start() runs
+    // it on a new OS thread.
+    worker_ = QThread::create(std::move(work));
+    // Parent it to the window so it is cleaned up even if the window closes
+    // before the queued `finished` handler runs.
+    worker_->setParent(this);
+    // `finished` is emitted from the worker thread. Because the receiver
+    // (`this`) lives on the GUI thread, Qt queues the lambda to run there,
+    // where touching widgets is safe.
+    connect(worker_, &QThread::finished, this, [this, onDone = std::move(onDone)]() {
+        worker_->deleteLater();
+        worker_ = nullptr;
+        setBusy(false);
+        onDone();
+    });
+    worker_->start();
+}
+
+void MainWindow::setBusy(bool busy, const QString& text)
+{
+    for (QAction* action : busyActions_) {
+        action->setEnabled(!busy);
+    }
+    if (busy) {
+        QApplication::setOverrideCursor(Qt::BusyCursor);
+        statusBar()->showMessage(text);
+    } else {
+        QApplication::restoreOverrideCursor();
+        statusBar()->clearMessage();
+    }
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    if (worker_ != nullptr && worker_->isRunning()) {
+        const auto answer = QMessageBox::question(
+            this, tr("Task Running"),
+            tr("A slang or Verilator task is still running. Wait for it to finish and quit?"));
+        if (answer != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+        worker_->wait();
+    }
+    if (!maybeSave()) {
+        event->ignore();
+        return;
+    }
+    event->accept();
+}
+
+} // namespace circus::ui

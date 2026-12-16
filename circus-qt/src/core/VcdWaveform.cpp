@@ -1,0 +1,386 @@
+// =============================================================================
+// VcdWaveform.cpp - IEEE 1364 VCD reader
+// =============================================================================
+// The VCD format is a whitespace-separated token stream with two parts:
+//
+//   1. A header of `$keyword ... $end` commands declaring the timescale, the
+//      scope hierarchy and every signal ($var) with a short identifier code.
+//   2. A value section of `#<time>` markers followed by value changes:
+//        0!  1!  x!  z!        scalar change for id "!"
+//        b1010 #  B01x1 #      vector change for id "#"
+//        r1.5 $                real change (ignored: Circus shows bit values)
+//      plus $dumpvars/$dumpall/$dumpon/$dumpoff blocks whose bodies are the
+//      same value changes, and $comment blocks that are skipped.
+//
+// The reader loads the whole file and walks it with a string_view tokenizer,
+// so no per-token allocation happens except for values actually stored.
+// =============================================================================
+
+#include "core/VcdWaveform.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <fstream>
+#include <sstream>
+#include <string_view>
+
+namespace circus {
+
+namespace {
+
+// Splits a text buffer into whitespace-separated tokens on demand.
+class Tokenizer {
+public:
+    explicit Tokenizer(std::string_view text) : text_(text) {}
+
+    // Returns the next token, or an empty view at end of input.
+    std::string_view next() {
+        while (pos_ < text_.size() && std::isspace(static_cast<unsigned char>(text_[pos_]))) {
+            ++pos_;
+        }
+        const std::size_t start = pos_;
+        while (pos_ < text_.size() && !std::isspace(static_cast<unsigned char>(text_[pos_]))) {
+            ++pos_;
+        }
+        return text_.substr(start, pos_ - start);
+    }
+
+    // Collects tokens up to (not including) the next "$end" and consumes it.
+    std::vector<std::string_view> untilEnd() {
+        std::vector<std::string_view> tokens;
+        for (std::string_view tok = next(); !tok.empty() && tok != "$end"; tok = next()) {
+            tokens.push_back(tok);
+        }
+        return tokens;
+    }
+
+    // Skips tokens up to and including the next "$end".
+    void skipToEnd() {
+        for (std::string_view tok = next(); !tok.empty() && tok != "$end"; tok = next()) {
+        }
+    }
+
+private:
+    std::string_view text_;
+    std::size_t      pos_ = 0;
+};
+
+// Lowercases a value string so 'X'/'Z' (allowed by IEEE 1364) become 'x'/'z'.
+std::string lowercaseValue(std::string_view value) {
+    std::string out(value);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+// Makes a VCD value exactly `width` bits wide, MSB first.
+//
+// VCD writers drop redundant leading characters of vector values. IEEE 1364
+// (section 18.2.1) says how to restore them from the leftmost written bit:
+//   '1' or '0' -> extend with '0'   (b101 on an 8-bit bus is 00000101)
+//   'x'        -> extend with 'x'   (bx on an 8-bit bus is xxxxxxxx)
+//   'z'        -> extend with 'z'
+// A value longer than the declared width keeps its rightmost (LSB) bits.
+std::string normalizeBits(std::string bits, int width) {
+    const auto target = static_cast<std::size_t>(std::max(width, 1));
+    if (bits.size() > target) {
+        return bits.substr(bits.size() - target);
+    }
+    if (bits.size() < target) {
+        const char lead = bits.empty() ? 'x' : bits.front();
+        const char fill = (lead == 'x' || lead == 'z') ? lead : '0';
+        bits.insert(0, target - bits.size(), fill);
+    }
+    return bits;
+}
+
+// Removes a trailing packed range such as "[7:0]" that some writers attach to
+// the reference name. A single index such as "[3]" is kept, because then it
+// names a distinct bit or array element rather than repeating the width.
+std::string stripRange(std::string_view ref) {
+    const std::size_t open = ref.rfind('[');
+    if (open != std::string_view::npos && ref.back() == ']' &&
+        ref.find(':', open) != std::string_view::npos) {
+        ref = ref.substr(0, open);
+    }
+    return std::string(ref);
+}
+
+bool parseUint64(std::string_view text, uint64_t& out) {
+    const char* first = text.data();
+    const char* last = text.data() + text.size();
+    const auto result = std::from_chars(first, last, out);
+    return result.ec == std::errc() && result.ptr == last;
+}
+
+// True if `fullName` ends with `suffix` and the match starts at a hierarchy
+// boundary, so "u_alu.op" matches "tb.dut.u_alu.op" but "op" never matches
+// "tb.stop".
+bool isBoundarySuffix(const std::string& fullName, const std::string& suffix) {
+    if (suffix.empty() || suffix.size() > fullName.size()) {
+        return false;
+    }
+    if (fullName.compare(fullName.size() - suffix.size(), suffix.size(), suffix) != 0) {
+        return false;
+    }
+    if (suffix.size() == fullName.size()) {
+        return true;
+    }
+    return fullName[fullName.size() - suffix.size() - 1] == '.';
+}
+
+std::size_t depthOf(const std::string& fullName) {
+    return static_cast<std::size_t>(std::count(fullName.begin(), fullName.end(), '.'));
+}
+
+} // namespace
+
+bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOut) {
+    auto fail = [errorOut](const std::string& message) {
+        if (errorOut != nullptr) {
+            *errorOut = message;
+        }
+        return false;
+    };
+
+    std::ifstream file(filePath, std::ios::binary);
+    if (!file) {
+        return fail("cannot open VCD file: " + filePath);
+    }
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    const std::string text = buffer.str();
+
+    // Start from a clean state so a reload never mixes two dumps.
+    timescale_ = "1ns";
+    maxTime_ = 0;
+    signals_.clear();
+    idToSignalIndices_.clear();
+    samples_.clear();
+    timestamps_.clear();
+
+    Tokenizer tokens(text);
+    std::vector<std::string> scopeStack;
+    bool sawDefinitionsEnd = false;
+
+    // ---- Header: declarations up to $enddefinitions -------------------------
+    for (std::string_view tok = tokens.next(); !tok.empty(); tok = tokens.next()) {
+        if (tok == "$timescale") {
+            // Writers emit "1ns", "1 ns" or split across lines; join the parts.
+            std::string joined;
+            for (std::string_view part : tokens.untilEnd()) {
+                joined += part;
+            }
+            if (!joined.empty()) {
+                timescale_ = joined;
+            }
+        } else if (tok == "$scope") {
+            // $scope <type> <name> $end; the type (module, begin, ...) is unused.
+            const auto parts = tokens.untilEnd();
+            scopeStack.emplace_back(parts.empty() ? "" : std::string(parts.back()));
+        } else if (tok == "$upscope") {
+            tokens.skipToEnd();
+            if (!scopeStack.empty()) {
+                scopeStack.pop_back();
+            }
+        } else if (tok == "$var") {
+            // $var <type> <width> <id> <ref> [range] $end
+            const auto parts = tokens.untilEnd();
+            if (parts.size() < 4) {
+                return fail("malformed $var declaration in " + filePath);
+            }
+            uint64_t width = 1;
+            if (!parseUint64(parts[1], width) || width == 0) {
+                width = 1; // real/event variables may declare 0 or odd widths
+            }
+
+            VcdSignal sig;
+            sig.idCode = std::string(parts[2]);
+            sig.shortName = stripRange(parts[3]);
+            sig.width = static_cast<int>(width);
+            for (const std::string& scope : scopeStack) {
+                sig.fullName += scope + ".";
+            }
+            sig.fullName += sig.shortName;
+
+            // Several $var lines may share one id code (aliases, e.g. a port and
+            // the net connected to it); every alias receives the same changes.
+            const int index = static_cast<int>(signals_.size());
+            idToSignalIndices_[sig.idCode].push_back(index);
+            signals_.push_back(std::move(sig));
+        } else if (tok == "$enddefinitions") {
+            tokens.skipToEnd();
+            sawDefinitionsEnd = true;
+            break;
+        } else if (!tok.empty() && tok.front() == '$') {
+            // $date, $version, $comment and unknown commands: skip the body.
+            tokens.skipToEnd();
+        }
+    }
+    if (!sawDefinitionsEnd) {
+        return fail("missing $enddefinitions in " + filePath);
+    }
+
+    samples_.resize(signals_.size());
+
+    uint64_t currentTime = 0;
+    bool outOfOrder = false;
+
+    // Records one value change for every signal sharing `id`.
+    auto recordChange = [&](std::string_view id, const std::string& value) {
+        const auto found = idToSignalIndices_.find(std::string(id));
+        if (found == idToSignalIndices_.end()) {
+            return; // change for an undeclared id: ignore rather than abort
+        }
+        for (int index : found->second) {
+            std::vector<VcdSample>& history = samples_[static_cast<std::size_t>(index)];
+            std::string bits = normalizeBits(value, signals_[static_cast<std::size_t>(index)].width);
+            if (!history.empty() && history.back().time == currentTime) {
+                // Several changes in one timestep: the last one is the settled value.
+                history.back().bits = std::move(bits);
+            } else if (history.empty() || history.back().bits != bits) {
+                // Skip repeats (e.g. from $dumpall) so every stored sample is a change.
+                history.push_back({currentTime, std::move(bits)});
+            }
+        }
+    };
+
+    // ---- Value section -------------------------------------------------------
+    for (std::string_view tok = tokens.next(); !tok.empty(); tok = tokens.next()) {
+        const char head = tok.front();
+
+        if (head == '#') {
+            uint64_t time = 0;
+            if (!parseUint64(tok.substr(1), time)) {
+                return fail("bad timestamp '" + std::string(tok) + "' in " + filePath);
+            }
+            if (!timestamps_.empty() && time < timestamps_.back()) {
+                outOfOrder = true;
+            }
+            currentTime = time;
+            if (timestamps_.empty() || timestamps_.back() != time) {
+                timestamps_.push_back(time);
+            }
+        } else if (head == '$') {
+            if (tok == "$comment") {
+                tokens.skipToEnd();
+            }
+            // $dumpvars/$dumpall/$dumpon/$dumpoff open a block of ordinary
+            // value changes, and $end closes it; both need no action here.
+        } else if (head == 'b' || head == 'B') {
+            const std::string_view id = tokens.next();
+            if (id.empty()) break;
+            recordChange(id, lowercaseValue(tok.substr(1)));
+        } else if (head == 'r' || head == 'R') {
+            tokens.next(); // real values have no bit pattern to show; skip the id
+        } else if (std::string_view("01xXzZ").find(head) != std::string_view::npos) {
+            // Scalar change: value and id are glued together, e.g. "1!".
+            if (tok.size() < 2) {
+                return fail("scalar change without id in " + filePath);
+            }
+            recordChange(tok.substr(1), lowercaseValue(tok.substr(0, 1)));
+        }
+        // Anything else is not valid VCD; skip it to stay tolerant.
+    }
+
+    // Non-compliant dumps that step backwards in time still get sorted
+    // histories, because valueAtTime relies on binary search.
+    if (outOfOrder) {
+        std::sort(timestamps_.begin(), timestamps_.end());
+        timestamps_.erase(std::unique(timestamps_.begin(), timestamps_.end()), timestamps_.end());
+        for (auto& history : samples_) {
+            std::stable_sort(history.begin(), history.end(),
+                             [](const VcdSample& a, const VcdSample& b) { return a.time < b.time; });
+        }
+    }
+
+    maxTime_ = timestamps_.empty() ? 0 : timestamps_.back();
+    return true;
+}
+
+int VcdWaveform::findSignalIndex(const std::string& nameOrSuffix) const {
+    if (nameOrSuffix.empty()) {
+        return -1;
+    }
+
+    // An exact hierarchical name always wins.
+    for (std::size_t i = 0; i < signals_.size(); ++i) {
+        if (signals_[i].fullName == nameOrSuffix) {
+            return static_cast<int>(i);
+        }
+    }
+
+    // Otherwise pick the boundary-aligned suffix match closest to the top of
+    // the hierarchy (fewest scope levels). Ties go to the lexicographically
+    // smaller name, then the earlier declaration, so the choice is stable.
+    int best = -1;
+    for (std::size_t i = 0; i < signals_.size(); ++i) {
+        const VcdSignal& candidate = signals_[i];
+        if (!isBoundarySuffix(candidate.fullName, nameOrSuffix)) {
+            continue;
+        }
+        if (best < 0) {
+            best = static_cast<int>(i);
+            continue;
+        }
+        const VcdSignal& current = signals_[static_cast<std::size_t>(best)];
+        const std::size_t candidateDepth = depthOf(candidate.fullName);
+        const std::size_t currentDepth = depthOf(current.fullName);
+        if (candidateDepth < currentDepth ||
+            (candidateDepth == currentDepth && candidate.fullName < current.fullName)) {
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+std::optional<std::string> VcdWaveform::valueAtTime(int signalIndex, uint64_t time) const {
+    if (signalIndex < 0 || static_cast<std::size_t>(signalIndex) >= samples_.size()) {
+        return std::nullopt;
+    }
+    const std::vector<VcdSample>& history = samples_[static_cast<std::size_t>(signalIndex)];
+
+    // upper_bound finds the first change strictly AFTER `time`; the change just
+    // before it is the one in effect at `time` (a change at exactly `time`
+    // counts). If nothing precedes it, the signal had no value yet.
+    auto after = std::upper_bound(history.begin(), history.end(), time,
+                                  [](uint64_t t, const VcdSample& s) { return t < s.time; });
+    if (after == history.begin()) {
+        return std::nullopt;
+    }
+    return std::prev(after)->bits;
+}
+
+std::optional<std::string> VcdWaveform::valueAtTime(const std::string& nameOrSuffix,
+                                                    uint64_t time) const {
+    return valueAtTime(findSignalIndex(nameOrSuffix), time);
+}
+
+std::vector<uint64_t> VcdWaveform::extractClockCycles(const std::string& clockName,
+                                                      bool risingEdge) const {
+    std::vector<uint64_t> edges;
+    // findSignalIndex already prefers the shallowest match, so "clk" picks the
+    // testbench clock over a submodule's port of the same name.
+    const int index = findSignalIndex(clockName.empty() ? "clk" : clockName);
+    if (index < 0) {
+        return edges;
+    }
+
+    // An edge is a strict 0 -> 1 (or 1 -> 0) step of the LSB; transitions
+    // through x or z are not counted as clock edges.
+    const char from = risingEdge ? '0' : '1';
+    const char to = risingEdge ? '1' : '0';
+    char previous = '\0';
+    for (const VcdSample& sample : samples_[static_cast<std::size_t>(index)]) {
+        const char bit = sample.bits.empty() ? 'x' : sample.bits.back();
+        if (previous == from && bit == to) {
+            edges.push_back(sample.time);
+        }
+        previous = bit;
+    }
+    return edges;
+}
+
+} // namespace circus

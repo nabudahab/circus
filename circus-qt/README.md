@@ -1,0 +1,124 @@
+# Circus Qt (`circus-qt`)
+
+Native C++20 + Qt6 desktop application for drawing RTL block diagrams, checking them statically against SystemVerilog elaborated by `slang`, jumping to module definitions in your IDE, and inspecting Verilator VCD simulation values cycle-by-cycle right on the canvas.
+
+---
+
+## Quickstart
+
+### Prerequisites
+
+| Tool / Package | Required For | Notes |
+| --- | --- | --- |
+| C++20 compiler (`g++` or `clang++`) & `cmake` (≥ 3.20) | Building `circus_core` & `circus-qt` | Tested with `g++` and `cmake` |
+| `slang` (on `PATH`) | `Import from RTL`, `Check Mismatches`, `circus_core_tests` | Invoked as `slang --quiet --ast-json ... --ast-json-source-info` |
+| `verilator` (on `PATH`) | `Run Verilator`, `circus_core_tests` | Invoked with `--binary --trace --timing` |
+| `qt6-base-dev` & `qt6-base-dev-tools` | Building the `circus-qt` GUI executable | On Ubuntu/Debian: `sudo apt install -y qt6-base-dev qt6-base-dev-tools` |
+
+> **Note:** `CMakeLists.txt` cleanly splits the pure C++20 engine (`circus_core`) from the GUI (`circus-qt`). If Qt6 is not installed yet, CMake still builds `circus_core` and runs `circus_core_tests` without error.
+
+### Build, Test, and Launch
+
+From `/home/nabudahab/Documents/circus/circus-qt`:
+
+```bash
+# Configure and build (builds circus_core, circus_core_tests, and circus-qt if Qt6 is found)
+cmake -S . -B build
+cmake --build build -j
+
+# Run the automated tests: circus_core_tests (uses real slang + verilator) and,
+# when built with Qt6, circus_ui_tests (canvas and toolbar, no display needed)
+ctest --test-dir build --output-on-failure
+
+# Launch the desktop app (when built with Qt6)
+./build/circus-qt                              # Start with an empty diagram
+./build/circus-qt path/to/design.circus.json   # Open an existing diagram
+./build/circus-qt path/to/project/             # Open a project folder (first *.circus.json + RTL files)
+```
+
+---
+
+## Codebase Map
+
+The codebase has two layers:
+1. **`src/core/` (`circus_core`)** — Pure C++20 with zero Qt dependencies. Handles JSON, RTL generation, `slang` AST parsing, mismatch checking, Verilator execution, VCD parsing, value formatting, and IDE launching.
+2. **`src/ui/` (`circus_ui`) + `src/main.cpp` (`circus-qt`)** — Qt6 Widgets + `QGraphicsView` canvas built on top of `circus_core`. The widgets are a library so `circus_ui_tests` can link them.
+
+### File Directory
+
+| File | Owns |
+| --- | --- |
+| [`CMakeLists.txt`](CMakeLists.txt) | Targets `circus_core`, `circus_core_tests`, and with Qt6 `circus_ui`, `circus-qt` and `circus_ui_tests` (`QT_NO_KEYWORDS`, `CMAKE_AUTOMOC`). |
+| [`src/main.cpp`](src/main.cpp) | App entry point: `QApplication`, `QSettings` identity, dark theme, `--help`/`--version`/path CLI args, `MainWindow`. |
+| [`src/core/Types.hpp`](src/core/Types.hpp) | Shared domain structs: `Diagram`, `DiagramBlock`, `DiagramWire`, `InterfaceDef`, `EnumDef`, `RtlDesign`, `Finding`, `ValueFormat`, `SourceLocation`. |
+| [`src/core/Json.hpp`](src/core/Json.hpp) / [`.cpp`](src/core/Json.cpp) | Dependency-free recursive-descent JSON parser and indented serializer (`JsonValue`). |
+| [`src/core/DiagramIO.hpp`](src/core/DiagramIO.hpp) / [`.cpp`](src/core/DiagramIO.cpp) | `.circus.json` persistence (`saveDiagramToFile`, `loadDiagramFromFile`) and Kahn + barycenter left-to-right `autoLayoutDiagram`. |
+| [`src/core/RtlGenerator.hpp`](src/core/RtlGenerator.hpp) / [`.cpp`](src/core/RtlGenerator.cpp) | Generates `<top>_pkg.sv`, `<iface>.sv`, submodule skeletons, `<top>.sv`, and `tb_<top>.sv` (`generateRtlFromDiagram`). |
+| [`src/core/SlangFrontend.hpp`](src/core/SlangFrontend.hpp) / [`.cpp`](src/core/SlangFrontend.cpp) | Runs `slang` without a shell and translates its `--ast-json` dump into `RtlDesign` (`elaborateRtlWithSlang`). |
+| [`src/core/DiagramFromRtl.cpp`](src/core/DiagramFromRtl.cpp) | Turns an elaborated `RtlDesign` into an auto-laid-out `Diagram` (`diagramFromRtl`). |
+| [`src/core/MismatchChecker.hpp`](src/core/MismatchChecker.hpp) / [`.cpp`](src/core/MismatchChecker.cpp) | Compares `Diagram` vs. `RtlDesign` and returns deterministically sorted `Finding` errors and warnings (`checkDiagramAgainstRtl`). |
+| [`src/core/VerilatorSim.hpp`](src/core/VerilatorSim.hpp) / [`.cpp`](src/core/VerilatorSim.cpp) | Compiles RTL + testbench with `verilator --binary --trace --timing`, executes the binary, and finds the newly written `.vcd` (`runVerilatorSimulation`). |
+| [`src/core/VcdWaveform.hpp`](src/core/VcdWaveform.hpp) / [`.cpp`](src/core/VcdWaveform.cpp) | IEEE 1364 VCD reader, hierarchical/boundary-suffix signal lookup, binary-search `valueAtTime`, and `extractClockCycles`. |
+| [`src/core/ValueFormatter.hpp`](src/core/ValueFormatter.hpp) / [`.cpp`](src/core/ValueFormatter.cpp) | Formats arbitrary-width 4-state (`0/1/x/z`) bit strings as Enum, Hex, Binary, Unsigned Decimal, or Signed Decimal (`formatSignalValue`). |
+| [`src/core/IdeLauncher.hpp`](src/core/IdeLauncher.hpp) / [`.cpp`](src/core/IdeLauncher.cpp) | Probes `PATH` for VS Code, Zed, Cursor, Sublime Text, or OS default, launches files at `file:line` (`openFileInIde`), and detects an editor that is already running on another display (`otherDisplayOfRunningEditor`). |
+| [`src/ui/Theme.hpp`](src/ui/Theme.hpp) / [`.cpp`](src/ui/Theme.cpp) | Fusion dark `QPalette`, QSS widget stylesheet (`applyCircusDarkTheme`), monospace font helper, and canvas `colors::` palette. |
+| [`src/ui/DiagramItems.hpp`](src/ui/DiagramItems.hpp) / [`.cpp`](src/ui/DiagramItems.cpp) | Custom `QGraphicsItem`s: `BlockItem` (module cards, input/output pins, grid snap) and `WireItem` (rounded orthogonal wires, arrowheads, value pills). |
+| [`src/ui/DiagramScene.hpp`](src/ui/DiagramScene.hpp) / [`.cpp`](src/ui/DiagramScene.cpp) | `QGraphicsScene` canvas model, dot grid, two-click wire mode, live simulation value binding, and red mismatch highlighting. |
+| [`src/ui/DiagramView.hpp`](src/ui/DiagramView.hpp) / [`.cpp`](src/ui/DiagramView.cpp) | `QGraphicsView` viewport: wheel and touchpad scroll zoom around the cursor, drag panning (empty canvas, middle button or `Space`+drag), the pannable area around the diagram, and fit-to-view. |
+| [`src/ui/InspectorPanel.hpp`](src/ui/InspectorPanel.hpp) / [`.cpp`](src/ui/InspectorPanel.cpp) | Right-hand `QStackedWidget` property editor (Diagram, Module, Pin, Wire pages) + `EnumEditorDialog` and `InterfaceEditorDialog`. |
+| [`src/ui/SimToolbar.hpp`](src/ui/SimToolbar.hpp) / [`.cpp`](src/ui/SimToolbar.cpp) | Bottom simulation bar: `Run Verilator`, `Load VCD...`, clock selector, `<`/`>` steppers, cycle slider/spinbox, and time readout. |
+| [`src/ui/MainWindow.hpp`](src/ui/MainWindow.hpp) / [`.cpp`](src/ui/MainWindow.cpp) | Top-level `QMainWindow`: menus, toolbars, docks (`Inspector`, `Problems`, `Output Log`), background `QThread` runner, and workflow wiring. |
+| [`tests/test_core.cpp`](tests/test_core.cpp) | End-to-end test suite covering all 6 core requirements (including real `slang` and `verilator` runs on `examples/pipe` and temp fixtures). |
+| [`tests/test_ui.cpp`](tests/test_ui.cpp) | Canvas and toolbar tests (`circus_ui_tests`): the scene rectangle follows the diagram, every block can be reached at any zoom, scrolling zooms and never scrolls, dragging pans, and the editor picker is always visible. Runs on Qt's `offscreen` platform; pass `.circus.json` paths to test your own diagrams. |
+
+### Where to Look When Modifying a Feature
+
+| Want to change or add... | Look here |
+| --- | --- |
+| A new IDE (e.g., Neovim, CLion) | `detectInstalledIdes()` and `buildIdeCommand()` in [`src/core/IdeLauncher.cpp`](src/core/IdeLauncher.cpp) |
+| How blocks, pins, wires, or value pills look | `BlockItem::paintModule`, `BlockItem::paintPin`, `WireItem::paint` in [`src/ui/DiagramItems.cpp`](src/ui/DiagramItems.cpp) and `colors::` in [`src/ui/Theme.hpp`](src/ui/Theme.hpp) |
+| Widget dark colors, fonts, or button styles | `makePalette()` and `kStyleSheet` in [`src/ui/Theme.cpp`](src/ui/Theme.cpp) |
+| A new simulator backend (e.g., Vivado `xsim`, Icarus `iverilog`) | Mirror [`src/core/VerilatorSim.cpp`](src/core/VerilatorSim.cpp) and hook it into `MainWindow::runVerilator()` in [`src/ui/MainWindow.cpp`](src/ui/MainWindow.cpp) |
+| A new static diagram-vs-RTL check rule | `checkDiagramAgainstRtl()` in [`src/core/MismatchChecker.cpp`](src/core/MismatchChecker.cpp) |
+| Generated SystemVerilog templates or testbench stimulus | `buildEnumPackageSv`, `buildInterfaceSv`, `buildSubmoduleSv`, `buildTopModuleSv`, `buildTestbenchSv` in [`src/core/RtlGenerator.cpp`](src/core/RtlGenerator.cpp) |
+| How `slang` AST JSON is interpreted | `AstConverter` in [`src/core/SlangFrontend.cpp`](src/core/SlangFrontend.cpp) and `diagramFromRtl()` in [`src/core/DiagramFromRtl.cpp`](src/core/DiagramFromRtl.cpp) |
+| Value display radices or 4-state formatting | `formatSignalValue()` in [`src/core/ValueFormatter.cpp`](src/core/ValueFormatter.cpp) |
+| Inspector fields, enum editor, or interface editor | [`src/ui/InspectorPanel.cpp`](src/ui/InspectorPanel.cpp) |
+| Keyboard shortcuts, menus, or background worker behavior | `createActions()`, `connectSignals()`, `runInBackground()` in [`src/ui/MainWindow.cpp`](src/ui/MainWindow.cpp) |
+
+---
+
+## Implemented Workflows
+
+### 1. Generate RTL from Diagram
+* **Entry:** `RTL > Generate RTL...` (`Ctrl+G`) or main toolbar **Generate RTL**.
+* **How it works:** `MainWindow::generateRtl()` calls `generateRtlFromDiagram()` with `generateTestbench = true` and `overwriteExisting = false`.
+* **Output:** Writes `<topModule>_pkg.sv` (when enums are defined), `<iface>.sv` (with `initiator` and `target` modports), `<module>.sv` skeletons (with inferred ports and safe `'0` default drivers), `<topModule>.sv` (structural wiring), and `tb_<topModule>.sv` (10 ns clock, 2-cycle reset, 40-cycle deterministic stimulus, and `$dumpfile("<topModule>.vcd")`). Existing `.sv` files are preserved untouched, `rtlFiles_` is updated, and module blocks automatically link to their `module <name>` declaration lines.
+
+### 2. Import Diagram from RTL
+* **Entry:** `RTL > Import from RTL Files...` (`Ctrl+I`) or `RTL > Import from RTL Folder...` (skips `build/`, `obj_dir/`, hidden directories, etc., and places `*_pkg.sv` files first).
+* **How it works:** Runs `elaborateRtlWithSlang()` + `diagramFromRtl()` on a background `QThread` so the GUI stays responsive.
+* **Output:** Extracts enums and interfaces, hides the primary clock/reset from the canvas while turning remaining top-level ports into `InputPin`/`OutputPin` blocks, turns submodule instances into `Module` blocks linked to their declaration `file:line`, converts inter-module nets and interface instances into `DiagramWire`s, and arranges everything left-to-right with `autoLayoutDiagram()`.
+
+### 3. Verilator Cycle-by-Cycle Playback
+* **Entry:** `Simulation > Run Verilator` (`Ctrl+R`), bottom toolbar **Run Verilator**, or **Load VCD...** (`Ctrl+L`) for an existing `.vcd`.
+* **How it works:** `MainWindow::runVerilator()` locates `tb_<topModule>` in the design's RTL sources, builds and runs it via `runVerilatorSimulation()` in `<projectDir>/build/circus-sim` on a background thread, and loads the resulting `.vcd` into `VcdWaveform`.
+* **Playback:** `loadVcd()` populates the `Clock` dropdown in `SimToolbar` with 1-bit clock candidates and calls `VcdWaveform::extractClockCycles()` for rising edges. Scrubbing the cycle slider, spinbox, or `<` / `>` buttons (`Alt+Left` / `Alt+Right`) triggers `DiagramScene::updateLiveValues()`, updating every wire pill and pin pill on the canvas.
+
+### 4. Open HDL in VS Code / Zed (and Other IDEs)
+* **Entry:** Double-click any module block on the canvas, right-click → **Open HDL in IDE**, click **Open HDL in \<IDE\>** in the Inspector, or double-click a finding in the **Problems** dock.
+* **How it works:** `MainWindow::populateIdes()` calls `detectInstalledIdes()` to find `code`, `zed`, `cursor`, and `subl` on `PATH` (always appending `System Default`) and persists the toolbar dropdown choice via `QSettings`. If a module block has no cached `SourceLocation`, `MainWindow::openBlockSource()` searches `rtlFiles_` for `module <name>`. `openFileInIde()` spawns a detached background process (`code --goto file:line`, `zed file:line`, etc.).
+* **Another display:** VS Code and Zed run one instance per user. If that instance is on another display (a VNC or remote desktop session), it opens the file there and nothing appears on your screen. `MainWindow::openLocation()` asks `otherDisplayOfRunningEditor()` first and says so instead of reporting "Opened". Quit the editor on the other display, or pick another editor in the toolbar.
+
+### 5. Mismatch Checking
+* **Entry:** `RTL > Check Mismatches` (`F5`) or main toolbar **Check Mismatches**.
+* **How it works:** `MainWindow::checkMismatches()` runs `elaborateRtlWithSlang()` and `checkDiagramAgainstRtl()` in the background. If `slang` fails to elaborate, the Problems dock reports **Check not run** (never passed).
+* **Findings:**
+  * **Errors** (things the diagram claims that RTL contradicts): `missing-top`, `missing-instance`, `module-type-mismatch`, `missing-top-port`, `port-dir-mismatch`, `missing-connection`, `interface-mismatch`, `width-mismatch`, `invalid-wire`.
+  * **Warnings** (RTL elements omitted from the diagram): `extra-instance`, `extra-top-port`, `extra-connection`.
+  * Clicking a row in **Problems** selects and centers the offending block/wire (outlined in red on the canvas); double-clicking opens the corresponding RTL file and line in your IDE.
+
+### 6. Enum & Hex/Bin/Dec Formatting
+* **Entry:** Select any wire or pin and change its **Display** dropdown in the **Inspector** (or edit/create enums on the Diagram or Wire Inspector page).
+* **How it works:** `DiagramScene::refreshLiveValues()` resolves each wire (including individual `member=value` fields on `WireKind::Interface` bundles) or pin and calls `formatSignalValue()`.
+* **Supported formats:** `Auto (Enum)` (shows enumerator names like `ADD`/`SUB` if an `EnumDef` from the diagram or `slang` matches, else 1-bit `0`/`1`/`X`/`Z` or Hex), `Enum` (marks unmapped values as `? (0x...)`), `Hex`, `Binary`, `Unsigned Decimal` (exact arbitrary-width arithmetic for >64-bit buses), and `Signed Decimal` (two's complement). Unknown (`x`) and high-impedance (`z`) bits are preserved visibly in amber.

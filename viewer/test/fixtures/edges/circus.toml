@@ -1,6 +1,0 @@
-[design]
-top = "edges"
-sources = ["edges.sv"]
-
-[diagrams]
-paths = ["edges.drawio"]
