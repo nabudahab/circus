@@ -427,17 +427,17 @@ void BlockItem::paintModule(QPainter* painter)
     headerBox.addRect(QRectF(body.left(), body.top(), body.width(), kHeaderHeight));
     QColor headerColor = colors::moduleHeader();
     if (flagged_) {
-        headerColor = colors::error().darker(260);
+        headerColor = colors::errorHeader();
     } else if (block_.shape == circus::BlockShape::FlipFlop) {
-        headerColor = QColor(0x28, 0x3b, 0x38); // Subtle teal-slate for registers
+        headerColor = colors::flipFlopHeader();
     } else if (block_.shape == circus::BlockShape::Alu) {
-        headerColor = QColor(0x3a, 0x2f, 0x4b); // Subtle indigo for ALU
+        headerColor = colors::aluHeader();
     } else if (block_.shape == circus::BlockShape::Mux) {
-        headerColor = QColor(0x3c, 0x35, 0x24); // Subtle warm amber-slate for Mux
+        headerColor = colors::muxHeader();
     } else if (block_.shape == circus::BlockShape::Control) {
-        headerColor = QColor(0x3b, 0x28, 0x3a); // Subtle plum for Control/Decoder
+        headerColor = colors::controlHeader();
     } else if (block_.shape == circus::BlockShape::RegFile) {
-        headerColor = QColor(0x22, 0x38, 0x48); // Deep blue for Register File
+        headerColor = colors::regFileHeader();
     }
     painter->fillPath(card.intersected(headerBox), headerColor);
 
@@ -1132,13 +1132,13 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     //   - Primary datapath wire at rest: refined muted slate-grey.
     //   - Background bus/control/feedback rail at rest: subtle dashed steel-teal.
     //   - Selected, hovered, spotlighted, or pinned wire: crisp bright cyan.
-    QColor stroke = isInterface ? colors::interfaceWire() : QColor(0x63, 0x7b, 0x90);
+    QColor stroke = isInterface ? colors::interfaceWire() : colors::signalWire();
     if (flagged_) {
         stroke = colors::error();
     } else if (highlighted) {
         stroke = colors::accent();
     } else if (quietBus) {
-        stroke = QColor(0x4f, 0x82, 0x99, 64);
+        stroke = colors::quietBusWire();
     }
 
     auto makePen = [](const QColor& color, double width, Qt::PenStyle style = Qt::SolidLine) {

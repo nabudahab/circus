@@ -38,6 +38,7 @@
 #include "core/TestbenchFinder.hpp"
 #include "core/Types.hpp"
 #include "core/VcdWaveform.hpp"
+#include "ui/Theme.hpp"
 
 #include <QMainWindow>
 #include <QStringList>
@@ -149,6 +150,10 @@ private:
     void onCycleChanged(int cycleIndex, quint64 timestamp);
     QString simulationWorkDir() const;
 
+    // ---- View settings ----
+    void applyViewAppearance(ThemeMode mode, UiScale scale);
+    void restoreViewSettings();
+
     // ---- IDE ----
     void populateIdes();
     circus::IdeInfo currentIde() const;
@@ -226,6 +231,16 @@ private:
     QMenu*   openTestbenchMenu_ = nullptr;
     QAction* controlsAction_ = nullptr;
     QAction* aboutAction_ = nullptr;
+    // View settings actions
+    QAction* darkThemeAction_ = nullptr;
+    QAction* lightThemeAction_ = nullptr;
+    QAction* uiScaleSmallAction_ = nullptr;
+    QAction* uiScaleNormalAction_ = nullptr;
+    QAction* uiScaleLargeAction_ = nullptr;
+    QAction* uiScaleXLargeAction_ = nullptr;
+    QAction* showGridAction_ = nullptr;
+    QAction* spotlightWiresAction_ = nullptr;
+    QAction* showBusRailsAction_ = nullptr;
     // Actions disabled while a background task runs.
     QList<QAction*> busyActions_;
 

@@ -730,6 +730,68 @@ void testUndoRedo()
     pass("Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z / Ctrl+Y) work across adds, wires, and drags");
 }
 
+// -----------------------------------------------------------------------------
+// Test 8: View settings (Light/Dark theme, UI size, grid, wire spotlight)
+// -----------------------------------------------------------------------------
+void testViewSettings()
+{
+    circus::ui::MainWindow window;
+    auto* darkAct = window.findChild<QAction*>(QStringLiteral("darkThemeAction"));
+    auto* lightAct = window.findChild<QAction*>(QStringLiteral("lightThemeAction"));
+    auto* smallAct = window.findChild<QAction*>(QStringLiteral("uiScaleSmallAction"));
+    auto* normalAct = window.findChild<QAction*>(QStringLiteral("uiScaleNormalAction"));
+    auto* largeAct = window.findChild<QAction*>(QStringLiteral("uiScaleLargeAction"));
+    auto* xlargeAct = window.findChild<QAction*>(QStringLiteral("uiScaleXLargeAction"));
+    auto* gridAct = window.findChild<QAction*>(QStringLiteral("showGridAction"));
+    auto* spotlightAct = window.findChild<QAction*>(QStringLiteral("spotlightWiresAction"));
+    check(darkAct != nullptr && lightAct != nullptr && smallAct != nullptr &&
+              normalAct != nullptr && largeAct != nullptr && xlargeAct != nullptr &&
+              gridAct != nullptr && spotlightAct != nullptr,
+          "expected all View menu setting actions to exist");
+
+    // Defaults: Dark theme, Normal UI scale, grid on, spotlight on.
+    check(circus::ui::currentThemeMode() == circus::ui::ThemeMode::Dark, "default theme should be Dark");
+    check(circus::ui::colors::canvas().lightness() < 50, "dark canvas should be dark");
+
+    // Switch to Light mode.
+    lightAct->trigger();
+    check(circus::ui::currentThemeMode() == circus::ui::ThemeMode::Light, "theme should switch to Light");
+    check(circus::ui::colors::canvas().lightness() > 200, "light canvas should be bright");
+    check(QSettings().value(QStringLiteral("view/theme")).toString() == QStringLiteral("light"),
+          "light theme should persist to QSettings");
+
+    // Switch UI sizes and verify font point size scales monotonically.
+    smallAct->trigger();
+    const qreal ptSmall = QApplication::font().pointSizeF();
+    normalAct->trigger();
+    const qreal ptNormal = QApplication::font().pointSizeF();
+    largeAct->trigger();
+    const qreal ptLarge = QApplication::font().pointSizeF();
+    xlargeAct->trigger();
+    const qreal ptXLarge = QApplication::font().pointSizeF();
+    check(ptSmall < ptNormal && ptNormal < ptLarge && ptLarge < ptXLarge,
+          "UI scale actions should scale application font size monotonically");
+    check(QSettings().value(QStringLiteral("view/uiScale")).toString() == QStringLiteral("xlarge"),
+          "UI scale should persist to QSettings");
+
+    // Toggle canvas grid and wire spotlight.
+    gridAct->setChecked(false);
+    spotlightAct->setChecked(false);
+    check(!QSettings().value(QStringLiteral("view/showGrid"), true).toBool(),
+          "showGrid=false should persist");
+    check(!QSettings().value(QStringLiteral("view/spotlightWires"), true).toBool(),
+          "spotlightWires=false should persist");
+
+    // Restore defaults.
+    darkAct->trigger();
+    normalAct->trigger();
+    gridAct->setChecked(true);
+    spotlightAct->setChecked(true);
+    check(circus::ui::currentThemeMode() == circus::ui::ThemeMode::Dark, "theme should restore to Dark");
+
+    pass("View settings: Light/Dark theme, UI scale, grid, and wire spotlight apply and persist");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -768,6 +830,7 @@ int main(int argc, char* argv[])
     testEditorPickerAlwaysVisible();
     testOpenTestbenchMenu();
     testUndoRedo();
+    testViewSettings();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;

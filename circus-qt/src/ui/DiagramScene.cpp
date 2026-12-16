@@ -135,28 +135,7 @@ DiagramScene::DiagramScene(QObject* parent) : QGraphicsScene(parent)
     // down to one signal.
     connect(this, &QGraphicsScene::selectionChanged, this, [this]() {
         if (loading_) return;
-        const QList<QGraphicsItem*> sel = selectedItems();
-        if (sel.isEmpty()) {
-            for (WireItem* w : wires_) {
-                w->setSpotlighted(false);
-                w->setOpacity(1.0);
-                w->setZValue(w->isBusRail() ? -0.5 : 0.0);
-            }
-            return;
-        }
-        const BlockItem* selBlock = qgraphicsitem_cast<BlockItem*>(sel.first());
-        const WireItem* selWire = qgraphicsitem_cast<WireItem*>(sel.first());
-        for (WireItem* w : wires_) {
-            bool focus = false;
-            if (selBlock != nullptr) {
-                focus = (w->sourceBlock() == selBlock || w->targetBlock() == selBlock);
-            } else if (selWire != nullptr) {
-                focus = (w == selWire);
-            }
-            w->setSpotlighted(focus);
-            w->setOpacity(focus ? 1.0 : 0.12);
-            w->setZValue(focus ? 5.0 : -1.0);
-        }
+        applyWireSpotlight();
     });
 }
 
@@ -1187,11 +1166,58 @@ void DiagramScene::clearFindings()
 // Background and input events
 // ============================================================================
 
+void DiagramScene::setShowGrid(bool enabled)
+{
+    if (showGrid_ == enabled) {
+        return;
+    }
+    showGrid_ = enabled;
+    invalidate(sceneRect(), QGraphicsScene::BackgroundLayer);
+}
+
+void DiagramScene::setSpotlightWires(bool enabled)
+{
+    if (spotlightWires_ == enabled) {
+        return;
+    }
+    spotlightWires_ = enabled;
+    applyWireSpotlight();
+}
+
+void DiagramScene::applyWireSpotlight()
+{
+    const QList<QGraphicsItem*> sel = selectedItems();
+    if (!spotlightWires_ || sel.isEmpty()) {
+        for (WireItem* w : wires_) {
+            w->setSpotlighted(false);
+            w->setOpacity(1.0);
+            w->setZValue(w->isBusRail() ? -0.5 : 0.0);
+        }
+        return;
+    }
+    const BlockItem* selBlock = qgraphicsitem_cast<BlockItem*>(sel.first());
+    const WireItem* selWire = qgraphicsitem_cast<WireItem*>(sel.first());
+    for (WireItem* w : wires_) {
+        bool focus = false;
+        if (selBlock != nullptr) {
+            focus = (w->sourceBlock() == selBlock || w->targetBlock() == selBlock);
+        } else if (selWire != nullptr) {
+            focus = (w == selWire);
+        }
+        w->setSpotlighted(focus);
+        w->setOpacity(focus ? 1.0 : 0.12);
+        w->setZValue(focus ? 5.0 : -1.0);
+    }
+}
+
 void DiagramScene::drawBackground(QPainter* painter, const QRectF& rect)
 {
     // `rect` is the exposed area in scene coordinates. Fill it, then draw
     // only the grid that falls inside it.
     painter->fillRect(rect, colors::canvas());
+    if (!showGrid_) {
+        return;
+    }
 
     // The painter's transform includes the view zoom: m11() is the scale.
     const double zoom = painter->worldTransform().m11();

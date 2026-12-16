@@ -26,6 +26,7 @@
 #include "ui/Theme.hpp"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -98,6 +99,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     createStatusBar();
     connectSignals();
     populateIdes();
+    restoreViewSettings();
 
     resize(1440, 900);
     setCurrentFile(QString());
@@ -202,6 +204,53 @@ void MainWindow::createActions()
                                   tr("Open the top-level module's testbench in the chosen IDE"));
     openTopTbAction_->setObjectName(QStringLiteral("openTopTbAction"));
 
+    // ---- View settings ----
+    auto* themeGroup = new QActionGroup(this);
+    darkThemeAction_ = makeAction(tr("&Dark"), QKeySequence(), tr("Use the dark theme"));
+    darkThemeAction_->setObjectName(QStringLiteral("darkThemeAction"));
+    darkThemeAction_->setCheckable(true);
+    lightThemeAction_ = makeAction(tr("&Light"), QKeySequence(), tr("Use the light theme"));
+    lightThemeAction_->setObjectName(QStringLiteral("lightThemeAction"));
+    lightThemeAction_->setCheckable(true);
+    themeGroup->addAction(darkThemeAction_);
+    themeGroup->addAction(lightThemeAction_);
+
+    auto* scaleGroup = new QActionGroup(this);
+    auto makeScaleAction = [&](const QString& label, const QString& objName, const QString& tip) {
+        QAction* act = makeAction(label, QKeySequence(), tip);
+        act->setObjectName(objName);
+        act->setCheckable(true);
+        scaleGroup->addAction(act);
+        return act;
+    };
+    uiScaleSmallAction_ = makeScaleAction(tr("Small (90%)"), QStringLiteral("uiScaleSmallAction"),
+                                          tr("Use a compact UI font size (90%)"));
+    uiScaleNormalAction_ = makeScaleAction(tr("Normal (100%)"), QStringLiteral("uiScaleNormalAction"),
+                                           tr("Use the default UI font size (100%)"));
+    uiScaleLargeAction_ = makeScaleAction(tr("Large (115%)"), QStringLiteral("uiScaleLargeAction"),
+                                          tr("Use a larger UI font size (115%)"));
+    uiScaleXLargeAction_ = makeScaleAction(tr("Extra Large (130%)"), QStringLiteral("uiScaleXLargeAction"),
+                                           tr("Use an extra-large UI font size (130%)"));
+
+    showGridAction_ = makeAction(tr("Show Canvas &Grid"), QKeySequence(),
+                                 tr("Show or hide the background dot and line grid"));
+    showGridAction_->setObjectName(QStringLiteral("showGridAction"));
+    showGridAction_->setCheckable(true);
+    showGridAction_->setChecked(true);
+
+    spotlightWiresAction_ = makeAction(tr("Spotlight &Selected Wires"), QKeySequence(),
+                                       tr("Dim unrelated wires when a block or wire is selected"));
+    spotlightWiresAction_->setObjectName(QStringLiteral("spotlightWiresAction"));
+    spotlightWiresAction_->setCheckable(true);
+    spotlightWiresAction_->setChecked(true);
+
+    showBusRailsAction_ = makeAction(
+        tr("Show &Bus Rails Always"), QKeySequence(Qt::Key_B),
+        tr("Show long-range control and feedback bus rails even when no block is selected (otherwise shown on click)"));
+    showBusRailsAction_->setObjectName(QStringLiteral("showBusRailsAction"));
+    showBusRailsAction_->setCheckable(true);
+    showBusRailsAction_->setChecked(false);
+
     // ---- Help ----
     controlsAction_ = makeAction(tr("Canvas &Controls"), QKeySequence(), tr("Mouse and keyboard controls"));
     aboutAction_ = makeAction(tr("&About Circus"), QKeySequence(), tr("About Circus"));
@@ -247,8 +296,20 @@ void MainWindow::createMenus()
     openTestbenchMenu_ = sim->addMenu(tr("Open &Testbench"));
     openTestbenchMenu_->setObjectName(QStringLiteral("openTestbenchMenu"));
 
-    // The View menu is filled in createDocks() with each dock's toggle.
-    menuBar()->addMenu(tr("&View"))->setObjectName(QStringLiteral("viewMenu"));
+    // The View menu holds theme, UI size, canvas toggles, and dock toggles
+    // (the dock toggles are appended in createDocks()).
+    QMenu* view = menuBar()->addMenu(tr("&View"));
+    view->setObjectName(QStringLiteral("viewMenu"));
+    QMenu* themeMenu = view->addMenu(tr("&Theme"));
+    themeMenu->setObjectName(QStringLiteral("themeMenu"));
+    themeMenu->addActions({darkThemeAction_, lightThemeAction_});
+    QMenu* scaleMenu = view->addMenu(tr("UI &Size"));
+    scaleMenu->setObjectName(QStringLiteral("uiScaleMenu"));
+    scaleMenu->addActions({uiScaleSmallAction_, uiScaleNormalAction_,
+                           uiScaleLargeAction_, uiScaleXLargeAction_});
+    view->addSeparator();
+    view->addActions({showGridAction_, spotlightWiresAction_, showBusRailsAction_});
+    view->addSeparator();
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     help->addActions({controlsAction_, aboutAction_});
@@ -475,6 +536,31 @@ void MainWindow::connectSignals()
         }
         QSettings().setValue(QStringLiteral("ide"), toQ(ides_[static_cast<size_t>(index)].id));
         inspector_->setIdeName(toQ(ides_[static_cast<size_t>(index)].displayName));
+    });
+
+    // ---- View settings ----
+    connect(darkThemeAction_, &QAction::triggered, this,
+            [this]() { applyViewAppearance(ThemeMode::Dark, currentUiScale()); });
+    connect(lightThemeAction_, &QAction::triggered, this,
+            [this]() { applyViewAppearance(ThemeMode::Light, currentUiScale()); });
+    connect(uiScaleSmallAction_, &QAction::triggered, this,
+            [this]() { applyViewAppearance(currentThemeMode(), UiScale::Small); });
+    connect(uiScaleNormalAction_, &QAction::triggered, this,
+            [this]() { applyViewAppearance(currentThemeMode(), UiScale::Normal); });
+    connect(uiScaleLargeAction_, &QAction::triggered, this,
+            [this]() { applyViewAppearance(currentThemeMode(), UiScale::Large); });
+    connect(uiScaleXLargeAction_, &QAction::triggered, this,
+            [this]() { applyViewAppearance(currentThemeMode(), UiScale::ExtraLarge); });
+    connect(showGridAction_, &QAction::toggled, this, [this](bool enabled) {
+        scene_->setShowGrid(enabled);
+        QSettings().setValue(QStringLiteral("view/showGrid"), enabled);
+    });
+    connect(spotlightWiresAction_, &QAction::toggled, this, [this](bool enabled) {
+        scene_->setSpotlightWires(enabled);
+        QSettings().setValue(QStringLiteral("view/spotlightWires"), enabled);
+    });
+    connect(showBusRailsAction_, &QAction::toggled, this, [this](bool enabled) {
+        scene_->setShowAllBusWires(enabled);
     });
 
     // ---- Help ----
@@ -1234,6 +1320,56 @@ void MainWindow::goToCycle(int cycleIndex)
 void MainWindow::selectElement(const QString& id)
 {
     scene_->selectElement(id);
+}
+
+// =============================================================================
+// View settings (theme, UI scale, canvas display toggles)
+// =============================================================================
+
+void MainWindow::applyViewAppearance(ThemeMode mode, UiScale scale)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("view/theme"), themeModeToString(mode));
+    settings.setValue(QStringLiteral("view/uiScale"), uiScaleToString(scale));
+
+    if (auto* app = qobject_cast<QApplication*>(QApplication::instance())) {
+        applyCircusTheme(*app, mode, scale);
+    }
+    if (logView_ != nullptr) {
+        logView_->setFont(monospaceFont(9.0));
+    }
+    if (scene_ != nullptr) {
+        scene_->invalidate(scene_->sceneRect());
+    }
+    if (view_ != nullptr && view_->viewport() != nullptr) {
+        view_->viewport()->update();
+    }
+    darkThemeAction_->setChecked(mode == ThemeMode::Dark);
+    lightThemeAction_->setChecked(mode == ThemeMode::Light);
+    uiScaleSmallAction_->setChecked(scale == UiScale::Small);
+    uiScaleNormalAction_->setChecked(scale == UiScale::Normal);
+    uiScaleLargeAction_->setChecked(scale == UiScale::Large);
+    uiScaleXLargeAction_->setChecked(scale == UiScale::ExtraLarge);
+}
+
+void MainWindow::restoreViewSettings()
+{
+    const QSettings settings;
+    const ThemeMode mode = currentThemeMode();
+    const UiScale scale = currentUiScale();
+    darkThemeAction_->setChecked(mode == ThemeMode::Dark);
+    lightThemeAction_->setChecked(mode == ThemeMode::Light);
+    uiScaleSmallAction_->setChecked(scale == UiScale::Small);
+    uiScaleNormalAction_->setChecked(scale == UiScale::Normal);
+    uiScaleLargeAction_->setChecked(scale == UiScale::Large);
+    uiScaleXLargeAction_->setChecked(scale == UiScale::ExtraLarge);
+
+    const bool showGrid = settings.value(QStringLiteral("view/showGrid"), true).toBool();
+    const bool spotlight = settings.value(QStringLiteral("view/spotlightWires"), true).toBool();
+    showGridAction_->setChecked(showGrid);
+    spotlightWiresAction_->setChecked(spotlight);
+    scene_->setShowGrid(showGrid);
+    scene_->setSpotlightWires(spotlight);
 }
 
 // =============================================================================

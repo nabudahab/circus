@@ -139,6 +139,14 @@ public:
     void setFindings(const std::vector<circus::Finding>& findings);
     void clearFindings();
 
+    // ---- Canvas display options ---------------------------------------------------
+    bool showGrid() const { return showGrid_; }
+    void setShowGrid(bool enabled);
+    bool spotlightWires() const { return spotlightWires_; }
+    void setSpotlightWires(bool enabled);
+    bool showAllBusWires() const { return showAllBusWires_; }
+    void setShowAllBusWires(bool enabled);
+
     // ---- Canvas size ----------------------------------------------------------------
     // sceneRect() is always the diagram's bounding box plus this much empty
     // canvas on every side, in scene units. It follows the diagram as blocks
@@ -195,6 +203,8 @@ private:
     void restoreSnapshot(const circus::Diagram& snapshot);
     // Recomputes sceneRect() from the items (see kCanvasMargin).
     void refreshSceneRect();
+    // Applies or clears selection-based wire dimming.
+    void applyWireSpotlight();
 
     static constexpr size_t kMaxUndoDepth = 100;
 
@@ -218,6 +228,9 @@ private:
     bool                         dragInProgress_ = false;
     bool                         dragMoved_ = false;
     circus::Diagram              dragStartSnapshot_;
+    bool                         showGrid_ = true;
+    bool                         spotlightWires_ = true;
+    bool                         showAllBusWires_ = false;
 };
 
 } // namespace circus::ui

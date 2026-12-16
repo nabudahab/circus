@@ -23,6 +23,7 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QSettings>
 #include <QTimer>
 
 int main(int argc, char* argv[])
@@ -36,8 +37,15 @@ int main(int argc, char* argv[])
     QApplication::setOrganizationName(QStringLiteral("Circus"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
-    // Fusion style + dark palette + stylesheet, before any window exists.
-    circus::ui::applyCircusDarkTheme(app);
+    // Fusion style + saved theme (Dark/Light) & UI size, before any window exists.
+    {
+        const QSettings settings;
+        const circus::ui::ThemeMode mode =
+            circus::ui::themeModeFromString(settings.value(QStringLiteral("view/theme")).toString());
+        const circus::ui::UiScale scale =
+            circus::ui::uiScaleFromString(settings.value(QStringLiteral("view/uiScale")).toString());
+        circus::ui::applyCircusTheme(app, mode, scale);
+    }
 
     // QCommandLineParser handles --help, --version, optional path, and VCD options.
     QCommandLineParser parser;

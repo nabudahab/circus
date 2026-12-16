@@ -10,81 +10,113 @@
 #endif
 
 // =============================================================================
-// Theme.hpp - The Circus dark theme: application palette, stylesheet, and the
-//             shared colors the diagram canvas paints with.
+// Theme.hpp - Circus Dark & Light themes, UI scale, and canvas colors.
 // =============================================================================
 // Two kinds of styling live here:
 //
-//   1. Widget styling (menus, docks, buttons, inputs). Applied once at startup
-//      by applyCircusDarkTheme(), which sets the Fusion style, a dark QPalette
-//      and a QSS stylesheet on the QApplication.
+//   1. Widget styling (menus, docks, buttons, inputs). Applied at startup or
+//      on live theme/scale changes by applyCircusTheme(), which sets the Fusion
+//      style, a Dark or Light QPalette, a scaled application font, and a QSS
+//      stylesheet on QApplication.
 //
 //   2. Canvas colors (blocks, wires, value pills, grid). QGraphicsItems paint
 //      themselves with QPainter and never read QSS, so their colors are plain
-//      functions in the `circus::ui::colors` namespace below. Change a color
-//      here and every block and wire picks it up on the next repaint.
+//      functions in `circus::ui::colors` that follow `currentThemeMode()`.
 // =============================================================================
 
 #include <QColor>
 #include <QFont>
+#include <QString>
 
 class QApplication;
 
 namespace circus::ui {
 
-// Applies the Fusion style, the dark palette and the stylesheet to `app`.
-// Call once in main(), after constructing QApplication and before creating
-// any window.
+enum class ThemeMode {
+    Dark,
+    Light
+};
+
+enum class UiScale {
+    Small,      // 90%
+    Normal,     // 100%
+    Large,      // 115%
+    ExtraLarge  // 130%
+};
+
+// Serialization helpers for QSettings persistence.
+QString   themeModeToString(ThemeMode mode);
+ThemeMode themeModeFromString(const QString& text);
+QString   uiScaleToString(UiScale scale);
+UiScale   uiScaleFromString(const QString& text);
+double    uiScaleFactor(UiScale scale);
+
+// Current active theme and UI scale.
+ThemeMode currentThemeMode();
+UiScale   currentUiScale();
+
+// Applies the Fusion style, palette, scaled font, and stylesheet to `app`.
+// Safe to call at startup and again live whenever the user switches theme or
+// UI size from the View menu.
+void applyCircusTheme(QApplication& app, ThemeMode mode, UiScale scale = UiScale::Normal);
+
+// Convenience wrapper that applies the default Dark theme at Normal scale.
 void applyCircusDarkTheme(QApplication& app);
 
-// Returns the system monospace font at `pointSize`. Used for every waveform
-// value, bit range and signal name so digits line up.
+// Returns the system monospace font at `pointSize` (scaled by currentUiScale()).
 QFont monospaceFont(qreal pointSize = 9.0);
 
 // -----------------------------------------------------------------------------
-// Canvas colors. Each function returns one color; the comment says where it
-// shows up. Values are written as QColor(red, green, blue[, alpha]) with the
-// hex equivalent in the comment.
+// Canvas colors. Each function returns a color tuned for currentThemeMode().
 // -----------------------------------------------------------------------------
 namespace colors {
 
+inline bool isLight() { return currentThemeMode() == ThemeMode::Light; }
+
 // --- Canvas background and grid ---------------------------------------------
-inline QColor canvas()        { return QColor(17, 21, 28); }       // #11151c deep slate canvas
-inline QColor gridDot()       { return QColor(42, 50, 63); }       // #2a323f minor grid dots
-inline QColor gridMajor()     { return QColor(30, 37, 48); }       // #1e2530 major grid lines
+inline QColor canvas()        { return isLight() ? QColor(244, 247, 251)     : QColor(17, 21, 28); }
+inline QColor gridDot()       { return isLight() ? QColor(203, 213, 225)     : QColor(42, 50, 63); }
+inline QColor gridMajor()     { return isLight() ? QColor(226, 232, 240)     : QColor(30, 37, 48); }
 
 // --- Blocks (module cards and pins) -----------------------------------------
-inline QColor cardFill()      { return QColor(28, 34, 45); }       // #1c222d module body
-inline QColor cardBorder()    { return QColor(52, 62, 78); }       // #343e4e module outline
-inline QColor cardHover()     { return QColor(84, 100, 124); }     // #54647c outline under mouse
-inline QColor moduleHeader()  { return QColor(36, 64, 99); }       // #244063 module title strip
-inline QColor inputPinFill()  { return QColor(24, 56, 52); }       // #183834 input pin body
-inline QColor inputPinEdge()  { return QColor(52, 160, 140); }     // #34a08c input pin outline
-inline QColor outputPinFill() { return QColor(58, 44, 24); }       // #3a2c18 output pin body
-inline QColor outputPinEdge() { return QColor(214, 150, 64); }     // #d69640 output pin outline
-inline QColor portDot()       { return QColor(120, 170, 220); }    // #78aadc port connection dots
+inline QColor cardFill()      { return isLight() ? QColor(255, 255, 255)     : QColor(28, 34, 45); }
+inline QColor cardBorder()    { return isLight() ? QColor(186, 198, 214)     : QColor(52, 62, 78); }
+inline QColor cardHover()     { return isLight() ? QColor(100, 116, 139)     : QColor(84, 100, 124); }
+inline QColor moduleHeader()  { return isLight() ? QColor(219, 234, 254)     : QColor(36, 64, 99); }
+inline QColor flipFlopHeader(){ return isLight() ? QColor(204, 251, 241)     : QColor(0x28, 0x3b, 0x38); }
+inline QColor aluHeader()     { return isLight() ? QColor(237, 233, 254)     : QColor(0x3a, 0x2f, 0x4b); }
+inline QColor muxHeader()     { return isLight() ? QColor(254, 243, 199)     : QColor(0x3c, 0x35, 0x24); }
+inline QColor controlHeader() { return isLight() ? QColor(250, 232, 255)     : QColor(0x3b, 0x28, 0x3a); }
+inline QColor regFileHeader() { return isLight() ? QColor(224, 242, 254)     : QColor(0x22, 0x38, 0x48); }
+inline QColor errorHeader()   { return isLight() ? QColor(254, 202, 202)     : QColor(95, 35, 35); }
+inline QColor inputPinFill()  { return isLight() ? QColor(220, 252, 231)     : QColor(24, 56, 52); }
+inline QColor inputPinEdge()  { return isLight() ? QColor(22, 163, 74)       : QColor(52, 160, 140); }
+inline QColor outputPinFill() { return isLight() ? QColor(254, 243, 199)     : QColor(58, 44, 24); }
+inline QColor outputPinEdge() { return isLight() ? QColor(217, 119, 6)       : QColor(214, 150, 64); }
+inline QColor portDot()       { return isLight() ? QColor(2, 132, 199)       : QColor(120, 170, 220); }
 
 // --- Text on the canvas ------------------------------------------------------
-inline QColor textPrimary()   { return QColor(226, 232, 240); }    // #e2e8f0 titles and names
-inline QColor textMuted()     { return QColor(140, 152, 170); }    // #8c98aa subtitles, port names
-inline QColor textDim()       { return QColor(92, 104, 122); }     // #5c687a descriptions, missing data
+inline QColor textPrimary()   { return isLight() ? QColor(15, 23, 42)        : QColor(226, 232, 240); }
+inline QColor textMuted()     { return isLight() ? QColor(71, 85, 105)       : QColor(140, 152, 170); }
+inline QColor textDim()       { return isLight() ? QColor(100, 116, 139)     : QColor(92, 104, 122); }
 
 // --- Highlights ----------------------------------------------------------------
-inline QColor accent()        { return QColor(56, 189, 248); }     // #38bdf8 selection glow, source link
-inline QColor accentSoft()    { return QColor(56, 189, 248, 60); } // #38bdf8 @ 24% selection halo
-inline QColor error()         { return QColor(248, 92, 92); }      // #f85c5c mismatch findings
-inline QColor errorSoft()     { return QColor(248, 92, 92, 55); }  // #f85c5c @ 22% mismatch halo
+inline QColor accent()        { return isLight() ? QColor(2, 132, 199)       : QColor(56, 189, 248); }
+inline QColor accentSoft()    { return isLight() ? QColor(2, 132, 199, 55)   : QColor(56, 189, 248, 60); }
+inline QColor error()         { return isLight() ? QColor(220, 38, 38)       : QColor(248, 92, 92); }
+inline QColor errorSoft()     { return isLight() ? QColor(220, 38, 38, 50)   : QColor(248, 92, 92, 55); }
 
 // --- Wires -------------------------------------------------------------------
-inline QColor signalWire()    { return QColor(125, 139, 161); }    // #7d8ba1 plain signal wire
-inline QColor interfaceWire() { return QColor(167, 139, 250); }    // #a78bfa interface bundle
-inline QColor interfaceCore() { return QColor(46, 36, 82); }       // #2e2452 dark core of a bundle
+inline QColor signalWire()    { return isLight() ? QColor(71, 85, 105)       : QColor(0x63, 0x7b, 0x90); }
+inline QColor quietBusWire()  { return isLight() ? QColor(100, 116, 139, 95) : QColor(0x4f, 0x82, 0x99, 64); }
+inline QColor interfaceWire() { return isLight() ? QColor(124, 58, 237)      : QColor(167, 139, 250); }
+inline QColor interfaceCore() { return isLight() ? QColor(237, 233, 254)     : QColor(46, 36, 82); }
 
 // --- Value pills (wire labels and pin values) ---------------------------------
-inline QColor pillFill()      { return QColor(14, 18, 24, 235); }  // #0e1218 label background
-inline QColor pillBorder()    { return QColor(58, 68, 84); }       // #3a4454 label outline
-inline QColor valueLive()     { return QColor(74, 222, 128); }     // #4ade80 known simulation value
-inline QColor valueUnknown()  { return QColor(251, 191, 36); }     // #fbbf24 value containing x or z
+inline QColor pillFill()      { return isLight() ? QColor(255, 255, 255, 242): QColor(14, 18, 24, 235); }
+inline QColor pillBorder()    { return isLight() ? QColor(186, 198, 214)     : QColor(58, 68, 84); }
+inline QColor valueLive()     { return isLight() ? QColor(21, 128, 61)       : QColor(74, 222, 128); }
+inline QColor valueUnknown()  { return isLight() ? QColor(180, 83, 9)        : QColor(251, 191, 36); }
 
 } // namespace colors
 } // namespace circus::ui
