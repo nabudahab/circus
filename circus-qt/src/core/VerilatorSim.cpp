@@ -10,6 +10,7 @@
 
 #include "core/VerilatorSim.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <system_error>
@@ -18,7 +19,9 @@
 #include <cstdio>
 #else
 #include <cerrno>
+#include <csignal>
 #include <cstring>
+#include <poll.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -62,9 +65,27 @@ std::string quoteWindowsArg(const std::string& arg) {
     return quoted;
 }
 
+// Rejects cmd.exe shell metacharacters, quotes, and NUL bytes that cannot be
+// safely neutralized by MSVC double-quote escaping alone.
+bool hasUnsafeCmdChars(const std::string& s) {
+    return s.find_first_of("\"&|<>%^!\r\n") != std::string::npos ||
+           s.find('\0') != std::string::npos;
+}
+
 // Runs `argv` in `workDir` through the shell and captures its output.
-ProcessResult runProcess(const std::vector<std::string>& argv, const std::string& workDir) {
+ProcessResult runProcess(const std::vector<std::string>& argv, const std::string& workDir,
+                         int /*timeoutSeconds*/, const std::atomic<bool>* /*cancelRequested*/) {
     ProcessResult result;
+    if (hasUnsafeCmdChars(workDir)) {
+        result.output = "error: work directory contains unsafe shell characters\n";
+        return result;
+    }
+    for (const std::string& arg : argv) {
+        if (hasUnsafeCmdChars(arg)) {
+            result.output = "error: argument contains unsafe shell characters: " + arg + "\n";
+            return result;
+        }
+    }
     std::string command = "cd /d " + quoteWindowsArg(workDir) + " && ";
     for (const std::string& arg : argv) {
         command += quoteWindowsArg(arg) + " ";
@@ -90,10 +111,26 @@ ProcessResult runProcess(const std::vector<std::string>& argv, const std::string
 #else
 
 // Runs `argv` with `workDir` as its working directory and captures stdout and
-// stderr through one pipe. The parent reads until the child closes the pipe,
-// then reaps it with waitpid so no zombie is left behind.
-ProcessResult runProcess(const std::vector<std::string>& argv, const std::string& workDir) {
+// stderr through one pipe. Builds the argv array BEFORE fork() so the child
+// never allocates on the heap (avoiding malloc mutex deadlocks in multithreaded
+// Qt apps). Enforces `timeoutSeconds` and `cancelRequested` via poll().
+ProcessResult runProcess(const std::vector<std::string>& argv, const std::string& workDir,
+                         int timeoutSeconds, const std::atomic<bool>* cancelRequested) {
     ProcessResult result;
+
+    if (cancelRequested != nullptr && cancelRequested->load()) {
+        result.exitCode = 124;
+        result.output = "error: process cancelled by user\n";
+        return result;
+    }
+
+    // Prepare execvp argument vector before fork() (async-signal-safe).
+    std::vector<char*> args;
+    args.reserve(argv.size() + 1);
+    for (const std::string& arg : argv) {
+        args.push_back(const_cast<char*>(arg.c_str()));
+    }
+    args.push_back(nullptr);
 
     int fds[2];
     if (pipe(fds) != 0) {
@@ -110,6 +147,9 @@ ProcessResult runProcess(const std::vector<std::string>& argv, const std::string
     }
 
     if (pid == 0) {
+        // Put the child in its own process group so cancel/timeout can signal
+        // the entire Verilator -> make -> g++ tree cleanly without orphans.
+        ::setpgid(0, 0);
         // Child: send both output streams into the pipe, move into workDir and
         // replace this process with the program. Only async-signal-safe calls
         // are used here, and _exit avoids flushing the parent's stdio buffers.
@@ -123,11 +163,6 @@ ProcessResult runProcess(const std::vector<std::string>& argv, const std::string
             _exit(127);
         }
 
-        std::vector<char*> args;
-        for (const std::string& arg : argv) {
-            args.push_back(const_cast<char*>(arg.c_str()));
-        }
-        args.push_back(nullptr);
         execvp(args[0], args.data());
 
         // execvp only returns on failure (e.g. program not on PATH).
@@ -138,12 +173,64 @@ ProcessResult runProcess(const std::vector<std::string>& argv, const std::string
         _exit(127);
     }
 
-    // Parent: close the write end so read() sees EOF once the child exits.
+    // Parent: also call setpgid(pid, pid) to close the fork/setpgid race before
+    // any kill(-pid, ...) signal, and close the write end so poll()/read() sees
+    // EOF once the child exits.
+    ::setpgid(pid, pid);
     close(fds[1]);
     result.started = true;
 
+    const auto startTime = std::chrono::steady_clock::now();
+    bool terminatedEarly = false;
+    bool reaped = false;
+    int status = 0;
+    std::string earlyReason;
+
+    auto terminateChild = [&]() {
+        if (terminatedEarly) return;
+        terminatedEarly = true;
+        // Signal the entire process group (-pid) so Verilator's make/g++
+        // grandchildren exit too.
+        ::kill(-pid, SIGTERM);
+        // Give the child up to 200ms to exit cleanly before SIGKILL.
+        for (int i = 0; i < 10; ++i) {
+            if (waitpid(pid, &status, WNOHANG) == pid) {
+                reaped = true;
+                return;
+            }
+            usleep(20000);
+        }
+        ::kill(-pid, SIGKILL);
+    };
+
     char buffer[4096];
     for (;;) {
+        if (cancelRequested != nullptr && cancelRequested->load()) {
+            earlyReason = "cancelled by user";
+            terminateChild();
+            break;
+        }
+        if (timeoutSeconds > 0) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now() - startTime).count();
+            if (elapsed >= timeoutSeconds) {
+                earlyReason = "timed out after " + std::to_string(timeoutSeconds) + "s";
+                terminateChild();
+                break;
+            }
+        }
+
+        struct pollfd pfd{};
+        pfd.fd = fds[0];
+        pfd.events = POLLIN;
+        const int pr = ::poll(&pfd, 1, 100);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pr == 0) {
+            continue; // Poll tick: re-check cancel/timeout
+        }
         const ssize_t count = read(fds[0], buffer, sizeof(buffer));
         if (count > 0) {
             result.output.append(buffer, static_cast<std::size_t>(count));
@@ -153,14 +240,18 @@ ProcessResult runProcess(const std::vector<std::string>& argv, const std::string
     }
     close(fds[0]);
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
-            result.exitCode = -1;
-            return result;
+    if (!reaped) {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) {
+                result.exitCode = -1;
+                return result;
+            }
         }
     }
-    if (WIFEXITED(status)) {
+    if (terminatedEarly) {
+        result.exitCode = 124;
+        result.output += "error: process " + earlyReason + "\n";
+    } else if (WIFEXITED(status)) {
         result.exitCode = WEXITSTATUS(status);
     } else if (WIFSIGNALED(status)) {
         // Shell convention: 128 + signal number (e.g. 134 for SIGABRT).
@@ -252,7 +343,8 @@ SimResult runVerilatorSimulation(const SimOptions& options) {
     }
 
     result.outputLog += commandLine(build);
-    const ProcessResult built = runProcess(build, workDir.string());
+    const ProcessResult built =
+        runProcess(build, workDir.string(), options.timeoutSeconds, options.cancelRequested);
     result.outputLog += built.output;
     if (!built.started || built.exitCode != 0) {
         result.exitCode = built.exitCode;
@@ -267,7 +359,8 @@ SimResult runVerilatorSimulation(const SimOptions& options) {
     const std::vector<std::string> run = {binary.string()};
 
     result.outputLog += commandLine(run);
-    const ProcessResult simulated = runProcess(run, workDir.string());
+    const ProcessResult simulated =
+        runProcess(run, workDir.string(), options.timeoutSeconds, options.cancelRequested);
     result.outputLog += simulated.output;
     result.exitCode = simulated.exitCode;
 

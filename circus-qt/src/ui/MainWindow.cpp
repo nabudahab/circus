@@ -109,7 +109,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
 MainWindow::~MainWindow()
 {
-    // A QThread must not be destroyed while running: wait for the task.
+    // Signal any running Verilator process to terminate immediately, then wait.
+    cancelRequested_.store(true);
     if (worker_ != nullptr && worker_->isRunning()) {
         worker_->wait();
     }
@@ -1192,6 +1193,7 @@ void MainWindow::runVerilator()
     auto job = std::make_shared<SimJob>();
     job->options.topTestbench = testbench;
     job->options.sourceFiles = rtlFilesAsStd();
+    job->options.cancelRequested = &cancelRequested_;
     job->options.workDir = simulationWorkDir().toStdString();
 
     log(tr("Simulation: building %1 with Verilator in %2...")
@@ -1736,6 +1738,7 @@ void MainWindow::runInBackground(const QString& busyText, std::function<void()> 
         statusBar()->showMessage(tr("Another task is still running."), 4000);
         return;
     }
+    cancelRequested_.store(false);
     setBusy(true, busyText);
 
     // QThread::create() wraps a function in a thread object; start() runs
@@ -1775,12 +1778,15 @@ void MainWindow::closeEvent(QCloseEvent* event)
     if (worker_ != nullptr && worker_->isRunning()) {
         const auto answer = QMessageBox::question(
             this, tr("Task Running"),
-            tr("A slang or Verilator task is still running. Wait for it to finish and quit?"));
+            tr("A slang or Verilator task is still running. Cancel it and quit?"));
         if (answer != QMessageBox::Yes) {
             event->ignore();
             return;
         }
-        worker_->wait();
+        cancelRequested_.store(true);
+        if (worker_ != nullptr && worker_->isRunning()) {
+            worker_->wait();
+        }
     }
     if (!maybeSave()) {
         event->ignore();

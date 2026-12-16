@@ -895,6 +895,35 @@ bool writeGeneratedFile(const std::filesystem::path& fullPath,
 // Public RTL generation entry point
 // -----------------------------------------------------------------------------
 
+namespace {
+
+// Validates that a generated filename stem cannot escape `outDir` via path
+// separators, drive letters / NTFS ADS (`:`), or `..` traversal components.
+bool buildSafeOutputPath(const std::filesystem::path& outDir,
+                         const std::string& rawStem,
+                         const std::string& suffix,
+                         std::filesystem::path& outPath,
+                         std::string& errorOut) {
+    if (rawStem.empty() || rawStem == "." || rawStem == ".." ||
+        rawStem.find('/') != std::string::npos ||
+        rawStem.find('\\') != std::string::npos ||
+        rawStem.find(':') != std::string::npos ||
+        rawStem.find("..") != std::string::npos ||
+        rawStem.find('\0') != std::string::npos) {
+        errorOut = "Refusing to generate file with unsafe name: '" + rawStem + "'";
+        return false;
+    }
+    const std::filesystem::path rel(rawStem + suffix);
+    if (rel.has_root_name() || rel.has_root_directory() || !rel.parent_path().empty()) {
+        errorOut = "Refusing to generate file with unsafe name: '" + rawStem + "'";
+        return false;
+    }
+    outPath = outDir / rel;
+    return true;
+}
+
+} // namespace
+
 GenerateResult generateRtlFromDiagram(const Diagram& diagram,
                                       const GenerateOptions& options) {
     namespace fs = std::filesystem;
@@ -921,8 +950,9 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
 
     // 1. Optional enum package (`<topModule>_pkg.sv`)
     if (!diagram.enums.empty()) {
-        const fs::path pkgPath = outDir / (diagram.topModule + "_pkg.sv");
-        if (!writeGeneratedFile(pkgPath, buildEnumPackageSv(diagram), options, result)) {
+        fs::path pkgPath;
+        if (!buildSafeOutputPath(outDir, diagram.topModule, "_pkg.sv", pkgPath, result.error) ||
+            !writeGeneratedFile(pkgPath, buildEnumPackageSv(diagram), options, result)) {
             return result;
         }
     }
@@ -932,8 +962,9 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
         if (iface.name.empty()) {
             continue;
         }
-        const fs::path ifacePath = outDir / (iface.name + ".sv");
-        if (!writeGeneratedFile(ifacePath, buildInterfaceSv(diagram, iface), options, result)) {
+        fs::path ifacePath;
+        if (!buildSafeOutputPath(outDir, iface.name, ".sv", ifacePath, result.error) ||
+            !writeGeneratedFile(ifacePath, buildInterfaceSv(diagram, iface), options, result)) {
             return result;
         }
     }
@@ -945,22 +976,25 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
         if (modName == diagram.topModule) {
             continue;
         }
-        const fs::path modPath = outDir / (modName + ".sv");
-        if (!writeGeneratedFile(modPath, buildSubmoduleSv(diagram, modName, ports), options, result)) {
+        fs::path modPath;
+        if (!buildSafeOutputPath(outDir, modName, ".sv", modPath, result.error) ||
+            !writeGeneratedFile(modPath, buildSubmoduleSv(diagram, modName, ports), options, result)) {
             return result;
         }
     }
 
     // 4. Top-level structural module (`<topModule>.sv`)
-    const fs::path topPath = outDir / (diagram.topModule + ".sv");
-    if (!writeGeneratedFile(topPath, buildTopModuleSv(diagram, submodulePorts), options, result)) {
+    fs::path topPath;
+    if (!buildSafeOutputPath(outDir, diagram.topModule, ".sv", topPath, result.error) ||
+        !writeGeneratedFile(topPath, buildTopModuleSv(diagram, submodulePorts), options, result)) {
         return result;
     }
 
     // 5. Optional Verilator-ready testbench (`tb_<topModule>.sv`)
     if (options.generateTestbench) {
-        const fs::path tbPath = outDir / ("tb_" + diagram.topModule + ".sv");
-        if (!writeGeneratedFile(tbPath, buildTestbenchSv(diagram), options, result)) {
+        fs::path tbPath;
+        if (!buildSafeOutputPath(outDir, "tb_" + diagram.topModule, ".sv", tbPath, result.error) ||
+            !writeGeneratedFile(tbPath, buildTestbenchSv(diagram), options, result)) {
             return result;
         }
     }

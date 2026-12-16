@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -278,7 +279,9 @@ ProcessOutcome runProcess(const std::vector<std::string>& argv, const std::strin
     }
 
     int status = 0;
-    if (::waitpid(pid, &status, 0) < 0) return outcome;
+    while (::waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return outcome;
+    }
     outcome.launched = true;
     if (WIFEXITED(status)) {
         outcome.exitCode = WEXITSTATUS(status);

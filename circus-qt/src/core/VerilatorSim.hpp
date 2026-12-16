@@ -8,6 +8,7 @@
 // and locates the generated `.vcd` waveform file for cycle-by-cycle playback.
 // =============================================================================
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,8 @@ struct SimOptions {
     std::vector<std::string> includeDirs;      // Optional -I directories
     std::string              workDir;          // Build & run output directory
     std::string              verilatorBinary = "verilator";
+    int                      timeoutSeconds = 120; // 0 = no timeout
+    const std::atomic<bool>* cancelRequested = nullptr; // Optional cooperative cancel flag
 };
 
 struct SimResult {

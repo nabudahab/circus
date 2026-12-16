@@ -43,6 +43,8 @@
 #include <QMainWindow>
 #include <QStringList>
 
+#include <atomic>
+
 #include <functional>
 #include <vector>
 
@@ -252,6 +254,7 @@ private:
     bool                         waveformLoaded_ = false;
     QString                      vcdPath_;
     QThread*                     worker_ = nullptr; // Running background task
+    std::atomic<bool>            cancelRequested_{false};
 };
 
 } // namespace circus::ui

@@ -8,17 +8,21 @@
 
 #include "ui/SvgShapeLoader.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QHash>
+#include <QPointer>
 #include <QPolygonF>
 #include <QTransform>
 #include <QXmlStreamReader>
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
-#include <cstdlib>
+#include <string_view>
 
 namespace circus::ui {
 
@@ -30,14 +34,15 @@ namespace {
 // Supports the standard SVG commands used by vector editors (Inkscape, Figma,
 // Illustrator, draw.io): M/m, L/l, H/h, V/v, C/c, Q/q, and Z/z.
 
+// Zero-copy, locale-independent SVG number & command cursor over UTF-8 bytes.
 struct PathCursor {
-    const QString& text;
-    qsizetype      pos = 0;
+    std::string_view text;
+    std::size_t      pos = 0;
 
     void skipSeparators() {
         while (pos < text.size()) {
-            const QChar c = text[pos];
-            if (c.isSpace() || c == QLatin1Char(',')) {
+            const unsigned char c = static_cast<unsigned char>(text[pos]);
+            if (std::isspace(c) || c == ',') {
                 ++pos;
             } else {
                 break;
@@ -53,19 +58,42 @@ struct PathCursor {
     bool nextIsNumber() {
         skipSeparators();
         if (pos >= text.size()) return false;
-        const QChar c = text[pos];
-        return c.isDigit() || c == QLatin1Char('+') || c == QLatin1Char('-') ||
-               c == QLatin1Char('.');
+        const unsigned char c = static_cast<unsigned char>(text[pos]);
+        return std::isdigit(c) || c == '+' || c == '-' || c == '.';
     }
 
     bool readNumber(double& out) {
         skipSeparators();
         if (pos >= text.size()) return false;
-        const std::string tail = text.mid(pos).toStdString();
-        char* endPtr = nullptr;
-        const double val = std::strtod(tail.c_str(), &endPtr);
-        if (endPtr == tail.c_str()) return false;
-        pos += static_cast<qsizetype>(endPtr - tail.c_str());
+        // std::from_chars does not accept a leading '+'; skip it only when
+        // followed by a digit or '.' so "+-5" is rejected cleanly.
+        std::size_t start = pos;
+        if (text[start] == '+') {
+            ++start;
+            if (start >= text.size()) return false;
+            const unsigned char next = static_cast<unsigned char>(text[start]);
+            if (!std::isdigit(next) && next != '.') return false;
+        }
+        const char* first = text.data() + start;
+        const char* last = text.data() + text.size();
+        double val = 0.0;
+        const auto res = std::from_chars(first, last, val);
+        if (res.ptr == first) return false;
+        if (res.ec == std::errc::result_out_of_range) {
+            // std::from_chars leaves `val` unmodified on both overflow and
+            // underflow. Only treat negative-exponent underflow (e.g. 1e-400)
+            // as 0.0; reject overflow (e.g. 1e400).
+            const std::string_view slice(first, static_cast<std::size_t>(res.ptr - first));
+            if (slice.find("e-") != std::string_view::npos ||
+                slice.find("E-") != std::string_view::npos) {
+                val = 0.0;
+            } else {
+                return false;
+            }
+        } else if (res.ec != std::errc() || !std::isfinite(val)) {
+            return false;
+        }
+        pos = static_cast<std::size_t>(res.ptr - text.data());
         out = val;
         return true;
     }
@@ -74,47 +102,48 @@ struct PathCursor {
 // Appends an SVG `d` attribute string onto `path`.
 void appendSvgPathData(const QString& d, QPainterPath& path)
 {
-    PathCursor cur{d, 0};
-    QChar cmd;
+    const QByteArray utf8 = d.toUtf8();
+    PathCursor cur{std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())), 0};
+    char cmd = 0;
     QPointF current(0.0, 0.0);
     QPointF subpathStart(0.0, 0.0);
 
     while (cur.hasMore()) {
         if (!cur.nextIsNumber()) {
-            cmd = d[cur.pos++];
+            cmd = cur.text[cur.pos++];
         }
-        const bool rel = cmd.isLower();
-        const QChar upper = cmd.toUpper();
+        const bool rel = std::islower(static_cast<unsigned char>(cmd)) != 0;
+        const char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(cmd)));
 
-        if (upper == QLatin1Char('Z')) {
+        if (upper == 'Z') {
             path.closeSubpath();
             current = subpathStart;
             continue;
         }
-        if (upper == QLatin1Char('M')) {
+        if (upper == 'M') {
             double x = 0, y = 0;
             if (!cur.readNumber(x) || !cur.readNumber(y)) break;
             current = rel ? (current + QPointF(x, y)) : QPointF(x, y);
             subpathStart = current;
             path.moveTo(current);
             // Subsequent coordinate pairs after M/m are treated as implicit L/l.
-            cmd = rel ? QLatin1Char('l') : QLatin1Char('L');
-        } else if (upper == QLatin1Char('L')) {
+            cmd = rel ? 'l' : 'L';
+        } else if (upper == 'L') {
             double x = 0, y = 0;
             if (!cur.readNumber(x) || !cur.readNumber(y)) break;
             current = rel ? (current + QPointF(x, y)) : QPointF(x, y);
             path.lineTo(current);
-        } else if (upper == QLatin1Char('H')) {
+        } else if (upper == 'H') {
             double x = 0;
             if (!cur.readNumber(x)) break;
             current.setX(rel ? (current.x() + x) : x);
             path.lineTo(current);
-        } else if (upper == QLatin1Char('V')) {
+        } else if (upper == 'V') {
             double y = 0;
             if (!cur.readNumber(y)) break;
             current.setY(rel ? (current.y() + y) : y);
             path.lineTo(current);
-        } else if (upper == QLatin1Char('C')) {
+        } else if (upper == 'C') {
             double x1 = 0, y1 = 0, x2 = 0, y2 = 0, x = 0, y = 0;
             if (!cur.readNumber(x1) || !cur.readNumber(y1) || !cur.readNumber(x2) ||
                 !cur.readNumber(y2) || !cur.readNumber(x) || !cur.readNumber(y)) {
@@ -125,7 +154,7 @@ void appendSvgPathData(const QString& d, QPainterPath& path)
             const QPointF p  = rel ? (current + QPointF(x, y))   : QPointF(x, y);
             path.cubicTo(c1, c2, p);
             current = p;
-        } else if (upper == QLatin1Char('Q')) {
+        } else if (upper == 'Q') {
             double x1 = 0, y1 = 0, x = 0, y = 0;
             if (!cur.readNumber(x1) || !cur.readNumber(y1) || !cur.readNumber(x) ||
                 !cur.readNumber(y)) {
@@ -146,8 +175,9 @@ void appendSvgPathData(const QString& d, QPainterPath& path)
 // Parses SVG `points="x1,y1 x2,y2 ..."` into a QPolygonF.
 QPolygonF parseSvgPoints(const QString& text)
 {
+    const QByteArray utf8 = text.toUtf8();
     QPolygonF poly;
-    PathCursor cur{text, 0};
+    PathCursor cur{std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())), 0};
     double x = 0, y = 0;
     while (cur.readNumber(x) && cur.readNumber(y)) {
         poly << QPointF(x, y);
@@ -155,15 +185,25 @@ QPolygonF parseSvgPoints(const QString& text)
     return poly;
 }
 
-// Cache loaded SVGs by path + file modified timestamp so paint() stays fast.
-struct CachedSvg {
-    qint64       mtimeMs = -1;
-    QPainterPath path;
-};
-QHash<QString, CachedSvg>& svgCache()
+// Cache loaded SVGs by path so paint() never performs filesystem stat() syscalls.
+// A QFileSystemWatcher evicts an entry automatically if the user edits the SVG
+// file on disk.
+QHash<QString, QPainterPath>& svgCache()
 {
-    static QHash<QString, CachedSvg> cache;
+    static QHash<QString, QPainterPath> cache;
     return cache;
+}
+
+QFileSystemWatcher* svgWatcher()
+{
+    static QPointer<QFileSystemWatcher> watcher;
+    if (watcher == nullptr && QCoreApplication::instance() != nullptr) {
+        watcher = new QFileSystemWatcher(QCoreApplication::instance());
+        QObject::connect(watcher, &QFileSystemWatcher::fileChanged, [](const QString& path) {
+            svgCache().remove(path);
+        });
+    }
+    return watcher;
 }
 
 } // namespace
@@ -175,17 +215,16 @@ QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut)
         return {};
     }
 
+    auto& cache = svgCache();
+    const auto it = cache.constFind(filePath);
+    if (it != cache.constEnd()) {
+        return it.value();
+    }
+
     const QFileInfo info(filePath);
     if (!info.exists() || !info.isFile()) {
         if (errorOut) *errorOut = QStringLiteral("SVG file not found: %1").arg(filePath);
         return {};
-    }
-
-    const qint64 mtime = info.lastModified().toMSecsSinceEpoch();
-    auto& cache = svgCache();
-    const auto it = cache.constFind(filePath);
-    if (it != cache.constEnd() && it->mtimeMs == mtime) {
-        return it->path;
     }
 
     QFile file(filePath);
@@ -253,7 +292,10 @@ QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut)
     norm.translate(-bounds.left(), -bounds.top());
     QPainterPath normalized = norm.map(raw);
 
-    cache.insert(filePath, {mtime, normalized});
+    cache.insert(filePath, normalized);
+    if (QFileSystemWatcher* watcher = svgWatcher()) {
+        watcher->addPath(filePath);
+    }
     return normalized;
 }
 
