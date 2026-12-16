@@ -24,6 +24,8 @@ struct VcdSignal {
     std::string fullName; // Dot-separated hierarchy path, e.g. "tb_pipe.dut.total"
     std::string shortName;// Leaf signal name, e.g. "total"
     int         width = 1;
+    int         msb   = 0; // Declared left bound (e.g. 31 in [31:2], width-1 by default)
+    int         lsb   = 0; // Declared right bound (e.g. 2 in [31:2], 0 by default)
 };
 
 // One value change event for a signal at a specific simulation timestamp.

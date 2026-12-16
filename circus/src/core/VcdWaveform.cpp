@@ -96,14 +96,50 @@ std::string normalizeBits(std::string bits, int width) {
     return bits;
 }
 
-// Removes a trailing packed range such as "[7:0]" that some writers attach to
-// the reference name. A single index such as "[3]" is kept, because then it
-// names a distinct bit or array element rather than repeating the width.
-std::string stripRange(std::string_view ref) {
+bool parseInt(std::string_view text, int& out) {
+    const char* first = text.data();
+    const char* last = text.data() + text.size();
+    const auto result = std::from_chars(first, last, out);
+    return result.ec == std::errc() && result.ptr == last;
+}
+
+// Parses a bracketed range token such as "[31:2]" or "[0:7]" (or a single bit
+// index "[3]" when `allowSingle` is true) into (msb, lsb).
+bool parseBracketRange(std::string_view token, int& msb, int& lsb, bool allowSingle) {
+    if (token.size() < 3 || token.front() != '[' || token.back() != ']') {
+        return false;
+    }
+    const std::string_view inner = token.substr(1, token.size() - 2);
+    const std::size_t colon = inner.find(':');
+    if (colon == std::string_view::npos) {
+        if (!allowSingle) return false;
+        int idx = 0;
+        if (!parseInt(inner, idx)) return false;
+        msb = idx;
+        lsb = idx;
+        return true;
+    }
+    int left = 0;
+    int right = 0;
+    if (!parseInt(inner.substr(0, colon), left) || !parseInt(inner.substr(colon + 1), right)) {
+        return false;
+    }
+    msb = left;
+    lsb = right;
+    return true;
+}
+
+// Strips a trailing packed range such as "[31:2]" attached directly to `ref`,
+// recording its (msb, lsb) if parsed. A single index such as "[0]" is kept as
+// part of the reference name because it names an array element.
+std::string splitAttachedRange(std::string_view ref, int& msb, int& lsb, bool& hasRange) {
     const std::size_t open = ref.rfind('[');
-    if (open != std::string_view::npos && ref.back() == ']' &&
-        ref.find(':', open) != std::string_view::npos) {
-        ref = ref.substr(0, open);
+    if (open != std::string_view::npos && ref.back() == ']') {
+        const std::string_view tail = ref.substr(open);
+        if (parseBracketRange(tail, msb, lsb, /*allowSingle=*/false)) {
+            hasRange = true;
+            ref = ref.substr(0, open);
+        }
     }
     return std::string(ref);
 }
@@ -230,8 +266,16 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
 
             VcdSignal sig;
             sig.idCode = std::string(parts[2]);
-            sig.shortName = stripRange(parts[3]);
             sig.width = static_cast<int>(width);
+            int msb = sig.width - 1;
+            int lsb = 0;
+            bool hasRange = false;
+            sig.shortName = splitAttachedRange(parts[3], msb, lsb, hasRange);
+            if (!hasRange && parts.size() >= 5) {
+                parseBracketRange(parts[4], msb, lsb, /*allowSingle=*/true);
+            }
+            sig.msb = msb;
+            sig.lsb = lsb;
             for (const std::string& scope : scopeStack) {
                 sig.fullName += scope + ".";
             }

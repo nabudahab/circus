@@ -52,11 +52,16 @@ bool hasUnknownBits(const std::string& bits)
     return bits.find_first_of("xXzZ") != std::string::npos;
 }
 
-// "tb.dut.alu_op [3:0] @ t=125": names the exact waveform signal, its bit
-// range and the time the value was read at.
+// "tb.dut.pc_stored [31:2] @ t=125": names the exact waveform signal, its
+// declared bit range, and the time the value was read at.
 QString describeSource(const circus::VcdSignal& signal, uint64_t time)
 {
-    const QString range = signal.width > 1 ? QStringLiteral(" [%1:0]").arg(signal.width - 1) : QString();
+    QString range;
+    if (signal.width > 1 || signal.msb != signal.lsb) {
+        range = QStringLiteral(" [%1:%2]").arg(signal.msb).arg(signal.lsb);
+    } else if (signal.msb != 0) {
+        range = QStringLiteral(" [%1]").arg(signal.msb);
+    }
     return QStringLiteral("%1%2 @ t=%3").arg(QString::fromStdString(signal.fullName), range).arg(time);
 }
 

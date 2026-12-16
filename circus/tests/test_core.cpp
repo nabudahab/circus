@@ -839,15 +839,21 @@ void testHardeningAndVcdEdgeCases(const fs::path& tmpRoot) {
         out << "$timescale 1 ns $end\n"
             << "$scope module tb $end\n"
             << "$var wire 1 ! clk $end\n"
-            << "$var wire 8 # wide_alias $end\n"
+            << "$var wire 8 # wide_alias [7:0] $end\n"
             << "$var wire 4 # narrow_alias $end\n"
             << "$var wire 72 $ bigbus $end\n"
+            << "$var wire 30 % pc_stored [31:2] $end\n"
+            << "$var wire 4 & glued[5:2] $end\n"
+            << "$var wire 8 ' asc [0:7] $end\n"
             << "$upscope $end\n"
             << "$enddefinitions $end\n"
             << "#20\n"
             << "1!\n"
             << "b10100101 #\n"
             << "b111100001111000011110000111100001111000011110000111100001111000011110000 $\n"
+            << "b100000000000000000000000000101 %\n"
+            << "b1010 &\n"
+            << "b11001010 '\n"
             << "#10\n" // Out of order!
             << "0!\n"
             << "b11 #\n"
@@ -857,6 +863,20 @@ void testHardeningAndVcdEdgeCases(const fs::path& tmpRoot) {
     VcdWaveform vcd;
     std::string err;
     check(vcd.loadFromFile(vcdPath.string(), &err), "failed to load edge_cases.vcd: " + err);
+    {
+        const int pcIdx = vcd.findSignalIndex("tb.pc_stored");
+        check(pcIdx >= 0 && vcd.signals()[static_cast<size_t>(pcIdx)].msb == 31 &&
+                  vcd.signals()[static_cast<size_t>(pcIdx)].lsb == 2,
+              "separate $var [31:2] range should be preserved on VcdSignal");
+        const int gluedIdx = vcd.findSignalIndex("tb.glued");
+        check(gluedIdx >= 0 && vcd.signals()[static_cast<size_t>(gluedIdx)].msb == 5 &&
+                  vcd.signals()[static_cast<size_t>(gluedIdx)].lsb == 2,
+              "attached $var [5:2] range should be preserved on VcdSignal");
+        const int ascIdx = vcd.findSignalIndex("tb.asc");
+        check(ascIdx >= 0 && vcd.signals()[static_cast<size_t>(ascIdx)].msb == 0 &&
+                  vcd.signals()[static_cast<size_t>(ascIdx)].lsb == 7,
+              "ascending $var [0:7] range should be preserved on VcdSignal");
+    }
     check(vcd.valueAtTime("tb.wide_alias", 10) == std::string("00000011"),
           "wide alias at t=10 should zero-extend to 8 bits");
     check(vcd.valueAtTime("tb.narrow_alias", 10) == std::string("0011"),
