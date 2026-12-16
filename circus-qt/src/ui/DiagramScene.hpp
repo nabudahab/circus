@@ -79,6 +79,10 @@ public:
     // Adds a new block of `kind` with a unique id and default names, centered
     // near `scenePos`. Returns the new item (owned by the scene).
     BlockItem* addNewBlock(circus::BlockKind kind, const QPointF& scenePos);
+    // Adds an inline sequential register (`always_ff`, FlipFlop shape) or
+    // combinational logic (`always_comb`) block centered near `scenePos`.
+    BlockItem* addNewRegisterBlock(const QPointF& scenePos);
+    BlockItem* addNewCombBlock(const QPointF& scenePos);
     // Connects `source` to `target` with a new signal wire. Swaps the ends
     // when the user clicked them in the wrong order (e.g. output pin first).
     // Returns nullptr and emits statusMessage() if the connection is illegal.

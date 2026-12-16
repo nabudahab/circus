@@ -123,7 +123,10 @@ private:
     std::vector<std::string> rtlFilesAsStd() const;
 
     // ---- Canvas ----
+    QPointF nextBlockCenter() const;
     void addBlockAtViewCenter(circus::BlockKind kind);
+    void addRegisterAtViewCenter();
+    void addCombAtViewCenter();
     void onWireModeChanged(bool enabled);
 
     // ---- RTL and verification ----
@@ -145,6 +148,7 @@ private:
     void populateIdes();
     circus::IdeInfo currentIde() const;
     void openBlockSource(const QString& blockId);
+    void openSelectedOrTopHdl();
     void openTopTestbench();
     void openBlockTestbench(const QString& blockId);
     void openModuleTestbench(const std::string& moduleName,
@@ -184,6 +188,7 @@ private:
     QListWidget*    problemsList_ = nullptr;
     QPlainTextEdit* logView_ = nullptr;
     QComboBox*      ideCombo_ = nullptr;
+    QToolButton*    openHdlButton_ = nullptr;
     QToolButton*    openTestbenchButton_ = nullptr;
     QLabel*         zoomLabel_ = nullptr;
 
@@ -197,6 +202,8 @@ private:
     QAction* deleteAction_ = nullptr;
     QAction* selectAllAction_ = nullptr;
     QAction* addModuleAction_ = nullptr;
+    QAction* addRegisterAction_ = nullptr;
+    QAction* addCombAction_ = nullptr;
     QAction* addInputAction_ = nullptr;
     QAction* addOutputAction_ = nullptr;
     QAction* wireModeAction_ = nullptr;

@@ -159,6 +159,10 @@ void MainWindow::createActions()
 
     // ---- Canvas ----
     addModuleAction_ = makeAction(tr("Add &Module"), QKeySequence(Qt::Key_M), tr("Add a module instance block"));
+    addRegisterAction_ = makeAction(tr("Add &Register"), QKeySequence(Qt::Key_R),
+                                    tr("Add a sequential register (always_ff) block"));
+    addCombAction_ = makeAction(tr("Add &Combinational"), QKeySequence(Qt::Key_C),
+                                tr("Add a combinational logic (always_comb) block"));
     addInputAction_ = makeAction(tr("Add &Input Pin"), QKeySequence(Qt::Key_I), tr("Add a top-level input pin"));
     addOutputAction_ = makeAction(tr("Add &Output Pin"), QKeySequence(Qt::Key_O), tr("Add a top-level output pin"));
     wireModeAction_ = makeAction(tr("Draw &Wire"), QKeySequence(Qt::Key_W),
@@ -209,7 +213,8 @@ void MainWindow::createMenus()
     edit->addActions({deleteAction_, selectAllAction_});
 
     QMenu* canvas = menuBar()->addMenu(tr("&Canvas"));
-    canvas->addActions({addModuleAction_, addInputAction_, addOutputAction_});
+    canvas->addActions({addModuleAction_, addRegisterAction_, addCombAction_,
+                        addInputAction_, addOutputAction_});
     canvas->addSeparator();
     canvas->addAction(wireModeAction_);
     canvas->addSeparator();
@@ -246,7 +251,8 @@ void MainWindow::createToolbars()
 
     main->addActions({newAction_, openAction_, saveAction_});
     main->addSeparator();
-    main->addActions({addModuleAction_, addInputAction_, addOutputAction_, wireModeAction_, fitViewAction_});
+    main->addActions({addModuleAction_, addRegisterAction_, addCombAction_,
+                      addInputAction_, addOutputAction_, wireModeAction_, fitViewAction_});
     main->addSeparator();
     main->addActions({generateAction_, importFilesAction_, checkAction_});
 
@@ -256,24 +262,40 @@ void MainWindow::createToolbars()
     // button's tooltip still gives the full description and shortcut.
     newAction_->setIconText(tr("New"));
     addModuleAction_->setIconText(tr("Module"));
+    addRegisterAction_->setIconText(tr("Reg"));
+    addCombAction_->setIconText(tr("Comb"));
     addInputAction_->setIconText(tr("Input"));
     addOutputAction_->setIconText(tr("Output"));
     wireModeAction_->setIconText(tr("Wire"));
     fitViewAction_->setIconText(tr("Fit"));
-    generateAction_->setIconText(tr("Generate RTL"));
-    importFilesAction_->setIconText(tr("Import RTL"));
+    generateAction_->setIconText(tr("Generate"));
+    importFilesAction_->setIconText(tr("Import"));
     checkAction_->setIconText(tr("Check"));
 
-    // An expanding blank widget pushes Open Testbench and the IDE selector
-    // to the right edge of the main toolbar.
+    // An expanding blank widget pushes the dedicated Code/Open section
+    // (HDL, Testbench, and IDE selector) to the right edge of the toolbar.
     auto* spacer = new QWidget(main);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     main->addWidget(spacer);
 
+    main->addSeparator();
+    auto* openLabel = new QLabel(tr("Open:"), main);
+    openLabel->setContentsMargins(2, 0, 0, 0);
+    main->addWidget(openLabel);
+
+    openHdlButton_ = new QToolButton(main);
+    openHdlButton_->setObjectName(QStringLiteral("openHdlToolbarButton"));
+    openHdlButton_->setText(tr("HDL"));
+    openHdlButton_->setProperty("secondary", true);
+    openHdlButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    openHdlButton_->setToolTip(
+        tr("Open the selected module's HDL (or the top-level module's HDL if none is selected)"));
+    main->addWidget(openHdlButton_);
+
     openTestbenchButton_ = new QToolButton(main);
     openTestbenchButton_->setObjectName(QStringLiteral("openTestbenchButton"));
-    openTestbenchButton_->setText(tr("Open Testbench"));
-    openTestbenchButton_->setProperty("accent", true);
+    openTestbenchButton_->setText(tr("Testbench"));
+    openTestbenchButton_->setProperty("secondary", true);
     openTestbenchButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
     openTestbenchButton_->setPopupMode(QToolButton::MenuButtonPopup);
     openTestbenchButton_->setMenu(openTestbenchMenu_);
@@ -281,14 +303,11 @@ void MainWindow::createToolbars()
         tr("Open the top-level testbench (Ctrl+T), or click the arrow to pick an internal module testbench"));
     main->addWidget(openTestbenchButton_);
 
-    auto* ideLabel = new QLabel(tr("IDE "), main);
-    ideLabel->setContentsMargins(6, 0, 0, 0);
-    main->addWidget(ideLabel);
     ideCombo_ = new QComboBox(main);
     ideCombo_->setObjectName(QStringLiteral("ideCombo"));
-    ideCombo_->setToolTip(tr("Editor used when you double-click a module or press Open HDL"));
+    ideCombo_->setToolTip(tr("Editor used when opening HDL or testbenches"));
     // Wide enough for the longest editor name, "System Default".
-    ideCombo_->setMinimumContentsLength(14);
+    ideCombo_->setMinimumContentsLength(11);
     ideCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     main->addWidget(ideCombo_);
 
@@ -387,6 +406,8 @@ void MainWindow::connectSignals()
     // ---- Canvas ----
     connect(addModuleAction_, &QAction::triggered, this,
             [this]() { addBlockAtViewCenter(circus::BlockKind::Module); });
+    connect(addRegisterAction_, &QAction::triggered, this, &MainWindow::addRegisterAtViewCenter);
+    connect(addCombAction_, &QAction::triggered, this, &MainWindow::addCombAtViewCenter);
     connect(addInputAction_, &QAction::triggered, this,
             [this]() { addBlockAtViewCenter(circus::BlockKind::InputPin); });
     connect(addOutputAction_, &QAction::triggered, this,
@@ -410,6 +431,7 @@ void MainWindow::connectSignals()
     connect(loadVcdAction_, &QAction::triggered, this, &MainWindow::loadVcdDialog);
     connect(openTopTbAction_, &QAction::triggered, this, &MainWindow::openTopTestbench);
     connect(openTestbenchMenu_, &QMenu::aboutToShow, this, &MainWindow::populateTestbenchMenu);
+    connect(openHdlButton_, &QToolButton::clicked, this, &MainWindow::openSelectedOrTopHdl);
     connect(openTestbenchButton_, &QToolButton::clicked, this, &MainWindow::openTopTestbench);
     connect(simToolbar_, &SimToolbar::runVerilatorRequested, this, &MainWindow::runVerilator);
     connect(simToolbar_, &SimToolbar::loadVcdRequested, this, &MainWindow::loadVcdDialog);
@@ -451,7 +473,7 @@ void MainWindow::connectSignals()
                "Right-click a block: open HDL, open testbench, or delete\n"
                "Ctrl+T: open the top-level testbench in the chosen IDE\n"
                "W: draw wires (click source, then target); Esc: stop\n"
-               "M / I / O: add module / input pin / output pin\n"
+               "M / R / C / I / O: add module / register / combinational / input / output\n"
                "Delete or Backspace: delete the selection\n"
                "F: fit the diagram in view\n"
                "Alt+Left / Alt+Right: previous / next simulation cycle"));
@@ -764,15 +786,31 @@ std::vector<std::string> MainWindow::rtlFilesAsStd() const
 // Canvas
 // =============================================================================
 
-void MainWindow::addBlockAtViewCenter(circus::BlockKind kind)
+QPointF MainWindow::nextBlockCenter() const
 {
     // mapToScene converts the viewport center (pixels) to scene coordinates.
     QPointF center = view_->mapToScene(view_->viewport()->rect().center());
     // Nudge each new block so repeated adds don't stack exactly.
     const double offset = (scene_->blockItems().size() % 6) * 20.0;
-    center += QPointF(offset, offset);
-    scene_->addNewBlock(kind, center);
+    return center + QPointF(offset, offset);
+}
+
+void MainWindow::addBlockAtViewCenter(circus::BlockKind kind)
+{
+    scene_->addNewBlock(kind, nextBlockCenter());
     view_->setFocus(); // So Delete/Escape go to the canvas next
+}
+
+void MainWindow::addRegisterAtViewCenter()
+{
+    scene_->addNewRegisterBlock(nextBlockCenter());
+    view_->setFocus();
+}
+
+void MainWindow::addCombAtViewCenter()
+{
+    scene_->addNewCombBlock(nextBlockCenter());
+    view_->setFocus();
 }
 
 void MainWindow::onWireModeChanged(bool enabled)
@@ -1206,6 +1244,36 @@ void MainWindow::openBlockSource(const QString& blockId)
             tr("No HDL file is linked to %1.\n\nGenerate RTL, Import from RTL, or set the RTL "
                "sources (File > Set RTL Sources) so Circus can find \"module %2\".")
                 .arg(toQ(block.instanceName), toQ(block.moduleName)));
+        return;
+    }
+    openLocation(location);
+}
+
+void MainWindow::openSelectedOrTopHdl()
+{
+    const QList<QGraphicsItem*> selected = scene_->selectedItems();
+    if (selected.size() == 1) {
+        if (auto* block = qgraphicsitem_cast<BlockItem*>(selected.first());
+            block != nullptr && (!block->isPin() || block->block().source.isValid())) {
+            openBlockSource(block->id());
+            return;
+        }
+    }
+
+    const std::string top = scene_->settings().topModule;
+    if (top.empty()) {
+        QMessageBox::information(this, tr("Open HDL"),
+                                 tr("Select a module or set a top module name to open its HDL."));
+        return;
+    }
+    circus::SourceLocation location = findModuleDeclaration(top);
+    if (!location.isValid()) {
+        QMessageBox::information(
+            this, tr("Open HDL"),
+            tr("No HDL file was found declaring top module \"%1\".\n\n"
+               "Select a module block, Generate RTL, Import from RTL, or set RTL sources "
+               "(File > Set RTL Sources).")
+                .arg(toQ(top)));
         return;
     }
     openLocation(location);

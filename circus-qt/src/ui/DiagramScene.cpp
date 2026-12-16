@@ -410,6 +410,56 @@ BlockItem* DiagramScene::addNewBlock(circus::BlockKind kind, const QPointF& scen
     return item;
 }
 
+BlockItem* DiagramScene::addNewRegisterBlock(const QPointF& scenePos)
+{
+    circus::DiagramBlock block;
+    block.id = uniqueId("proc_reg_");
+    block.kind = circus::BlockKind::Module;
+    block.moduleName = "always_ff";
+    int n = 1;
+    while (uniqueName("reg" + std::to_string(n)) != "reg" + std::to_string(n)) {
+        ++n;
+    }
+    block.instanceName = "reg" + std::to_string(n);
+    block.shape = circus::BlockShape::FlipFlop;
+    block.w = 160.0;
+    block.h = 90.0;
+    block.x = scenePos.x() - block.w / 2.0;
+    block.y = scenePos.y() - block.h / 2.0;
+
+    BlockItem* item = addBlockItem(block);
+    clearSelection();
+    item->setSelected(true);
+    refreshLiveValues();
+    markModified();
+    return item;
+}
+
+BlockItem* DiagramScene::addNewCombBlock(const QPointF& scenePos)
+{
+    circus::DiagramBlock block;
+    block.id = uniqueId("proc_comb_");
+    block.kind = circus::BlockKind::Module;
+    block.moduleName = "always_comb";
+    int n = 1;
+    while (uniqueName("comb" + std::to_string(n)) != "comb" + std::to_string(n)) {
+        ++n;
+    }
+    block.instanceName = "comb" + std::to_string(n);
+    block.shape = circus::BlockShape::Rectangle;
+    block.w = 160.0;
+    block.h = 90.0;
+    block.x = scenePos.x() - block.w / 2.0;
+    block.y = scenePos.y() - block.h / 2.0;
+
+    BlockItem* item = addBlockItem(block);
+    clearSelection();
+    item->setSelected(true);
+    refreshLiveValues();
+    markModified();
+    return item;
+}
+
 WireItem* DiagramScene::connectBlocks(BlockItem* source, BlockItem* target)
 {
     using circus::BlockKind;

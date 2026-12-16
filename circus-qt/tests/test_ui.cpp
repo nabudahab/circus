@@ -614,13 +614,26 @@ void testOpenTestbenchMenu()
     check(window.openPath(diagPath), "MainWindow::openPath failed on test diagram");
 
     auto* tbMenu = window.findChild<QMenu*>(QStringLiteral("openTestbenchMenu"));
+    auto* mainHdlBtn = window.findChild<QToolButton*>(QStringLiteral("openHdlToolbarButton"));
     auto* mainTbBtn = window.findChild<QToolButton*>(QStringLiteral("openTestbenchButton"));
     auto* topTbBtn = window.findChild<QPushButton*>(QStringLiteral("openTopTbButton"));
     auto* modTbBtn = window.findChild<QPushButton*>(QStringLiteral("openModuleTbButton"));
-    check(tbMenu != nullptr && mainTbBtn != nullptr && topTbBtn != nullptr && modTbBtn != nullptr,
-          "expected Open Testbench menu and buttons to exist");
+    check(tbMenu != nullptr && mainHdlBtn != nullptr && mainTbBtn != nullptr &&
+              topTbBtn != nullptr && modTbBtn != nullptr,
+          "expected Open HDL / Open Testbench menu and buttons to exist");
     check(mainTbBtn->menu() == tbMenu,
           "Main toolbar Open Testbench button should share openTestbenchMenu");
+
+    // Verify Register and Combinational block helpers create the expected blocks.
+    DiagramScene blockScene;
+    BlockItem* regItem = blockScene.addNewRegisterBlock(QPointF(100, 100));
+    check(regItem != nullptr && regItem->block().moduleName == "always_ff" &&
+              regItem->block().shape == circus::BlockShape::FlipFlop,
+          "addNewRegisterBlock should create an always_ff FlipFlop block");
+    BlockItem* combItem = blockScene.addNewCombBlock(QPointF(300, 100));
+    check(combItem != nullptr && combItem->block().moduleName == "always_comb" &&
+              combItem->block().shape == circus::BlockShape::Rectangle,
+          "addNewCombBlock should create an always_comb block");
 
     // Trigger dynamic menu population just like Qt does right before showing it.
     Q_EMIT tbMenu->aboutToShow();

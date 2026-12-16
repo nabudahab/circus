@@ -106,23 +106,23 @@ QMenu::separator { height: 1px; background: #2c3442; margin: 4px 8px; }
 
 /* ---- Tool bars (main toolbar and the simulation bar) ----------------------- */
 QToolBar { background: #12161d; border: none; border-bottom: 1px solid #252c38;
-           padding: 3px; spacing: 4px; }
+           padding: 3px; spacing: 3px; }
 QToolBar::separator { background: #2c3442; width: 1px; margin: 4px 6px; }
 QToolButton { background: transparent; border: 1px solid transparent;
-              border-radius: 5px; padding: 4px 8px; color: #d6dee9; }
+              border-radius: 5px; padding: 4px 6px; color: #d6dee9; }
 QToolButton:hover { background: #222935; border-color: #343e4e; }
 QToolButton:pressed { background: #1a2230; }
 QToolButton:checked { background: #13344a; border-color: #38bdf8; color: #e0f4ff; }
 QToolButton:disabled { color: #5a6474; }
-QToolButton[accent="true"] { background: #0e4a6e; border: 1px solid #38bdf8; color: #f0f8ff;
-                             font-weight: 600; padding: 4px 10px; }
-QToolButton[accent="true"]:hover { background: #135f8c; }
-QToolButton[accent="true"]:pressed { background: #0b3c5a; }
-QToolButton[accent="true"][popupMode="1"] { padding-right: 22px; }
-QToolButton[accent="true"]::menu-button { border-left: 1px solid #38bdf8; width: 18px;
-                                          border-top-right-radius: 4px;
-                                          border-bottom-right-radius: 4px; }
-QToolButton[accent="true"]::menu-button:hover { background: #135f8c; }
+QToolButton[secondary="true"] { background: #1e2530; border: 1px solid #343e4e; color: #d6dee9;
+                                padding: 4px 8px; }
+QToolButton[secondary="true"]:hover { background: #283140; border-color: #4a5870; color: #f0f8ff; }
+QToolButton[secondary="true"]:pressed { background: #171d26; }
+QToolButton[secondary="true"][popupMode="1"] { padding-right: 22px; }
+QToolButton[secondary="true"]::menu-button { border-left: 1px solid #343e4e; width: 18px;
+                                             border-top-right-radius: 4px;
+                                             border-bottom-right-radius: 4px; }
+QToolButton[secondary="true"]::menu-button:hover { background: #283140; }
 
 /* ---- Push buttons; set property accent="true" for the primary action ------- */
 QPushButton { background: #222935; border: 1px solid #343e4e; border-radius: 5px;
