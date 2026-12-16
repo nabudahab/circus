@@ -566,11 +566,13 @@ void BlockItem::setHasSubdiagram(bool has)
     update();
 }
 
-void BlockItem::setLiveValue(const QString& value, LiveState state, const QString& source)
+void BlockItem::setLiveValue(const QString& value, LiveState state, const QString& source,
+                             int liveWidth)
 {
     liveValue_ = value;
     liveState_ = state;
     liveSource_ = source;
+    liveWidth_ = liveWidth;
     updateToolTip();
     update();
 }
@@ -580,6 +582,7 @@ void BlockItem::clearLiveValue()
     liveValue_.clear();
     liveSource_.clear();
     liveState_ = LiveState::Missing;
+    liveWidth_ = 0;
     updateToolTip();
     update();
 }
@@ -884,8 +887,9 @@ void BlockItem::paintPin(QPainter* painter)
     flag.quadTo(body.left(), body.top(), body.left() + 6, body.top());
     flag.closeSubpath();
 
+    const int effectiveWidth = (liveWidth_ > 0) ? liveWidth_ : block_.width;
     const BitLevel bitLvl =
-        liveBitLevel(block_.width, !liveValue_.isEmpty(), liveState_, liveValue_, block_.enumType);
+        liveBitLevel(effectiveWidth, !liveValue_.isEmpty(), liveState_, liveValue_, block_.enumType);
 
     // Glow for selection, mismatch finding, or a lit-up 1-bit high pin.
     if (flagged_ || selected || bitLvl == BitLevel::High) {
@@ -1373,12 +1377,14 @@ void WireItem::setFlagged(bool flagged, const QString& message)
     update();
 }
 
-void WireItem::setLiveValue(const QString& value, LiveState state, const QString& source)
+void WireItem::setLiveValue(const QString& value, LiveState state, const QString& source,
+                            int liveWidth)
 {
     liveActive_ = true;
     liveValue_ = value;
     liveState_ = state;
     liveSource_ = source;
+    liveWidth_ = liveWidth;
     updateLabelGeometry();
     updateToolTip();
     update();
@@ -1390,6 +1396,7 @@ void WireItem::clearLiveValue()
     liveValue_.clear();
     liveSource_.clear();
     liveState_ = LiveState::Missing;
+    liveWidth_ = 0;
     updateLabelGeometry();
     updateToolTip();
     update();
@@ -1601,12 +1608,14 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     const bool highlighted = selected || hovered_ || spotlighted_ || wire_.pinned;
     const bool quietBus = busRail_ && !highlighted && !flagged_;
     const QPainterPath route = path();
+    const int effectiveWidth = (liveWidth_ > 0) ? liveWidth_ : wire_.width;
     const BitLevel bitLvl =
         (!isInterface && !isGrouped())
-            ? liveBitLevel(wire_.width, liveActive_, liveState_, liveValue_, wire_.enumType)
+            ? liveBitLevel(effectiveWidth, liveActive_, liveState_, liveValue_, wire_.enumType)
             : BitLevel::None;
     const bool unknown1Bit =
-        (!isInterface && !isGrouped() && wire_.width == 1 && liveActive_ && liveState_ == LiveState::HasXZ);
+        (!isInterface && !isGrouped() && effectiveWidth == 1 && liveActive_ &&
+         liveState_ == LiveState::HasXZ);
 
     // Calm schematic color hierarchy, plus lit-up / unlit visual states for 1-bit live signals:
     //   - 1-bit signal == 1: vibrant lit-up emerald green with a soft glow.

@@ -113,11 +113,13 @@ public:
     bool isFlagged() const { return flagged_; }
 
     // Live simulation value shown on pins. `source` names the waveform
-    // signal, bit range and time; it appears in the tooltip.
-    void setLiveValue(const QString& value, LiveState state, const QString& source);
+    // signal, bit range and time; `liveWidth` is the resolved VCD bit width.
+    void setLiveValue(const QString& value, LiveState state, const QString& source,
+                      int liveWidth = 0);
     void clearLiveValue();
     QString liveValue() const { return liveValue_; }
     QString liveSource() const { return liveSource_; }
+    int liveWidth() const { return liveWidth_; }
 
     // Display radix for a pin's live value. Kept on the item only, because
     // DiagramBlock has no field for it, so it is not saved with the diagram.
@@ -181,6 +183,7 @@ private:
     QString              liveValue_;
     QString              liveSource_;
     LiveState            liveState_ = LiveState::Missing;
+    int                  liveWidth_ = 0;
     QStringList          cachedInputPorts_;  // Sorted input ports cached by refreshPorts()
     QStringList          cachedOutputPorts_; // Sorted output ports cached by refreshPorts()
     circus::ValueFormat  displayFormat_ = circus::ValueFormat::Auto;
@@ -217,11 +220,13 @@ public:
 
     // Live simulation value shown in the midpoint pill. `source` names the
     // waveform signal, bit range and time.
-    void setLiveValue(const QString& value, LiveState state, const QString& source);
+    void setLiveValue(const QString& value, LiveState state, const QString& source,
+                      int liveWidth = 0);
     void clearLiveValue();
     bool hasLiveValue() const { return liveActive_; }
     QString liveValue() const { return liveValue_; }
     QString liveSource() const { return liveSource_; }
+    int liveWidth() const { return liveWidth_; }
 
     // Grouped-bundle display mode: when multiple unpinned wires connect the
     // same pair of blocks (in either direction), one representative WireItem
@@ -281,6 +286,7 @@ private:
     QString             flagMessage_;
     bool                liveActive_ = false; // A waveform is loaded
     LiveState           liveState_ = LiveState::Missing;
+    int                 liveWidth_ = 0;
     QString             liveValue_;
     QString             liveSource_;
     QList<WireItem*>    groupMembers_;     // Non-empty (>1) when collapsed bundle

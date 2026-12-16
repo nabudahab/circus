@@ -44,6 +44,7 @@ struct LiveReading {
     QString   text = kMissingValue;
     LiveState state = LiveState::Missing;
     QString   source; // Waveform signal, bit range and time (for tooltips)
+    int       width = 0; // Actual bit width of the resolved waveform signal/slice
 };
 
 // True when a bit string contains unknown (x) or high-impedance (z) bits.
@@ -117,6 +118,7 @@ LiveReading readSignal(const circus::VcdWaveform& waveform, uint64_t time,
     const circus::VcdSignal& signal =
         waveform.signals()[static_cast<size_t>(resolved->signalIndex)];
     reading.source = describeSource(signal, *resolved, time);
+    reading.width = resolved->width;
     const std::optional<std::string> bits = waveform.valueAtTime(*resolved, time);
     if (!bits) {
         reading.source += QStringLiteral(" (no value yet)");
@@ -1260,7 +1262,7 @@ void DiagramScene::refreshLiveValues()
             reading = readSignal(waveform, time, names, waveformScopePath_, wire.displayFormat,
                                  findEnum(wire.enumType));
         }
-        item->setLiveValue(reading.text, reading.state, reading.source);
+        item->setLiveValue(reading.text, reading.state, reading.source, reading.width);
     }
 
     // Refresh compact live summaries on collapsed multi-signal bundle wires.
@@ -1279,7 +1281,7 @@ void DiagramScene::refreshLiveValues()
         const LiveReading reading = readSignal(waveform, time, {data.instanceName},
                                                waveformScopePath_, block->displayFormat(),
                                                findEnum(data.enumType));
-        block->setLiveValue(reading.text, reading.state, reading.source);
+        block->setLiveValue(reading.text, reading.state, reading.source, reading.width);
     }
 
     Q_EMIT liveValuesChanged();
