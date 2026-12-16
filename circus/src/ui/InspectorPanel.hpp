@@ -73,6 +73,8 @@ Q_SIGNALS:
     void clearSubdiagramRequested(const QString& blockId);
     // The user pressed "Open HDL in <IDE>" for block `blockId`.
     void openSourceRequested(const QString& blockId);
+    // The user pressed "Edit FSM State Diagram" / "Convert to FSM" for block `blockId`.
+    void editFsmRequested(const QString& blockId);
     // The user pressed "Open Testbench in <IDE>" for block `blockId`.
     void openTestbenchRequested(const QString& blockId);
     // The user pressed "Open Top Testbench in <IDE>" on the Diagram page.
@@ -153,6 +155,7 @@ private:
     QPushButton*    linkSubdiagramButton_ = nullptr;
     QPushButton*    clearSubdiagramButton_ = nullptr;
     QLabel*         moduleSourceLabel_ = nullptr;
+    QPushButton*    editFsmButton_ = nullptr;
     QPushButton*    openHdlButton_ = nullptr;
     QPushButton*    openModuleTbButton_ = nullptr;
 

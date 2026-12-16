@@ -14,6 +14,7 @@
 #include "ui/MainWindow.hpp"
 
 #include "core/DiagramIO.hpp"
+#include "core/FsmGenerator.hpp"
 #include "core/MismatchChecker.hpp"
 #include "core/RtlGenerator.hpp"
 #include "core/SlangFrontend.hpp"
@@ -21,6 +22,7 @@
 #include "ui/DiagramItems.hpp"
 #include "ui/DiagramScene.hpp"
 #include "ui/DiagramView.hpp"
+#include "ui/FsmEditorWidget.hpp"
 #include "ui/InspectorPanel.hpp"
 #include "ui/SimToolbar.hpp"
 #include "ui/Theme.hpp"
@@ -51,6 +53,8 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QStyle>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTextStream>
 #include <QThread>
 #include <QTime>
@@ -91,8 +95,8 @@ QString describeLocation(const circus::SourceLocation& location)
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
-    // The scene holds the diagram; the view shows it. Passing `this` as the
-    // parent makes Qt delete them together with the window.
+    // The scene holds the diagram; the view shows it inside a tab bar that
+    // stays hidden until the user opens an FSM state diagram tab.
     scene_ = new DiagramScene(this);
     view_ = new DiagramView(scene_, this);
     createCentralArea();
@@ -165,7 +169,18 @@ void MainWindow::createCentralArea()
 
     breadcrumbBar_->setVisible(false);
     layout->addWidget(breadcrumbBar_);
-    layout->addWidget(view_, 1);
+
+    centralTabs_ = new QTabWidget(container);
+    centralTabs_->setObjectName(QStringLiteral("centralTabs"));
+    centralTabs_->setTabsClosable(true);
+    centralTabs_->setTabBarAutoHide(true);
+    centralTabs_->setDocumentMode(true);
+    centralTabs_->addTab(view_, tr("Block Diagram"));
+    if (QTabBar* tb = centralTabs_->tabBar()) {
+        tb->setTabButton(0, QTabBar::RightSide, nullptr);
+        tb->setTabButton(0, QTabBar::LeftSide, nullptr);
+    }
+    layout->addWidget(centralTabs_, 1);
     setCentralWidget(container);
 }
 
@@ -223,6 +238,9 @@ void MainWindow::createActions()
                                     tr("Add a sequential register (always_ff) block"));
     addCombAction_ = makeAction(tr("Add &Combinational"), QKeySequence(Qt::Key_C),
                                 tr("Add a combinational logic (always_comb) block"));
+    addFsmAction_ = makeAction(tr("Add &FSM"), QKeySequence(Qt::SHIFT | Qt::Key_F),
+                               tr("Add a Finite State Machine module with a visual state-transition generator"));
+    addFsmAction_->setObjectName(QStringLiteral("addFsmAction"));
     addInputAction_ = makeAction(tr("Add &Input Pin"), QKeySequence(Qt::Key_I), tr("Add a top-level input pin"));
     addOutputAction_ = makeAction(tr("Add &Output Pin"), QKeySequence(Qt::Key_O), tr("Add a top-level output pin"));
     wireModeAction_ = makeAction(tr("Draw &Wire"), QKeySequence(Qt::Key_W),
@@ -327,7 +345,7 @@ void MainWindow::createMenus()
     edit->addActions({deleteAction_, selectAllAction_});
 
     QMenu* canvas = menuBar()->addMenu(tr("&Canvas"));
-    canvas->addActions({addModuleAction_, addRegisterAction_, addCombAction_,
+    canvas->addActions({addModuleAction_, addRegisterAction_, addCombAction_, addFsmAction_,
                         addInputAction_, addOutputAction_});
     canvas->addSeparator();
     canvas->addAction(wireModeAction_);
@@ -379,7 +397,7 @@ void MainWindow::createToolbars()
 
     main->addActions({newAction_, openAction_, saveAction_});
     main->addSeparator();
-    main->addActions({addModuleAction_, addRegisterAction_, addCombAction_,
+    main->addActions({addModuleAction_, addRegisterAction_, addCombAction_, addFsmAction_,
                       addInputAction_, addOutputAction_, wireModeAction_, fitViewAction_});
     main->addSeparator();
     main->addActions({generateAction_, importFilesAction_, checkAction_});
@@ -389,14 +407,15 @@ void MainWindow::createToolbars()
     // the whole row, editor picker included, fits in a narrow window. Each
     // button's tooltip still gives the full description and shortcut.
     newAction_->setIconText(tr("New"));
-    addModuleAction_->setIconText(tr("Module"));
+    addModuleAction_->setIconText(tr("Mod"));
     addRegisterAction_->setIconText(tr("Reg"));
     addCombAction_->setIconText(tr("Comb"));
-    addInputAction_->setIconText(tr("Input"));
-    addOutputAction_->setIconText(tr("Output"));
+    addFsmAction_->setIconText(tr("FSM"));
+    addInputAction_->setIconText(tr("In"));
+    addOutputAction_->setIconText(tr("Out"));
     wireModeAction_->setIconText(tr("Wire"));
     fitViewAction_->setIconText(tr("Fit"));
-    generateAction_->setIconText(tr("Generate"));
+    generateAction_->setIconText(tr("Gen"));
     importFilesAction_->setIconText(tr("Import"));
     checkAction_->setIconText(tr("Check"));
 
@@ -528,7 +547,13 @@ void MainWindow::connectSignals()
         updateUndoRedoActions();
         refreshSubdiagramBadges();
     });
-    connect(deleteAction_, &QAction::triggered, scene_, &DiagramScene::deleteSelection);
+    connect(deleteAction_, &QAction::triggered, this, [this]() {
+        if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+            fsmEd->deleteSelection();
+        } else {
+            scene_->deleteSelection();
+        }
+    });
     connect(selectAllAction_, &QAction::triggered, this, [this]() {
         for (QGraphicsItem* item : scene_->items()) {
             if (item->flags() & QGraphicsItem::ItemIsSelectable) {
@@ -542,14 +567,37 @@ void MainWindow::connectSignals()
             [this]() { addBlockAtViewCenter(circus::BlockKind::Module); });
     connect(addRegisterAction_, &QAction::triggered, this, &MainWindow::addRegisterAtViewCenter);
     connect(addCombAction_, &QAction::triggered, this, &MainWindow::addCombAtViewCenter);
+    connect(addFsmAction_, &QAction::triggered, this, &MainWindow::addFsmAtViewCenter);
+    connect(centralTabs_, &QTabWidget::tabCloseRequested, this, [this](int index) {
+        if (index <= 0) return;
+        QWidget* w = centralTabs_->widget(index);
+        centralTabs_->removeTab(index);
+        delete w;
+        updateUndoRedoActions();
+    });
+    connect(centralTabs_, &QTabWidget::currentChanged, this, [this](int) {
+        updateUndoRedoActions();
+    });
     connect(addInputAction_, &QAction::triggered, this,
             [this]() { addBlockAtViewCenter(circus::BlockKind::InputPin); });
     connect(addOutputAction_, &QAction::triggered, this,
             [this]() { addBlockAtViewCenter(circus::BlockKind::OutputPin); });
     connect(wireModeAction_, &QAction::toggled, scene_, &DiagramScene::setWireMode);
     connect(scene_, &DiagramScene::wireModeChanged, this, &MainWindow::onWireModeChanged);
-    connect(fitViewAction_, &QAction::triggered, view_, &DiagramView::fitDiagramInView);
-    connect(resetZoomAction_, &QAction::triggered, view_, &DiagramView::resetZoom);
+    connect(fitViewAction_, &QAction::triggered, this, [this]() {
+        if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+            fsmEd->fitView();
+        } else {
+            view_->fitDiagramInView();
+        }
+    });
+    connect(resetZoomAction_, &QAction::triggered, this, [this]() {
+        if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+            fsmEd->resetZoom();
+        } else {
+            view_->resetZoom();
+        }
+    });
     connect(navigateUpAction_, &QAction::triggered, this, &MainWindow::navigateUp);
     connect(breadcrumbUpButton_, &QPushButton::clicked, this, &MainWindow::navigateUp);
     connect(view_, &DiagramView::zoomChanged, this, [this](double factor) {
@@ -575,19 +623,27 @@ void MainWindow::connectSignals()
     connect(simToolbar_, &SimToolbar::cycleChanged, this, &MainWindow::onCycleChanged);
 
     // ---- Scene and Inspector ----
-    connect(scene_, &DiagramScene::diagramModified, this, [this]() { setWindowModified(true); });
-    connect(scene_, &DiagramScene::settingsChanged, this, [this]() { updateBreadcrumbBar(); });
+    connect(scene_, &DiagramScene::diagramModified, this, [this]() {
+        setWindowModified(true);
+        syncOpenFsmTabsWithScene();
+    });
+    connect(scene_, &DiagramScene::settingsChanged, this, [this]() {
+        updateBreadcrumbBar();
+        syncOpenFsmTabsWithScene();
+    });
     connect(scene_, &DiagramScene::statusMessage, this,
             [this](const QString& message) { statusBar()->showMessage(message, 6000); });
     connect(scene_, &DiagramScene::openSubdiagramRequested, this,
             [this](const QString& blockId) { openSubdiagram(blockId, true); });
     connect(scene_, &DiagramScene::openSourceRequested, this, &MainWindow::openBlockSource);
+    connect(scene_, &DiagramScene::editFsmRequested, this, &MainWindow::openFsmEditor);
     connect(scene_, &DiagramScene::openTestbenchRequested, this, &MainWindow::openBlockTestbench);
     connect(inspector_, &InspectorPanel::openSubdiagramRequested, this,
             [this](const QString& blockId) { openSubdiagram(blockId, true); });
     connect(inspector_, &InspectorPanel::linkSubdiagramRequested, this, &MainWindow::linkSubdiagram);
     connect(inspector_, &InspectorPanel::clearSubdiagramRequested, this, &MainWindow::clearSubdiagram);
     connect(inspector_, &InspectorPanel::openSourceRequested, this, &MainWindow::openBlockSource);
+    connect(inspector_, &InspectorPanel::editFsmRequested, this, &MainWindow::openFsmEditor);
     connect(inspector_, &InspectorPanel::openTestbenchRequested, this, &MainWindow::openBlockTestbench);
     connect(inspector_, &InspectorPanel::openTopTestbenchRequested, this, &MainWindow::openTopTestbench);
 
@@ -694,7 +750,9 @@ void MainWindow::newDiagram()
         return;
     }
     clearHierarchyStack();
+    closeAllFsmTabs();
     scene_->loadDiagram(circus::Diagram{});
+    centralTabs_->setTabText(0, tr("Block Diagram"));
     rtlFiles_.clear();
     cachedRtlDesign_.reset();
     cachedRtlFiles_.clear();
@@ -729,7 +787,9 @@ bool MainWindow::loadDiagramFile(const QString& path)
         return false;
     }
     clearHierarchyStack();
+    closeAllFsmTabs();
     scene_->loadDiagram(diagram);
+    centralTabs_->setTabText(0, toQ(diagram.topModule.empty() ? "Block Diagram" : diagram.topModule));
     setCurrentFile(path);
 
     // Pick up the RTL that lives next to the diagram.
@@ -984,6 +1044,13 @@ void MainWindow::undoEdit()
         text->undo();
         return;
     }
+    if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+        if (fsmEd->canUndo()) {
+            fsmEd->undo();
+            statusBar()->showMessage(tr("Undid last FSM change."), 2500);
+        }
+        return;
+    }
     if (scene_->undo()) {
         statusBar()->showMessage(tr("Undid last change."), 2500);
     }
@@ -999,6 +1066,13 @@ void MainWindow::redoEdit()
         text->redo();
         return;
     }
+    if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+        if (fsmEd->canRedo()) {
+            fsmEd->redo();
+            statusBar()->showMessage(tr("Redid FSM change."), 2500);
+        }
+        return;
+    }
     if (scene_->redo()) {
         statusBar()->showMessage(tr("Redid change."), 2500);
     }
@@ -1006,8 +1080,13 @@ void MainWindow::redoEdit()
 
 void MainWindow::updateUndoRedoActions()
 {
-    undoAction_->setEnabled(scene_->canUndo());
-    redoAction_->setEnabled(scene_->canRedo());
+    if (FsmEditorWidget* fsmEd = activeFsmEditor()) {
+        undoAction_->setEnabled(fsmEd->canUndo());
+        redoAction_->setEnabled(fsmEd->canRedo());
+    } else {
+        undoAction_->setEnabled(scene_->canUndo());
+        redoAction_->setEnabled(scene_->canRedo());
+    }
 }
 
 // =============================================================================
@@ -1039,6 +1118,186 @@ void MainWindow::addCombAtViewCenter()
 {
     scene_->addNewCombBlock(nextBlockCenter());
     view_->setFocus();
+}
+
+void MainWindow::addFsmAtViewCenter()
+{
+    centralTabs_->setCurrentIndex(0);
+    BlockItem* item = scene_->addNewFsmBlock(nextBlockCenter());
+    view_->setFocus();
+    if (item != nullptr) {
+        statusBar()->showMessage(
+            tr("Added FSM block %1 — double-click it to edit states and transitions.")
+                .arg(toQ(item->block().instanceName)),
+            6000);
+    }
+}
+
+void MainWindow::closeAllFsmTabs()
+{
+    if (centralTabs_ == nullptr) return;
+    while (centralTabs_->count() > 1) {
+        QWidget* w = centralTabs_->widget(1);
+        centralTabs_->removeTab(1);
+        delete w;
+    }
+    updateUndoRedoActions();
+}
+
+FsmEditorWidget* MainWindow::activeFsmEditor() const
+{
+    if (centralTabs_ == nullptr || centralTabs_->currentIndex() <= 0) {
+        return nullptr;
+    }
+    return qobject_cast<FsmEditorWidget*>(centralTabs_->currentWidget());
+}
+
+void MainWindow::syncOpenFsmTabsWithScene()
+{
+    if (centralTabs_ == nullptr || centralTabs_->count() <= 1) return;
+    const circus::Diagram diag = scene_->diagram();
+    // Iterate backwards so removing closed tabs does not shift lower indices.
+    for (int i = centralTabs_->count() - 1; i >= 1; --i) {
+        auto* editor = qobject_cast<FsmEditorWidget*>(centralTabs_->widget(i));
+        if (editor == nullptr) continue;
+        BlockItem* item = scene_->findBlockItem(editor->blockId());
+        if (item == nullptr || !item->block().fsm.has_value()) {
+            centralTabs_->removeTab(i);
+            delete editor;
+            continue;
+        }
+        const QString tabTitle = tr("%1 [FSM]").arg(toQ(
+            item->block().instanceName.empty() ? item->block().moduleName : item->block().instanceName));
+        if (centralTabs_->tabText(i) != tabTitle) {
+            centralTabs_->setTabText(i, tabTitle);
+        }
+        editor->syncBlockContext(diag, item->block());
+    }
+    updateUndoRedoActions();
+}
+
+FsmEditorWidget* MainWindow::openFsmEditor(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || item->isPin()) {
+        return nullptr;
+    }
+
+    // If this is a regular module being converted to an FSM, attach a starter spec.
+    if (!item->block().fsm.has_value()) {
+        circus::DiagramBlock updated = item->block();
+        updated.shape = circus::BlockShape::Control;
+        updated.fsm = circus::makeDefaultFsmSpec();
+        circus::syncFsmPortsFromDiagram(scene_->diagram(), updated, *updated.fsm);
+        scene_->updateBlock(updated);
+        inspector_->refresh();
+        item = scene_->findBlockItem(blockId);
+        if (item == nullptr) return nullptr;
+    }
+
+    // Reuse an already-open tab for this block if present.
+    for (int i = 1; i < centralTabs_->count(); ++i) {
+        if (auto* editor = qobject_cast<FsmEditorWidget*>(centralTabs_->widget(i))) {
+            if (editor->blockId() == blockId) {
+                centralTabs_->setCurrentIndex(i);
+                return editor;
+            }
+        }
+    }
+
+    auto* editor = new FsmEditorWidget(blockId, centralTabs_);
+    const circus::Diagram diag = scene_->diagram();
+    editor->loadFromBlock(diag, item->block());
+
+    connect(editor, &FsmEditorWidget::fsmSpecChanged, this, &MainWindow::onFsmSpecEdited);
+    connect(editor, &FsmEditorWidget::undoRedoChanged, this, &MainWindow::updateUndoRedoActions);
+    connect(editor, &FsmEditorWidget::syncPortsRequested, this, &MainWindow::onFsmSyncPortsRequested);
+    connect(editor, &FsmEditorWidget::writeSvRequested, this, &MainWindow::onFsmWriteSvRequested);
+    connect(editor, &FsmEditorWidget::statusMessage, this,
+            [this](const QString& msg) { statusBar()->showMessage(msg, 6000); });
+
+    const QString tabTitle = tr("%1 [FSM]").arg(toQ(
+        item->block().instanceName.empty() ? item->block().moduleName : item->block().instanceName));
+    const int idx = centralTabs_->addTab(editor, tabTitle);
+    centralTabs_->setCurrentIndex(idx);
+
+    if (waveformLoaded_) {
+        updateOpenFsmTabsLiveValues(simToolbar_->currentCycle(), simToolbar_->currentTime());
+    }
+    return editor;
+}
+
+void MainWindow::onFsmSpecEdited(const QString& blockId, const circus::FsmSpec& newSpec)
+{
+    if (scene_->findBlockItem(blockId) == nullptr) return;
+    scene_->updateBlockFsmSilent(blockId, newSpec);
+    inspector_->refresh();
+    setWindowModified(true);
+}
+
+void MainWindow::onFsmSyncPortsRequested(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr) return;
+    for (int i = 1; i < centralTabs_->count(); ++i) {
+        if (auto* editor = qobject_cast<FsmEditorWidget*>(centralTabs_->widget(i))) {
+            if (editor->blockId() == blockId) {
+                const int added = editor->syncPortsFromParent(scene_->diagram(), item->block());
+                statusBar()->showMessage(
+                    added > 0
+                        ? tr("Synced %1 new port(s) from canvas wires.").arg(added)
+                        : tr("All connected canvas wires are already declared on this FSM."),
+                    5000);
+                return;
+            }
+        }
+    }
+}
+
+void MainWindow::onFsmWriteSvRequested(const QString& blockId)
+{
+    BlockItem* item = scene_->findBlockItem(blockId);
+    if (item == nullptr || !item->block().fsm.has_value()) return;
+
+    const std::string modName = item->block().moduleName.empty() ? "fsm" : item->block().moduleName;
+    const QString suggested = QDir(projectDir()).filePath(toQ(modName) + QStringLiteral(".sv"));
+    const QString path = QFileDialog::getSaveFileName(
+        this, tr("Write FSM SystemVerilog"), suggested,
+        tr("SystemVerilog Files (*.sv);;All Files (*)"));
+    if (path.isEmpty()) return;
+
+    std::string err;
+    if (!circus::writeFsmModuleSvFile(scene_->diagram(), item->block(), path.toStdString(),
+                                      /*overwriteExisting=*/true, &err)) {
+        QMessageBox::warning(this, tr("Write FSM SystemVerilog"),
+                             tr("Could not write %1:\n%2").arg(path, toQ(err)));
+        return;
+    }
+
+    // Link block's HDL source and add file to project rtlFiles_ if not present.
+    circus::DiagramBlock updated = item->block();
+    updated.source = {path.toStdString(), 1};
+    scene_->updateBlock(updated);
+    if (!rtlFiles_.contains(path)) {
+        rtlFiles_.append(path);
+        rtlFiles_ = orderRtlFiles(rtlFiles_);
+    }
+    inspector_->refresh();
+    log(tr("Wrote FSM SystemVerilog: %1").arg(path));
+    statusBar()->showMessage(tr("Wrote %1").arg(path), 5000);
+}
+
+void MainWindow::updateOpenFsmTabsLiveValues(int cycleIndex, uint64_t timestamp)
+{
+    if (!waveformLoaded_ || centralTabs_ == nullptr) return;
+    const bool hasPrev = (cycleIndex > 0 &&
+                          static_cast<size_t>(cycleIndex - 1) < cycleTimes_.size());
+    const uint64_t prevTime = hasPrev ? cycleTimes_[static_cast<size_t>(cycleIndex - 1)] : 0;
+    for (int i = 1; i < centralTabs_->count(); ++i) {
+        if (auto* editor = qobject_cast<FsmEditorWidget*>(centralTabs_->widget(i))) {
+            editor->updateLiveValues(waveform_, timestamp, prevTime, hasPrev);
+        }
+    }
 }
 
 void MainWindow::onWireModeChanged(bool enabled)
@@ -1178,7 +1437,9 @@ void MainWindow::importFromRtl(const QStringList& files)
                 logBlock(tr("slang messages"), toQ(job->result.diagnostics));
             }
             clearHierarchyStack();
+            closeAllFsmTabs();
             scene_->loadDiagram(job->diagram);
+            centralTabs_->setTabText(0, toQ(job->diagram.topModule.empty() ? "Block Diagram" : job->diagram.topModule));
             scene_->setRtlEnums(job->result.design.enums);
             rtlFiles_ = files;
             cachedRtlDesign_ = job->result.design;
@@ -1389,17 +1650,23 @@ void MainWindow::recomputeCycles()
         log(tr("%1 cycles on %2.").arg(cycles.size()).arg(clock));
     }
     // setCycles() emits cycleChanged(0, ...), which pushes values to the scene.
+    cycleTimes_ = cycles;
     simToolbar_->setCycles(cycles, toQ(waveform_.timescale()));
     if (cycles.empty()) {
         scene_->clearLiveValues();
+        for (int i = 1; i < centralTabs_->count(); ++i) {
+            if (auto* editor = qobject_cast<FsmEditorWidget*>(centralTabs_->widget(i))) {
+                editor->clearLiveValues();
+            }
+        }
     }
 }
 
 void MainWindow::onCycleChanged(int cycleIndex, quint64 timestamp)
 {
-    Q_UNUSED(cycleIndex);
     if (waveformLoaded_) {
         scene_->updateLiveValues(waveform_, static_cast<uint64_t>(timestamp));
+        updateOpenFsmTabsLiveValues(cycleIndex, static_cast<uint64_t>(timestamp));
     }
 }
 
@@ -2062,7 +2329,9 @@ void MainWindow::enterSubdiagram(const QString& blockId, const circus::Diagram& 
         invalidateRtlCacheIfStale();
     }
 
+    closeAllFsmTabs();
     scene_->loadDiagram(childDiagram);
+    centralTabs_->setTabText(0, toQ(childDiagram.topModule.empty() ? "Block Diagram" : childDiagram.topModule));
     setCurrentFile(childFilePath);
     if (markChildModified) {
         setWindowModified(true);
@@ -2439,7 +2708,9 @@ bool MainWindow::navigateToHierarchyDepth(int targetDepth)
 
     rtlFiles_ = restored.rtlFiles;
     invalidateRtlCacheIfStale();
+    closeAllFsmTabs();
     scene_->loadDiagram(restored.diagram);
+    centralTabs_->setTabText(0, toQ(restored.diagram.topModule.empty() ? "Block Diagram" : restored.diagram.topModule));
     setCurrentFile(restored.filePath);
     if (restored.modified) {
         setWindowModified(true);

@@ -14,6 +14,7 @@
 // =============================================================================
 
 #include "core/DiagramIO.hpp"
+#include "core/FsmGenerator.hpp"
 #include "core/IdeLauncher.hpp"
 #include "core/Json.hpp"
 #include "core/MismatchChecker.hpp"
@@ -31,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -201,9 +203,9 @@ void testGenerateRtlAndSimulate(const fs::path& tmpRoot) {
     };
     d.interfaces.push_back(stream);
 
-    d.blocks.push_back({"b_src", BlockKind::Module, "src_mod", "u_src", 1, "", "", 100, 100, 180, 90, {}, BlockShape::Rectangle, "", ""});
-    d.blocks.push_back({"b_dst", BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 400, 100, 180, 90, {}, BlockShape::Rectangle, "", ""});
-    d.blocks.push_back({"p_out", BlockKind::OutputPin, "", "result", 8, "", "", 700, 120, 120, 40, {}, BlockShape::Rectangle, "", ""});
+    d.blocks.push_back({"b_src", BlockKind::Module, "src_mod", "u_src", 1, "", "", 100, 100, 180, 90, {}, BlockShape::Rectangle, "", "", std::nullopt});
+    d.blocks.push_back({"b_dst", BlockKind::Module, "dst_mod", "u_dst", 1, "", "", 400, 100, 180, 90, {}, BlockShape::Rectangle, "", "", std::nullopt});
+    d.blocks.push_back({"p_out", BlockKind::OutputPin, "", "result", 8, "", "", 700, 120, 120, 40, {}, BlockShape::Rectangle, "", "", std::nullopt});
 
     DiagramWire wIf;
     wIf.id = "w_stream";
@@ -325,7 +327,7 @@ void testImportPipeAndMismatchChecker() {
     // and corrupt a pin's bit width -> MismatchChecker MUST catch all three!
     Diagram broken = imported;
     broken.wires.pop_back();
-    broken.blocks.push_back({"b_ghost", BlockKind::Module, "ghost", "u_ghost", 1, "", "", 0, 0, 180, 90, {}, BlockShape::Rectangle, "", ""});
+    broken.blocks.push_back({"b_ghost", BlockKind::Module, "ghost", "u_ghost", 1, "", "", 0, 0, 180, 90, {}, BlockShape::Rectangle, "", "", std::nullopt});
     for (auto& b : broken.blocks) {
         if (b.kind == BlockKind::OutputPin && b.instanceName == "total") {
             b.width = 8; // RTL has 16 bits!
@@ -1073,6 +1075,254 @@ void testNestedModuleSupport(const fs::path& tmpRoot) {
     pass("Nested module support: childDiagram IO, resolution order, scoped VCD lookup, multi-level RTL");
 }
 
+void testFsmGeneratorEndToEnd(const fs::path& tmpRoot) {
+    // 1. Build a cache-controller-style FSM with Moore + conditional Mealy outputs,
+    //    transition priorities, and unconditional transitions.
+    FsmSpec fsm;
+    fsm.stateTypeName       = "cache_state_t";
+    fsm.encoding            = FsmEncoding::OneHot;
+    fsm.resetKind           = FsmResetKind::Async;
+    fsm.exposeStatePort     = true;
+    fsm.showOutputsOnStates = true;
+    fsm.resetStateId        = "st_idle";
+
+    fsm.inputs = {
+        {"req",   PortDir::Input, 1, "", ""},
+        {"dwait", PortDir::Input, 1, "", ""},
+        {"dirty", PortDir::Input, 1, "", ""},
+    };
+    fsm.outputs = {
+        {"mem_ren", PortDir::Output, 1, "", "1'b0"},
+        {"mem_wen", PortDir::Output, 1, "", "1'b0"},
+        {"done",    PortDir::Output, 1, "", "1'b0"},
+        {"op_code", PortDir::Output, 2, "", "2'd0"},
+    };
+
+    fsm.states = {
+        {"st_idle",  "IDLE",   "",        0.0,   0.0, 56.0, {}},
+        {"st_fill0", "FILL_0", "#1b3a2b", 220.0, 0.0, 56.0, {
+            {"mem_ren", "1'b1", ""},
+            {"op_code", "2'd1", ""},
+            {"done",    "1'b1", "!dwait"}, // Conditional Mealy output inside state
+        }},
+        {"st_wb0",   "WB_0",   "#423118", 220.0, 180.0, 56.0, {
+            {"mem_wen", "1'b1", ""},
+            {"op_code", "2'd2", ""},
+        }},
+        {"st_done",  "DONE",   "#332544", 440.0, 90.0, 56.0, {
+            {"done",    "1'b1", ""},
+            {"op_code", "2'd3", ""},
+        }},
+    };
+
+    fsm.transitions = {
+        {"tr_1", "st_idle",  "st_wb0",   "req && dirty",  0, 0.0, 0.0, {}},
+        {"tr_2", "st_idle",  "st_fill0", "req && !dirty", 1, 0.0, 0.0, {}},
+        {"tr_3", "st_wb0",   "st_fill0", "!dwait",        0, 0.0, 0.0, {}},
+        {"tr_4", "st_fill0", "st_done",  "!dwait",        0, 0.0, 0.0, {}},
+        {"tr_5", "st_done",  "st_idle",  "",              0, 0.0, 0.0, {}}, // Unconditional return
+    };
+
+    // Check encoding widths and values across Binary, OneHot, and Gray.
+    check(fsmStateBitWidth(fsm) == 4, "4-state OneHot FSM must be 4 bits");
+    check(fsmStateEncodingValue(fsm, 0) == 1 && fsmStateEncodingValue(fsm, 3) == 8,
+          "OneHot encoding values should be powers of two");
+    {
+        FsmSpec binFsm = fsm;
+        binFsm.encoding = FsmEncoding::Binary;
+        check(fsmStateBitWidth(binFsm) == 2, "4-state Binary FSM must be 2 bits");
+        check(fsmStateEncodingValue(binFsm, 2) == 2, "Binary encoding value mismatch");
+
+        FsmSpec grayFsm = fsm;
+        grayFsm.encoding = FsmEncoding::Gray;
+        check(fsmStateBitWidth(grayFsm) == 2, "4-state Gray FSM must be 2 bits");
+        check(fsmStateEncodingValue(grayFsm, 2) == 3 && fsmStateEncodingValue(grayFsm, 3) == 2,
+              "Gray encoding values for indices 2,3 should be 3,2");
+    }
+
+    // Check validation passes cleanly on valid FSM and catches deliberate errors/warnings.
+    {
+        const FsmValidationResult okVal = validateFsm(fsm);
+        check(okVal.ok && okVal.diagnostics.empty(), "valid FSM should produce zero diagnostics");
+
+        FsmSpec bad = fsm;
+        bad.states.push_back({"st_dup", "IDLE", "", 0, 0, 50, {}}); // duplicate + unreachable
+        bad.transitions.push_back({"tr_shadow", "st_done", "st_wb0", "req", 1, 0, 0, {}});
+        const FsmValidationResult badVal = validateFsm(bad);
+        check(!badVal.ok, "FSM with duplicate state name must fail validation");
+        auto hasDiag = [&](const std::string& code) {
+            return std::any_of(badVal.diagnostics.begin(), badVal.diagnostics.end(),
+                               [&](const FsmDiagnostic& d) { return d.code == code; });
+        };
+        check(hasDiag("duplicate-state-name"), "expected duplicate-state-name diagnostic");
+        check(hasDiag("unreachable-state"),    "expected unreachable-state warning");
+        check(hasDiag("shadowed-transition"),  "expected shadowed-transition warning");
+
+        // Reserved SV keyword & sanitized-name collision checks.
+        FsmSpec kwFsm = fsm;
+        kwFsm.states.push_back({"st_kw", "default", "", 0, 0, 50, {}});
+        kwFsm.states.push_back({"st_c1", "A B", "", 0, 0, 50, {}});
+        kwFsm.states.push_back({"st_c2", "A-B", "", 0, 0, 50, {}});
+        const FsmValidationResult kwVal = validateFsm(kwFsm);
+        check(!kwVal.ok, "reserved SV keyword / colliding sanitized names should fail validation");
+        check(std::any_of(kwVal.diagnostics.begin(), kwVal.diagnostics.end(),
+                          [](const FsmDiagnostic& d) { return d.code == "reserved-state-name"; }),
+              "expected reserved-state-name diagnostic");
+        DiagramBlock kwBlk;
+        kwBlk.moduleName = "kw_test";
+        kwBlk.fsm = kwFsm;
+        const std::string kwSv = generateFsmModuleSv(Diagram{}, kwBlk);
+        check(kwSv.find("ST_default") != std::string::npos &&
+              kwSv.find("A_B_2") != std::string::npos,
+              "generateFsmModuleSv should safely disambiguate reserved/colliding state names");
+    }
+
+    // 2. Embed the FSM inside a top-level Diagram and test `.circus.json` round-trip.
+    Diagram diag;
+    diag.topModule      = "cache_top";
+    diag.clockName      = "clk";
+    diag.resetName      = "rst_n";
+    diag.resetActiveLow = true;
+
+    auto makePin = [](const std::string& id, BlockKind kind, const std::string& name, int w) {
+        DiagramBlock b;
+        b.id = id;
+        b.kind = kind;
+        b.instanceName = name;
+        b.width = w;
+        return b;
+    };
+    diag.blocks.push_back(makePin("in_req",   BlockKind::InputPin,  "req",     1));
+    diag.blocks.push_back(makePin("in_dwait", BlockKind::InputPin,  "dwait",   1));
+    diag.blocks.push_back(makePin("in_dirty", BlockKind::InputPin,  "dirty",   1));
+    diag.blocks.push_back(makePin("out_ren",  BlockKind::OutputPin, "mem_ren", 1));
+    diag.blocks.push_back(makePin("out_wen",  BlockKind::OutputPin, "mem_wen", 1));
+    diag.blocks.push_back(makePin("out_done", BlockKind::OutputPin, "done",    1));
+    diag.blocks.push_back(makePin("out_op",   BlockKind::OutputPin, "op_code", 2));
+    diag.blocks.push_back(makePin("out_st",   BlockKind::OutputPin, "state_o", 4));
+
+    DiagramBlock fsmBlk;
+    fsmBlk.id           = "b_fsm";
+    fsmBlk.kind         = BlockKind::Module;
+    fsmBlk.moduleName   = "dcache_fsm";
+    fsmBlk.instanceName = "u_fsm";
+    fsmBlk.shape        = BlockShape::Control;
+    fsmBlk.fsm          = fsm;
+    diag.blocks.push_back(fsmBlk);
+
+    auto addWire = [&](const std::string& id, const std::string& src, const std::string& srcPort,
+                       const std::string& dst, const std::string& dstPort,
+                       const std::string& sig, int w) {
+        DiagramWire wire;
+        wire.id = id;
+        wire.sourceBlockId = src;
+        wire.targetBlockId = dst;
+        wire.sourcePort = srcPort;
+        wire.targetPort = dstPort;
+        wire.signalName = sig;
+        wire.width = w;
+        diag.wires.push_back(wire);
+    };
+    addWire("w_req",   "in_req",   "",        "b_fsm",   "req",     "req",     1);
+    addWire("w_dwait", "in_dwait", "",        "b_fsm",   "dwait",   "dwait",   1);
+    addWire("w_dirty", "in_dirty", "",        "b_fsm",   "dirty",   "dirty",   1);
+    addWire("w_ren",   "b_fsm",    "mem_ren", "out_ren", "",        "mem_ren", 1);
+    addWire("w_wen",   "b_fsm",    "mem_wen", "out_wen", "",        "mem_wen", 1);
+    addWire("w_done",  "b_fsm",    "done",    "out_done","",        "done",    1);
+    addWire("w_op",    "b_fsm",    "op_code", "out_op",  "",        "op_code", 2);
+    addWire("w_st",    "b_fsm",    "state_o", "out_st",  "",        "state_o", 4);
+
+    // JSON round-trip
+    const fs::path jsonPath = tmpRoot / "cache_top.circus.json";
+    std::string ioErr;
+    check(saveDiagramToFile(diag, jsonPath.string(), &ioErr), "failed to save FSM diagram: " + ioErr);
+    Diagram loaded;
+    check(loadDiagramFromFile(jsonPath.string(), loaded, &ioErr), "failed to reload FSM diagram: " + ioErr);
+    const DiagramBlock* loadedFsm = loaded.findBlock("b_fsm");
+    check(loadedFsm != nullptr && loadedFsm->fsm.has_value(), "reloaded block missing FsmSpec");
+    check(loadedFsm->fsm->states.size() == 4 && loadedFsm->fsm->transitions.size() == 5,
+          "reloaded FSM state/transition count mismatch");
+    check(loadedFsm->fsm->encoding == FsmEncoding::OneHot, "reloaded FSM encoding mismatch");
+    check(loadedFsm->fsm->states[1].outputs.size() == 3 &&
+          loadedFsm->fsm->states[1].outputs[2].condition == "!dwait",
+          "reloaded conditional Mealy output mismatch");
+
+    // 3. Verify canonical 3-block HDL diagram generation.
+    const Diagram threeBlock = buildFsmThreeBlockDiagram(loaded, *loadedFsm);
+    check(threeBlock.findBlock("b_next_state") != nullptr &&
+          threeBlock.findBlock("b_state_reg") != nullptr &&
+          threeBlock.findBlock("b_output_logic") != nullptr,
+          "3-block HDL diagram should contain next_state_logic, state_reg, and output_logic");
+    check(threeBlock.findEnum("cache_state_t") != nullptr,
+          "3-block HDL diagram should include the state enum for VCD decoding");
+
+    // 4. Generate full RTL (standalone dcache_fsm.sv + cache_top.sv + tb_cache_top.sv),
+    //    elaborate with real slang, check zero mismatches, and simulate with real Verilator!
+    const fs::path rtlDir = tmpRoot / "fsm_rtl";
+    GenerateOptions genOpts;
+    genOpts.outputDir = rtlDir.string();
+    genOpts.generateTestbench = true;
+    genOpts.overwriteExisting = true;
+    const GenerateResult gen = generateRtlFromDiagram(loaded, genOpts);
+    check(gen.ok, "generateRtlFromDiagram failed for FSM design: " + gen.error);
+
+    const std::string fsmSvPath = (rtlDir / "dcache_fsm.sv").string();
+    const std::string topSvPath = (rtlDir / "cache_top.sv").string();
+    const std::string tbSvPath  = (rtlDir / "tb_cache_top.sv").string();
+    check(fs::exists(fsmSvPath), "dcache_fsm.sv was not written");
+
+    // Elaborate with real slang.
+    ElaborateOptions elabOpts;
+    elabOpts.topModule   = "cache_top";
+    elabOpts.sourceFiles = {fsmSvPath, topSvPath};
+    const auto elab = elaborateRtlWithSlang(elabOpts);
+    check(elab.ok, "slang failed to elaborate generated FSM RTL: " + elab.diagnostics);
+
+    // MismatchChecker must report zero Errors on the generated FSM + top module.
+    const auto findings = checkDiagramAgainstRtl(loaded, elab.design);
+    for (const auto& f : findings) {
+        check(f.severity != FindingSeverity::Error,
+              "unexpected mismatch error on generated FSM design: [" + f.code + "] " + f.message);
+    }
+
+    // Simulate with real Verilator and verify FSM state transitions in VCD.
+    SimOptions simOpts;
+    simOpts.sourceFiles  = {fsmSvPath, topSvPath, tbSvPath};
+    simOpts.topTestbench = "tb_cache_top";
+    simOpts.workDir      = (tmpRoot / "fsm_sim").string();
+    const SimResult sim = runVerilatorSimulation(simOpts);
+    check(sim.ok && fs::exists(sim.vcdPath),
+          "Verilator failed on generated FSM design:\n" + sim.outputLog);
+
+    VcdWaveform vcd;
+    std::string vcdErr;
+    check(vcd.loadFromFile(sim.vcdPath, &vcdErr), "failed to load FSM VCD: " + vcdErr);
+    const auto cycles = vcd.extractClockCycles("clk", true);
+    check(cycles.size() >= 10, "expected >= 10 clock cycles in FSM VCD");
+
+    const EnumDef stEnum = fsmStateEnumDef(fsm);
+    std::set<std::string> visitedStates;
+    for (uint64_t t : cycles) {
+        if (auto bits = vcd.valueAtTime("u_fsm.state", t)) {
+            uint64_t val = 0;
+            bool okBits = true;
+            for (char c : *bits) {
+                if (c == '0' || c == '1') val = (val << 1) | static_cast<uint64_t>(c - '0');
+                else okBits = false;
+            }
+            if (okBits) {
+                if (auto name = stEnum.lookup(val)) {
+                    visitedStates.insert(*name);
+                }
+            }
+        }
+    }
+    check(visitedStates.count("IDLE") > 0 && visitedStates.size() >= 2,
+          "simulated FSM should visit IDLE and transition into active states");
+
+    pass("FSM generator: encodings, validation, JSON round-trip, 3-block HDL, slang + MismatchChecker + Verilator simulation");
+}
+
 } // namespace
 
 int main() {
@@ -1092,6 +1342,7 @@ int main() {
     testMismatchCheckerAllRules();
     testHardeningAndVcdEdgeCases(tmpRoot);
     testNestedModuleSupport(tmpRoot);
+    testFsmGeneratorEndToEnd(tmpRoot);
 
     fs::remove_all(tmpRoot, ec);
     std::cout << "\nAll " << gTestsPassed << " core tests passed.\n";

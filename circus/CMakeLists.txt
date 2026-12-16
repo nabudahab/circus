@@ -39,6 +39,7 @@ endif()
 add_library(circus_core STATIC
     src/core/Json.cpp
     src/core/DiagramIO.cpp
+    src/core/FsmGenerator.cpp
     src/core/RtlGenerator.cpp
     src/core/SlangFrontend.cpp
     src/core/DiagramFromRtl.cpp
@@ -91,6 +92,8 @@ if(Qt6_FOUND)
         src/ui/DiagramItems.cpp
         src/ui/DiagramScene.cpp
         src/ui/DiagramView.cpp
+        src/ui/FsmScene.cpp
+        src/ui/FsmEditorWidget.cpp
         src/ui/InspectorPanel.cpp
         src/ui/SimToolbar.cpp
         src/ui/MainWindow.cpp

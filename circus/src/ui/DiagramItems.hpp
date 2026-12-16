@@ -126,6 +126,8 @@ Q_SIGNALS:
     void openSubdiagramRequested(const QString& blockId);
     // Double-click on an inline process/pin or "Open HDL in IDE" from the context menu.
     void openSourceRequested(const QString& blockId);
+    // Double-click on an FSM block, or "Edit FSM State Diagram" from context menu.
+    void editFsmRequested(const QString& blockId);
     // "Open Testbench in IDE" from the context menu.
     void openTestbenchRequested(const QString& blockId);
     // "Delete" from the context menu. The scene deletes us later (queued),

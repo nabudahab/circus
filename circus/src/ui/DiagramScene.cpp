@@ -13,6 +13,7 @@
 
 #include "ui/DiagramScene.hpp"
 
+#include "core/FsmGenerator.hpp"
 #include "core/ValueFormatter.hpp"
 #include "core/VcdWaveform.hpp"
 #include "ui/Theme.hpp"
@@ -306,6 +307,7 @@ BlockItem* DiagramScene::addBlockItem(const circus::DiagramBlock& block)
     // Signal-to-signal connection: forward the block's request unchanged.
     connect(item, &BlockItem::openSubdiagramRequested, this, &DiagramScene::openSubdiagramRequested);
     connect(item, &BlockItem::openSourceRequested, this, &DiagramScene::openSourceRequested);
+    connect(item, &BlockItem::editFsmRequested, this, &DiagramScene::editFsmRequested);
     connect(item, &BlockItem::openTestbenchRequested, this, &DiagramScene::openTestbenchRequested);
     // Queued: the item must not be deleted inside its own context menu
     // handler, so the deletion runs after that handler returns.
@@ -468,6 +470,34 @@ BlockItem* DiagramScene::addNewCombBlock(const QPointF& scenePos)
     return item;
 }
 
+BlockItem* DiagramScene::addNewFsmBlock(const QPointF& scenePos)
+{
+    pushUndoSnapshot();
+    circus::DiagramBlock block;
+    block.id = uniqueId("b_fsm_");
+    block.kind = circus::BlockKind::Module;
+    int n = 1;
+    while (uniqueName("u_fsm" + std::to_string(n)) != "u_fsm" + std::to_string(n)) {
+        ++n;
+    }
+    block.moduleName = (n == 1) ? "fsm_ctrl" : ("fsm_ctrl_" + std::to_string(n));
+    block.instanceName = "u_fsm" + std::to_string(n);
+    block.shape = circus::BlockShape::Control;
+    block.description = "Finite State Machine";
+    block.w = 190.0;
+    block.h = 96.0;
+    block.x = scenePos.x() - block.w / 2.0;
+    block.y = scenePos.y() - block.h / 2.0;
+    block.fsm = circus::makeDefaultFsmSpec();
+
+    BlockItem* item = addBlockItem(block);
+    clearSelection();
+    item->setSelected(true);
+    refreshLiveValues();
+    markModified();
+    return item;
+}
+
 WireItem* DiagramScene::connectBlocks(BlockItem* source, BlockItem* target)
 {
     using circus::BlockKind;
@@ -550,6 +580,18 @@ void DiagramScene::updateBlock(const circus::DiagramBlock& block)
         wire->setWire(wire->wire());
     }
     refreshLiveValues();
+    markModified();
+}
+
+void DiagramScene::updateBlockFsmSilent(const QString& blockId, const circus::FsmSpec& fsm)
+{
+    BlockItem* item = findBlockItem(blockId);
+    if (item == nullptr) {
+        return;
+    }
+    circus::DiagramBlock updated = item->block();
+    updated.fsm = fsm;
+    item->setBlock(updated);
     markModified();
 }
 

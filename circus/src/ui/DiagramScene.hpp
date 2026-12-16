@@ -84,6 +84,8 @@ public:
     // combinational logic (`always_comb`) block centered near `scenePos`.
     BlockItem* addNewRegisterBlock(const QPointF& scenePos);
     BlockItem* addNewCombBlock(const QPointF& scenePos);
+    // Adds a standalone FSM module block (`BlockShape::Control` + starter FsmSpec).
+    BlockItem* addNewFsmBlock(const QPointF& scenePos);
     // Connects `source` to `target` with a new signal wire. Swaps the ends
     // when the user clicked them in the wrong order (e.g. output pin first).
     // Returns nullptr and emits statusMessage() if the connection is illegal.
@@ -91,6 +93,9 @@ public:
 
     // Applies an Inspector edit to an existing block or wire (matched by id).
     void updateBlock(const circus::DiagramBlock& block);
+    // Updates only a block's attached FsmSpec in place without pushing onto the
+    // main diagram's undo stack (FsmScene owns its own fine-grained undo stack).
+    void updateBlockFsmSilent(const QString& blockId, const circus::FsmSpec& fsm);
     void updateWire(const circus::DiagramWire& wire);
 
     // Deletes the selected blocks and wires (and wires attached to deleted
@@ -170,6 +175,8 @@ Q_SIGNALS:
     void openSubdiagramRequested(const QString& blockId);
     // A block asked to open its HDL source (double-click or context menu).
     void openSourceRequested(const QString& blockId);
+    // An FSM block asked to open its state transition diagram editor.
+    void editFsmRequested(const QString& blockId);
     // A block asked to open its testbench (context menu).
     void openTestbenchRequested(const QString& blockId);
     // Wire mode turned on or off (also when the user presses Escape).

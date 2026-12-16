@@ -219,6 +219,187 @@ InterfaceDef interfaceDefFromJson(const JsonValue& obj) {
     return iface;
 }
 
+JsonValue fsmPortToJson(const FsmPort& p) {
+    JsonValue obj = JsonValue::makeObject();
+    obj.set("name", p.name);
+    obj.set("dir", portDirToString(p.dir));
+    obj.set("width", std::max(1, p.width));
+    if (!p.enumType.empty()) {
+        obj.set("enumType", p.enumType);
+    }
+    if (!p.defaultValue.empty()) {
+        obj.set("defaultValue", p.defaultValue);
+    }
+    return obj;
+}
+
+FsmPort fsmPortFromJson(const JsonValue& obj, PortDir fallbackDir) {
+    FsmPort p;
+    p.name         = obj.atKey("name").asString();
+    p.dir          = obj.hasKey("dir") ? portDirFromString(obj.atKey("dir").asString()) : fallbackDir;
+    p.width        = std::max(1, static_cast<int>(obj.atKey("width").asInt(1)));
+    p.enumType     = obj.atKey("enumType").asString();
+    p.defaultValue = obj.atKey("defaultValue").asString();
+    return p;
+}
+
+JsonValue fsmOutputAssignToJson(const FsmOutputAssign& a) {
+    JsonValue obj = JsonValue::makeObject();
+    obj.set("signal", a.signal);
+    obj.set("value", a.value);
+    if (!a.condition.empty()) {
+        obj.set("condition", a.condition);
+    }
+    return obj;
+}
+
+FsmOutputAssign fsmOutputAssignFromJson(const JsonValue& obj) {
+    FsmOutputAssign a;
+    a.signal    = obj.atKey("signal").asString();
+    a.value     = obj.atKey("value").asString();
+    a.condition = obj.atKey("condition").asString();
+    return a;
+}
+
+JsonValue fsmSpecToJson(const FsmSpec& fsm) {
+    JsonValue obj = JsonValue::makeObject();
+    obj.set("stateTypeName", fsm.stateTypeName.empty() ? "state_t" : fsm.stateTypeName);
+    obj.set("encoding", fsmEncodingToString(fsm.encoding));
+    obj.set("resetKind", fsmResetKindToString(fsm.resetKind));
+    if (fsm.exposeStatePort) {
+        obj.set("exposeStatePort", true);
+    }
+    obj.set("showOutputsOnStates", fsm.showOutputsOnStates);
+    if (!fsm.resetStateId.empty()) {
+        obj.set("resetStateId", fsm.resetStateId);
+    }
+
+    JsonValue inputsArr = JsonValue::makeArray();
+    for (const auto& p : fsm.inputs) {
+        inputsArr.push(fsmPortToJson(p));
+    }
+    obj.set("inputs", std::move(inputsArr));
+
+    JsonValue outputsArr = JsonValue::makeArray();
+    for (const auto& p : fsm.outputs) {
+        outputsArr.push(fsmPortToJson(p));
+    }
+    obj.set("outputs", std::move(outputsArr));
+
+    JsonValue statesArr = JsonValue::makeArray();
+    for (const auto& st : fsm.states) {
+        JsonValue sObj = JsonValue::makeObject();
+        sObj.set("id", st.id);
+        sObj.set("name", st.name);
+        if (!st.color.empty()) {
+            sObj.set("color", st.color);
+        }
+        sObj.set("x", st.x);
+        sObj.set("y", st.y);
+        sObj.set("radius", st.radius > 10.0 ? st.radius : 52.0);
+        if (!st.outputs.empty()) {
+            JsonValue outArr = JsonValue::makeArray();
+            for (const auto& oa : st.outputs) {
+                outArr.push(fsmOutputAssignToJson(oa));
+            }
+            sObj.set("outputs", std::move(outArr));
+        }
+        statesArr.push(std::move(sObj));
+    }
+    obj.set("states", std::move(statesArr));
+
+    JsonValue transArr = JsonValue::makeArray();
+    for (const auto& tr : fsm.transitions) {
+        JsonValue tObj = JsonValue::makeObject();
+        tObj.set("id", tr.id);
+        tObj.set("fromStateId", tr.fromStateId);
+        tObj.set("toStateId", tr.toStateId);
+        if (!tr.condition.empty()) {
+            tObj.set("condition", tr.condition);
+        }
+        tObj.set("priority", tr.priority);
+        if (tr.ctrlOffsetX != 0.0 || tr.ctrlOffsetY != 0.0) {
+            tObj.set("ctrlOffsetX", tr.ctrlOffsetX);
+            tObj.set("ctrlOffsetY", tr.ctrlOffsetY);
+        }
+        if (!tr.mealyOutputs.empty()) {
+            JsonValue outArr = JsonValue::makeArray();
+            for (const auto& oa : tr.mealyOutputs) {
+                outArr.push(fsmOutputAssignToJson(oa));
+            }
+            tObj.set("mealyOutputs", std::move(outArr));
+        }
+        transArr.push(std::move(tObj));
+    }
+    obj.set("transitions", std::move(transArr));
+
+    return obj;
+}
+
+FsmSpec fsmSpecFromJson(const JsonValue& obj) {
+    FsmSpec fsm;
+    fsm.stateTypeName       = obj.atKey("stateTypeName").asString("state_t");
+    fsm.encoding            = fsmEncodingFromString(obj.atKey("encoding").asString("binary"));
+    fsm.resetKind           = fsmResetKindFromString(obj.atKey("resetKind").asString("async"));
+    fsm.exposeStatePort     = obj.atKey("exposeStatePort").asBool(false);
+    fsm.showOutputsOnStates = obj.atKey("showOutputsOnStates").asBool(true);
+    fsm.resetStateId        = obj.atKey("resetStateId").asString();
+
+    for (const auto& pObj : obj.atKey("inputs").asArray()) {
+        FsmPort p = fsmPortFromJson(pObj, PortDir::Input);
+        p.dir = PortDir::Input;
+        if (!p.name.empty()) {
+            fsm.inputs.push_back(std::move(p));
+        }
+    }
+    for (const auto& pObj : obj.atKey("outputs").asArray()) {
+        FsmPort p = fsmPortFromJson(pObj, PortDir::Output);
+        p.dir = PortDir::Output;
+        if (!p.name.empty()) {
+            fsm.outputs.push_back(std::move(p));
+        }
+    }
+    for (const auto& sObj : obj.atKey("states").asArray()) {
+        FsmState st;
+        st.id     = sObj.atKey("id").asString();
+        st.name   = sObj.atKey("name").asString();
+        st.color  = sObj.atKey("color").asString();
+        st.x      = sObj.atKey("x").asDouble(0.0);
+        st.y      = sObj.atKey("y").asDouble(0.0);
+        st.radius = sObj.atKey("radius").asDouble(52.0);
+        if (st.radius < 20.0) st.radius = 52.0;
+        for (const auto& oaObj : sObj.atKey("outputs").asArray()) {
+            FsmOutputAssign oa = fsmOutputAssignFromJson(oaObj);
+            if (!oa.signal.empty()) {
+                st.outputs.push_back(std::move(oa));
+            }
+        }
+        if (!st.id.empty()) {
+            fsm.states.push_back(std::move(st));
+        }
+    }
+    for (const auto& tObj : obj.atKey("transitions").asArray()) {
+        FsmTransition tr;
+        tr.id          = tObj.atKey("id").asString();
+        tr.fromStateId = tObj.atKey("fromStateId").asString();
+        tr.toStateId   = tObj.atKey("toStateId").asString();
+        tr.condition   = tObj.atKey("condition").asString();
+        tr.priority    = static_cast<int>(tObj.atKey("priority").asInt(0));
+        tr.ctrlOffsetX = tObj.atKey("ctrlOffsetX").asDouble(0.0);
+        tr.ctrlOffsetY = tObj.atKey("ctrlOffsetY").asDouble(0.0);
+        for (const auto& oaObj : tObj.atKey("mealyOutputs").asArray()) {
+            FsmOutputAssign oa = fsmOutputAssignFromJson(oaObj);
+            if (!oa.signal.empty()) {
+                tr.mealyOutputs.push_back(std::move(oa));
+            }
+        }
+        if (!tr.id.empty()) {
+            fsm.transitions.push_back(std::move(tr));
+        }
+    }
+    return fsm;
+}
+
 JsonValue blockToJson(const DiagramBlock& b) {
     JsonValue obj = JsonValue::makeObject();
     obj.set("id", b.id);
@@ -250,6 +431,9 @@ JsonValue blockToJson(const DiagramBlock& b) {
     if (b.source.isValid()) {
         obj.set("source", sourceLocationToJson(b.source));
     }
+    if (b.fsm.has_value()) {
+        obj.set("fsm", fsmSpecToJson(*b.fsm));
+    }
     return obj;
 }
 
@@ -273,6 +457,9 @@ DiagramBlock blockFromJson(const JsonValue& obj) {
     if (b.h <= 0.0) b.h = 90.0;
     if (obj.hasKey("source")) {
         b.source = sourceLocationFromJson(obj.atKey("source"));
+    }
+    if (obj.hasKey("fsm") && obj.atKey("fsm").isObject()) {
+        b.fsm = fsmSpecFromJson(obj.atKey("fsm"));
     }
     return b;
 }

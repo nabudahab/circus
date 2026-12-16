@@ -409,7 +409,11 @@ void BlockItem::updateToolTip()
         lines << QStringLiteral("%1 %2").arg(QString::fromStdString(block_.moduleName),
                                              QString::fromStdString(block_.instanceName));
     }
-    if (isSubmodule()) {
+    if (block_.fsm.has_value()) {
+        lines << tr("FSM (%1 states, %2 transitions) — double-click to edit state diagram")
+                     .arg(block_.fsm->states.size())
+                     .arg(block_.fsm->transitions.size());
+    } else if (isSubmodule()) {
         if (!block_.childDiagram.empty()) {
             lines << tr("Subdiagram: %1").arg(QString::fromStdString(block_.childDiagram));
         }
@@ -419,10 +423,10 @@ void BlockItem::updateToolTip()
     if (block_.source.isValid()) {
         lines << tr("HDL: %1:%2").arg(QString::fromStdString(block_.source.file))
                      .arg(block_.source.line);
-        if (!isSubmodule()) {
+        if (!isSubmodule() && !block_.fsm.has_value()) {
             lines << tr("Double-click to open in your IDE");
         }
-    } else if (!isPin()) {
+    } else if (!isPin() && !block_.fsm.has_value()) {
         lines << tr("No HDL linked yet (Generate RTL or Import from RTL)");
     }
     if (!liveSource_.isEmpty()) {
@@ -562,9 +566,15 @@ void BlockItem::paintModule(QPainter* painter)
         Qt::ElideRight, titleRect.width());
     painter->drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft, title);
 
-    // 6. Header badges: nested-subdiagram icon and/or "</>" HDL badge.
+    // 6. Header badges: FSM badge, nested-subdiagram icon, and/or "</>" HDL badge.
     double rightCursor = body.right() - 8.0;
-    if (hasSubdiagram_) {
+    if (block_.fsm.has_value()) {
+        painter->setFont(monospaceFont(7.5));
+        painter->setPen(colors::accent());
+        const QRectF badgeRect(rightCursor - 30.0, body.top(), 30.0, kHeaderHeight);
+        painter->drawText(badgeRect, Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("FSM"));
+        rightCursor -= 34.0;
+    } else if (hasSubdiagram_) {
         // Two overlapping rounded mini-cards signifying a drillable subdiagram.
         const double cy = body.top() + kHeaderHeight * 0.5;
         const QRectF backCard(rightCursor - 10.0, cy - 6.0, 9.0, 7.0);
@@ -576,7 +586,7 @@ void BlockItem::paintModule(QPainter* painter)
         painter->drawRoundedRect(frontCard, 1.5, 1.5);
         rightCursor -= 18.0;
     }
-    if (block_.source.isValid()) {
+    if (block_.source.isValid() && !block_.fsm.has_value()) {
         painter->setFont(monospaceFont(7.5));
         painter->setPen(colors::accent());
         const QRectF badgeRect(rightCursor - 26.0, body.top(), 26.0, kHeaderHeight);
@@ -806,10 +816,12 @@ void BlockItem::hoverLeaveEvent(QGraphicsSceneHoverEvent* event)
 
 void BlockItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event)
 {
-    // Submodule blocks drill into (or offer to generate) their nested diagram;
-    // inline process blocks (`always_comb`/`always_ff`) and pins jump straight
-    // to their HDL source in the chosen IDE.
-    if (isSubmodule()) {
+    // FSM blocks open their state diagram editor; regular submodule blocks drill
+    // into (or offer to generate) their nested diagram; inline process blocks
+    // (`always_comb`/`always_ff`) and pins jump straight to their HDL source.
+    if (!isPin() && block_.fsm.has_value()) {
+        Q_EMIT editFsmRequested(id());
+    } else if (isSubmodule()) {
         Q_EMIT openSubdiagramRequested(id());
     } else {
         Q_EMIT openSourceRequested(id());
@@ -830,9 +842,17 @@ void BlockItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
 
     QMenu menu;
     QAction* subdiagramAction = nullptr;
+    QAction* editFsmAction = nullptr;
+    if (!isPin()) {
+        editFsmAction = menu.addAction(block_.fsm.has_value()
+                                           ? tr("Edit FSM State Diagram...")
+                                           : tr("Convert to FSM..."));
+    }
     if (isSubmodule()) {
         subdiagramAction = menu.addAction(
             hasSubdiagram_ ? tr("Open Subdiagram") : tr("Open / Generate Subdiagram..."));
+    }
+    if (editFsmAction != nullptr || subdiagramAction != nullptr) {
         menu.addSeparator();
     }
     QAction* openAction = menu.addAction(tr("Open HDL in IDE"));
@@ -844,7 +864,9 @@ void BlockItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
 
     // exec() shows the menu at the mouse and blocks until the user picks.
     QAction* chosen = menu.exec(event->screenPos());
-    if (chosen != nullptr && chosen == subdiagramAction) {
+    if (chosen != nullptr && chosen == editFsmAction) {
+        Q_EMIT editFsmRequested(id());
+    } else if (chosen != nullptr && chosen == subdiagramAction) {
         Q_EMIT openSubdiagramRequested(id());
     } else if (chosen == openAction) {
         Q_EMIT openSourceRequested(id());

@@ -3,6 +3,7 @@
 // =============================================================================
 
 #include "core/RtlGenerator.hpp"
+#include "core/FsmGenerator.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -176,6 +177,36 @@ std::map<std::string, std::vector<InferredPort>> inferAllSubmodulePorts(const Di
             rst.width   = 1;
             rst.isReset = true;
             portMap[rst.name] = std::move(rst);
+        }
+        if (blk.fsm.has_value()) {
+            const FsmSpec& fsm = *blk.fsm;
+            for (const auto& fp : fsm.inputs) {
+                const std::string name = sanitizeIdent(fp.name, "");
+                if (name.empty() || portMap.find(name) != portMap.end()) continue;
+                InferredPort ip;
+                ip.name     = name;
+                ip.dir      = PortDir::Input;
+                ip.width    = std::max(1, fp.width);
+                ip.enumType = fp.enumType;
+                portMap[ip.name] = std::move(ip);
+            }
+            for (const auto& fp : fsm.outputs) {
+                const std::string name = sanitizeIdent(fp.name, "");
+                if (name.empty() || portMap.find(name) != portMap.end()) continue;
+                InferredPort op;
+                op.name     = name;
+                op.dir      = PortDir::Output;
+                op.width    = std::max(1, fp.width);
+                op.enumType = fp.enumType;
+                portMap[op.name] = std::move(op);
+            }
+            if (fsm.exposeStatePort && portMap.find("state_o") == portMap.end()) {
+                InferredPort sp;
+                sp.name  = "state_o";
+                sp.dir   = PortDir::Output;
+                sp.width = fsmStateBitWidth(fsm);
+                portMap[sp.name] = std::move(sp);
+            }
         }
     }
 
@@ -969,16 +1000,41 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
         }
     }
 
-    // 3. Unique submodule skeletons (`<moduleName>.sv`)
+    // 3. Unique submodule files (`<moduleName>.sv`) — full FSM RTL when a block
+    //    carries an FsmSpec, otherwise a clean module skeleton.
     const auto submodulePorts = inferAllSubmodulePorts(diagram);
     for (const auto& [modName, ports] : submodulePorts) {
         // Avoid colliding with the top module filename if a block reused topModule.
         if (modName == diagram.topModule) {
             continue;
         }
+        const DiagramBlock* fsmBlock = nullptr;
+        for (const auto& blk : diagram.blocks) {
+            if (blk.kind == BlockKind::Module && blk.moduleName == modName && blk.fsm.has_value()) {
+                fsmBlock = &blk;
+                break;
+            }
+        }
+        std::string content;
+        if (fsmBlock != nullptr) {
+            std::vector<FsmPort> extraPorts;
+            for (const auto& p : ports) {
+                if (p.isClock || p.isReset || p.isInterface) continue;
+                if (fsmBlock->fsm->exposeStatePort && p.name == "state_o") continue;
+                FsmPort fp;
+                fp.name     = p.name;
+                fp.dir      = (p.dir == PortDir::Output) ? PortDir::Output : PortDir::Input;
+                fp.width    = p.width;
+                fp.enumType = p.enumType;
+                extraPorts.push_back(std::move(fp));
+            }
+            content = generateFsmModuleSv(diagram, *fsmBlock, &extraPorts);
+        } else {
+            content = buildSubmoduleSv(diagram, modName, ports);
+        }
         fs::path modPath;
         if (!buildSafeOutputPath(outDir, modName, ".sv", modPath, result.error) ||
-            !writeGeneratedFile(modPath, buildSubmoduleSv(diagram, modName, ports), options, result)) {
+            !writeGeneratedFile(modPath, content, options, result)) {
             return result;
         }
     }

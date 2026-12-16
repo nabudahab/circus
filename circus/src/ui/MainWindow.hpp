@@ -59,6 +59,7 @@ class QListWidgetItem;
 class QMenu;
 class QPlainTextEdit;
 class QPushButton;
+class QTabWidget;
 class QThread;
 class QToolButton;
 
@@ -66,6 +67,7 @@ namespace circus::ui {
 
 class DiagramScene;
 class DiagramView;
+class FsmEditorWidget;
 class InspectorPanel;
 class SimToolbar;
 
@@ -87,6 +89,8 @@ public:
     void goToCycle(int cycleIndex);
     // Selects a block or wire by its ID (e.g. `w_alu_op` or `b_alu`).
     void selectElement(const QString& id);
+    // Opens (or focuses) the FSM State Diagram editor tab for `blockId`.
+    FsmEditorWidget* openFsmEditor(const QString& blockId);
 
     // ---- Nested module drill-down ----
     // Opens the subdiagram for submodule `blockId`. When no existing file is
@@ -180,6 +184,14 @@ private:
     void addBlockAtViewCenter(circus::BlockKind kind);
     void addRegisterAtViewCenter();
     void addCombAtViewCenter();
+    void addFsmAtViewCenter();
+    void closeAllFsmTabs();
+    void syncOpenFsmTabsWithScene();
+    FsmEditorWidget* activeFsmEditor() const;
+    void onFsmSpecEdited(const QString& blockId, const circus::FsmSpec& newSpec);
+    void onFsmSyncPortsRequested(const QString& blockId);
+    void onFsmWriteSvRequested(const QString& blockId);
+    void updateOpenFsmTabsLiveValues(int cycleIndex, uint64_t timestamp);
     void onWireModeChanged(bool enabled);
 
     // ---- RTL and verification ----
@@ -235,6 +247,7 @@ private:
     void setBusy(bool busy, const QString& text = QString());
 
     // ---- Widgets (all owned through Qt parent-child relationships) ----
+    QTabWidget*     centralTabs_ = nullptr;
     DiagramScene*   scene_ = nullptr;
     DiagramView*    view_ = nullptr;
     QFrame*         breadcrumbBar_ = nullptr;
@@ -267,6 +280,7 @@ private:
     QAction* addModuleAction_ = nullptr;
     QAction* addRegisterAction_ = nullptr;
     QAction* addCombAction_ = nullptr;
+    QAction* addFsmAction_ = nullptr;
     QAction* addInputAction_ = nullptr;
     QAction* addOutputAction_ = nullptr;
     QAction* wireModeAction_ = nullptr;
@@ -305,6 +319,7 @@ private:
     std::vector<circus::IdeInfo>    ides_;
     circus::VcdWaveform          waveform_;     // The scene keeps a pointer to it
     bool                         waveformLoaded_ = false;
+    std::vector<uint64_t>        cycleTimes_;   // Cached for prev-cycle FSM transition highlights
     QString                      vcdPath_;
     QThread*                     worker_ = nullptr; // Running background task
     std::atomic<bool>            cancelRequested_{false};

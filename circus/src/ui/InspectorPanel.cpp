@@ -37,6 +37,7 @@
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -634,8 +635,12 @@ QWidget* InspectorPanel::buildModulePage()
     subLayout->addLayout(subBtnRow);
     layout->addWidget(subdiagramGroup_);
 
-    auto* hdlGroup = new QGroupBox(tr("HDL Source"));
+    auto* hdlGroup = new QGroupBox(tr("HDL & FSM"));
     auto* hdlLayout = new QVBoxLayout(hdlGroup);
+    editFsmButton_ = new QPushButton(tr("Edit FSM State Diagram..."));
+    editFsmButton_->setObjectName(QStringLiteral("editFsmButton"));
+    editFsmButton_->setMinimumHeight(32);
+    hdlLayout->addWidget(editFsmButton_);
     moduleSourceLabel_ = makeHint(QString());
     moduleSourceLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     hdlLayout->addWidget(moduleSourceLabel_);
@@ -688,6 +693,11 @@ QWidget* InspectorPanel::buildModulePage()
     connect(clearSubdiagramButton_, &QPushButton::clicked, this, [this]() {
         if (!currentId_.isEmpty()) {
             Q_EMIT clearSubdiagramRequested(currentId_);
+        }
+    });
+    connect(editFsmButton_, &QPushButton::clicked, this, [this]() {
+        if (!currentId_.isEmpty()) {
+            Q_EMIT editFsmRequested(currentId_);
         }
     });
     connect(openHdlButton_, &QPushButton::clicked, this, [this]() {
@@ -975,7 +985,19 @@ void InspectorPanel::showModule(const BlockItem* item)
     currentId_ = item->id();
     showPage(modulePage_);
 
-    moduleTitle_->setText(tr("Module  %1").arg(toQ(block.instanceName)));
+    moduleTitle_->setText(block.fsm.has_value()
+                              ? tr("FSM  %1").arg(toQ(block.instanceName))
+                              : tr("Module  %1").arg(toQ(block.instanceName)));
+    if (block.fsm.has_value()) {
+        editFsmButton_->setText(tr("Edit FSM State Diagram (%1 states)...")
+                                    .arg(block.fsm->states.size()));
+        editFsmButton_->setProperty("accent", true);
+    } else {
+        editFsmButton_->setText(tr("Convert to FSM..."));
+        editFsmButton_->setProperty("accent", false);
+    }
+    editFsmButton_->style()->unpolish(editFsmButton_);
+    editFsmButton_->style()->polish(editFsmButton_);
     moduleNameEdit_->setText(toQ(block.moduleName));
     instanceEdit_->setText(toQ(block.instanceName));
     moduleShapeCombo_->setCurrentIndex(
@@ -1184,7 +1206,19 @@ void InspectorPanel::applyModuleEdits()
     block.description = description;
     block.shape = shape;
     scene_->updateBlock(block);
-    moduleTitle_->setText(tr("Module  %1").arg(toQ(block.instanceName)));
+    moduleTitle_->setText(block.fsm.has_value()
+                              ? tr("FSM  %1").arg(toQ(block.instanceName))
+                              : tr("Module  %1").arg(toQ(block.instanceName)));
+    if (block.fsm.has_value()) {
+        editFsmButton_->setText(tr("Edit FSM State Diagram (%1 states)...")
+                                    .arg(block.fsm->states.size()));
+        editFsmButton_->setProperty("accent", true);
+    } else {
+        editFsmButton_->setText(tr("Convert to FSM..."));
+        editFsmButton_->setProperty("accent", false);
+    }
+    editFsmButton_->style()->unpolish(editFsmButton_);
+    editFsmButton_->style()->polish(editFsmButton_);
 }
 
 void InspectorPanel::applyPinEdits()

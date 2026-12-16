@@ -29,6 +29,8 @@
 #include "ui/DiagramItems.hpp"
 #include "ui/DiagramScene.hpp"
 #include "ui/DiagramView.hpp"
+#include "ui/FsmEditorWidget.hpp"
+#include "ui/FsmScene.hpp"
 #include "ui/MainWindow.hpp"
 #include "ui/SvgShapeLoader.hpp"
 #include "ui/Theme.hpp"
@@ -46,6 +48,8 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
+#include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QThread>
@@ -1159,6 +1163,89 @@ void testNestedModuleDrillDown()
     pass("Nested module drill-down, breadcrumbs, scoped VCD replay, blank seeding, and RTL generation");
 }
 
+// -----------------------------------------------------------------------------
+// Test 11: FSM Generator UI workflow (tab, state/transition edit, matrix, SV, VCD)
+// -----------------------------------------------------------------------------
+void testFsmEditorWorkflow()
+{
+    circus::ui::MainWindow window;
+    auto* addFsmAct = window.findChild<QAction*>(QStringLiteral("addFsmAction"));
+    auto* centralTabs = window.findChild<QTabWidget*>(QStringLiteral("centralTabs"));
+    auto* mainScene = window.findChild<DiagramScene*>();
+    check(addFsmAct != nullptr && centralTabs != nullptr && mainScene != nullptr,
+          "MainWindow missing FSM action, centralTabs, or main DiagramScene");
+
+    // 1. Add an FSM block to the main canvas.
+    addFsmAct->trigger();
+    check(mainScene->blockItems().size() == 1, "Add FSM should add 1 block to the canvas");
+    circus::ui::BlockItem* fsmBlk = mainScene->blockItems().first();
+    check(fsmBlk->block().fsm.has_value(), "new FSM block should carry a default FsmSpec");
+
+    // 2. Open the FSM editor tab.
+    auto* editor = window.openFsmEditor(fsmBlk->id());
+    check(editor != nullptr, "openFsmEditor should return an FsmEditorWidget");
+    check(centralTabs->count() == 2 && centralTabs->currentWidget() == editor,
+          "opening FSM editor should add and focus tab #1");
+
+    auto* fsmScene = editor->fsmScene();
+    check(fsmScene != nullptr && fsmScene->stateItems().size() == 2,
+          "starter FSM should have 2 states (IDLE, ACTIVE)");
+
+    // 3. Add a 3rd state + transition + self-loop, check live SV preview updates.
+    auto* stNew = fsmScene->addNewState(QPointF(260.0, 120.0));
+    check(stNew != nullptr && fsmScene->stateItems().size() == 3,
+          "addNewState should increase state count to 3");
+    auto* trNew = fsmScene->addTransition(fsmScene->stateItems()[1], stNew);
+    auto* trSelf = fsmScene->addTransition(stNew, stNew);
+    check(trNew != nullptr && trSelf != nullptr, "should create transition and self-loop");
+
+    const QString sv1 = editor->generatedSystemVerilog();
+    check(sv1.contains(QStringLiteral("always_ff")) &&
+          sv1.contains(QStringLiteral("always_comb")) &&
+          sv1.contains(QString::fromStdString(stNew->state().name)),
+          "live SV preview should reflect newly added state immediately");
+
+    // 4. Edit the Outputs Matrix cell and verify live SV & parent DiagramBlock stay synced.
+    auto* matrix = editor->findChild<QTableWidget*>(QStringLiteral("fsmOutputsMatrix"));
+    check(matrix != nullptr && matrix->columnCount() >= 1 && matrix->rowCount() >= 4,
+          "Outputs Matrix should have Default + 3 state rows");
+    matrix->item(3, 0)->setText(QStringLiteral("1'b1")); // Set busy=1'b1 in new state
+    check(fsmBlk->block().fsm.has_value() && fsmBlk->block().fsm->states.size() == 3,
+          "parent DiagramBlock should receive live FsmSpec edits");
+
+    // 5. Verify 3-Block HDL diagram and undo/redo + live VCD active-state highlight.
+    check(editor->threeBlockScene()->findBlockItem(QStringLiteral("b_next_state")) != nullptr &&
+          editor->threeBlockScene()->findBlockItem(QStringLiteral("b_state_reg")) != nullptr &&
+          editor->threeBlockScene()->findBlockItem(QStringLiteral("b_output_logic")) != nullptr,
+          "3-Block HDL scene should contain next_state_logic, state_reg, and output_logic");
+
+    fsmScene->setSimulationState(QStringLiteral("ACTIVE"), QStringLiteral("IDLE"));
+    auto* activeItem = fsmScene->findStateItem(QStringLiteral("st_active"));
+    check(activeItem != nullptr && activeItem->isSimActive(),
+          "setSimulationState should highlight the active state circle");
+
+    check(fsmScene->undo(), "FsmScene undo should succeed");
+    check(fsmScene->redo(), "FsmScene redo should succeed");
+
+    // 6. MainWindow Ctrl+Z routes to the active FSM tab without polluting main undo,
+    //    and deleting the FSM block on the main canvas closes its orphaned tab.
+    auto* mainUndoAct = window.findChild<QAction*>(QStringLiteral("undoAction"));
+    check(mainUndoAct != nullptr && mainUndoAct->isEnabled(),
+          "MainWindow undoAction should reflect active FSM tab's undo state");
+    const int statesBeforeUndo = fsmScene->stateItems().size();
+    mainUndoAct->trigger();
+    check(fsmScene->stateItems().size() == statesBeforeUndo,
+          "undoing matrix edit via MainWindow undoAction should stay on FSM tab");
+
+    centralTabs->setCurrentIndex(0);
+    mainScene->selectElement(fsmBlk->id());
+    mainScene->deleteSelection();
+    check(centralTabs->count() == 1,
+          "deleting an FSM block on the main canvas should close its orphaned FSM tab");
+
+    pass("FSM Editor UI: Add FSM, drill-down tab, states/transitions/self-loops, Outputs Matrix, 3-Block HDL, live SV, VCD highlight");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -1201,6 +1288,7 @@ int main(int argc, char* argv[])
     testSvgShapeLoader();
     testGroupingTunnelsAndPinning();
     testNestedModuleDrillDown();
+    testFsmEditorWorkflow();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;

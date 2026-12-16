@@ -144,22 +144,148 @@ inline BlockShape blockShapeFromString(const std::string& s) {
     return BlockShape::Rectangle;
 }
 
+// =============================================================================
+// Finite State Machine (FSM) model attached to a Module block
+// =============================================================================
+
+enum class FsmEncoding {
+    Binary, // Compact binary encoding (ceil(log2(N)) bits)
+    OneHot, // One-hot encoding (N bits, 1 << i)
+    Gray    // Gray code encoding (ceil(log2(N)) bits, i ^ (i >> 1))
+};
+
+inline std::string fsmEncodingToString(FsmEncoding enc) {
+    switch (enc) {
+        case FsmEncoding::Binary: return "binary";
+        case FsmEncoding::OneHot: return "one_hot";
+        case FsmEncoding::Gray:   return "gray";
+    }
+    return "binary";
+}
+
+inline FsmEncoding fsmEncodingFromString(const std::string& s) {
+    if (s == "one_hot" || s == "onehot") return FsmEncoding::OneHot;
+    if (s == "gray")                     return FsmEncoding::Gray;
+    return FsmEncoding::Binary;
+}
+
+enum class FsmResetKind {
+    Async, // always_ff @(posedge clk, negedge rst_n) / (posedge clk, posedge rst)
+    Sync   // always_ff @(posedge clk)
+};
+
+inline std::string fsmResetKindToString(FsmResetKind kind) {
+    switch (kind) {
+        case FsmResetKind::Async: return "async";
+        case FsmResetKind::Sync:  return "sync";
+    }
+    return "async";
+}
+
+inline FsmResetKind fsmResetKindFromString(const std::string& s) {
+    if (s == "sync") return FsmResetKind::Sync;
+    return FsmResetKind::Async;
+}
+
+// An input or output port declared on an FSM module.
+struct FsmPort {
+    std::string name;         // Signal/port identifier (e.g. "dr", "dwait")
+    PortDir     dir = PortDir::Input;
+    int         width = 1;    // Bit width (>= 1)
+    std::string enumType;     // Optional enum type name
+    std::string defaultValue; // For outputs: default expression at top of output logic (empty -> '0)
+};
+
+// One output assignment inside a state or on a transition.
+// Empty `condition` = Moore assignment; non-empty `condition` = Mealy `if (<condition>)`.
+struct FsmOutputAssign {
+    std::string signal;    // Output signal or indexed/member LHS (e.g. "dwait", "dwait[owner]")
+    std::string value;     // SystemVerilog RHS expression (e.g. "1'b1", "4'd3")
+    std::string condition; // Optional guard expression for conditional (Mealy) outputs
+};
+
+// One state circle in an FSM state transition diagram.
+struct FsmState {
+    std::string                  id;            // Stable unique ID (e.g. "st_idle")
+    std::string                  name;          // SystemVerilog enumerator name (e.g. "IDLE")
+    std::string                  color;         // Optional hex color tint (empty = theme default)
+    double                       x = 0.0;       // Canvas center X
+    double                       y = 0.0;       // Canvas center Y
+    double                       radius = 52.0; // Circle radius in scene coordinates
+    std::vector<FsmOutputAssign> outputs;       // Moore & conditional Mealy outputs
+};
+
+// One directed transition edge between states (fromStateId may equal toStateId).
+struct FsmTransition {
+    std::string                  id;            // Stable unique ID (e.g. "tr_1")
+    std::string                  fromStateId;   // Source state ID
+    std::string                  toStateId;     // Target state ID
+    std::string                  condition;     // SV boolean expression (empty = unconditional)
+    int                          priority = 0;  // Lower number evaluated first in if / else if
+    double                       ctrlOffsetX = 0.0; // Manual curve control offset from midpoint
+    double                       ctrlOffsetY = 0.0;
+    std::vector<FsmOutputAssign> mealyOutputs;  // Optional Mealy outputs asserted on this transition
+};
+
+// Complete specification for a standalone FSM module attached to a DiagramBlock.
+struct FsmSpec {
+    std::string                stateTypeName = "state_t";
+    FsmEncoding                encoding = FsmEncoding::Binary;
+    FsmResetKind               resetKind = FsmResetKind::Async;
+    bool                       exposeStatePort = false;    // Optional `output logic [...] state_o`
+    bool                       showOutputsOnStates = true; // Visual toggle (equations inside circles)
+    std::string                resetStateId;               // ID of reset state (falls back to first)
+    std::vector<FsmPort>       inputs;
+    std::vector<FsmPort>       outputs;
+    std::vector<FsmState>      states;
+    std::vector<FsmTransition> transitions;
+
+    const FsmState* findState(const std::string& id) const {
+        for (const auto& s : states) {
+            if (s.id == id) return &s;
+        }
+        return nullptr;
+    }
+
+    FsmState* findState(const std::string& id) {
+        for (auto& s : states) {
+            if (s.id == id) return &s;
+        }
+        return nullptr;
+    }
+
+    const FsmTransition* findTransition(const std::string& id) const {
+        for (const auto& t : transitions) {
+            if (t.id == id) return &t;
+        }
+        return nullptr;
+    }
+
+    FsmTransition* findTransition(const std::string& id) {
+        for (auto& t : transitions) {
+            if (t.id == id) return &t;
+        }
+        return nullptr;
+    }
+};
+
 struct DiagramBlock {
-    std::string    id;           // Stable unique ID (e.g. "b_alu")
-    BlockKind      kind = BlockKind::Module;
-    std::string    moduleName;   // Module type name (for Module), e.g. "alu"
-    std::string    instanceName; // Instance name (for Module), e.g. "u_alu", or pin name
-    int            width = 1;    // Bit width (for InputPin / OutputPin)
-    std::string    enumType;     // Optional enum type name (for pins)
-    std::string    description;  // Optional human note shown under the title
-    double         x = 0.0;      // Canvas X coordinate
-    double         y = 0.0;      // Canvas Y coordinate
-    double         w = 180.0;    // Canvas width
-    double         h = 90.0;     // Canvas height
-    SourceLocation source;       // Linked HDL file:line (filled by slang/generator)
-    BlockShape     shape = BlockShape::Rectangle; // Visual silhouette (modules)
-    std::string    customSvgPath; // Path to .svg when shape == CustomSvg
-    std::string    childDiagram;  // Optional path to a nested subdiagram (.circus.json)
+    std::string            id;           // Stable unique ID (e.g. "b_alu")
+    BlockKind              kind = BlockKind::Module;
+    std::string            moduleName;   // Module type name (for Module), e.g. "alu"
+    std::string            instanceName; // Instance name (for Module), e.g. "u_alu", or pin name
+    int                    width = 1;    // Bit width (for InputPin / OutputPin)
+    std::string            enumType;     // Optional enum type name (for pins)
+    std::string            description;  // Optional human note shown under the title
+    double                 x = 0.0;      // Canvas X coordinate
+    double                 y = 0.0;      // Canvas Y coordinate
+    double                 w = 180.0;    // Canvas width
+    double                 h = 90.0;     // Canvas height
+    SourceLocation         source;       // Linked HDL file:line (filled by slang/generator)
+    BlockShape             shape = BlockShape::Rectangle; // Visual silhouette (modules)
+    std::string            customSvgPath; // Path to .svg when shape == CustomSvg
+    std::string            childDiagram;  // Optional path to a nested subdiagram (.circus.json)
+    std::optional<FsmSpec> fsm;           // Present when this module is an FSM generator block
 };
 
 // Returns true for inline procedural blocks (`always_comb` / `always_ff`)
