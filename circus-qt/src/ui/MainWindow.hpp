@@ -122,6 +122,11 @@ private:
     int linkBlocksToRtl();
     std::vector<std::string> rtlFilesAsStd() const;
 
+    // ---- Edit ----
+    void undoEdit();
+    void redoEdit();
+    void updateUndoRedoActions();
+
     // ---- Canvas ----
     QPointF nextBlockCenter() const;
     void addBlockAtViewCenter(circus::BlockKind kind);
@@ -199,6 +204,8 @@ private:
     QAction* saveAsAction_ = nullptr;
     QAction* rtlSourcesAction_ = nullptr;
     QAction* quitAction_ = nullptr;
+    QAction* undoAction_ = nullptr;
+    QAction* redoAction_ = nullptr;
     QAction* deleteAction_ = nullptr;
     QAction* selectAllAction_ = nullptr;
     QAction* addModuleAction_ = nullptr;

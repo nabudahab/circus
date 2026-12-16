@@ -1026,7 +1026,9 @@ void InspectorPanel::showWire(const WireItem* item)
         wireGroupList_->clear();
     }
     wirePinCheck_->setChecked(wire.pinned);
-    wirePinCheck_->setEnabled(siblings.size() > 1 || wire.pinned);
+    const bool touchesPin = (item->sourceBlock() != nullptr && item->sourceBlock()->isPin()) ||
+                            (item->targetBlock() != nullptr && item->targetBlock()->isPin());
+    wirePinCheck_->setEnabled(!touchesPin || siblings.size() > 1 || wire.pinned);
 
     signalEdit_->setText(toQ(wire.signalName));
     sourcePortEdit_->setText(toQ(wire.sourcePort));

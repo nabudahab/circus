@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -460,7 +461,22 @@ bool loadDiagramFromFile(const std::string& filePath,
 }
 
 // -----------------------------------------------------------------------------
-// Layered left-to-right auto-layout
+// Sugiyama-style layered left-to-right auto-layout (hardware-aware)
+// -----------------------------------------------------------------------------
+// Turns any RTL-imported or hand-built diagram into a clean, compact schematic:
+//   Phase 1: Size each block from its *grouped* unique neighbor connections
+//            (matching Circus's default 1-wire-per-block-pair bundling so
+//            high-fanout control units don't turn into giant skyscrapers).
+//   Phase 2: Hardware-aware cycle breaking — detect feedback loops and reverse
+//            back-edges preferentially at FlipFlop (`always_ff`) registers and
+//            RegFile writeback loops so forward dataflow stays left-to-right.
+//   Phase 3: Balanced longest-path layering (ASAP + ALAP slack compaction) so
+//            the graph uses compact columns instead of 14 nearly-empty ones.
+//   Phase 4: Multi-pass forward/backward Sugiyama barycenter sweeps + adjacent
+//            pair swaps to minimize wire crossings between columns.
+//   Phase 5: Vertical Y-relaxation — gently pulls each block toward the average
+//            Y-center of its connected neighbors while strictly preserving
+//            non-overlapping vertical gaps.
 // -----------------------------------------------------------------------------
 
 void autoLayoutDiagram(Diagram& diagram) {
@@ -476,23 +492,34 @@ void autoLayoutDiagram(Diagram& diagram) {
         idToIndex[diagram.blocks[i].id] = i;
     }
 
-    // Count incoming/outgoing wires per block so tall modules automatically get
-    // enough vertical height to avoid cramped port labels.
-    std::vector<int> incomingCount(blockCount, 0);
-    std::vector<int> outgoingCount(blockCount, 0);
+    // Phase 1: Count *grouped* incoming/outgoing connections per block.
+    // Unpinned wires between the same (src -> dst) collapse to 1 visual wire;
+    // pinned wires each count as their own visible port.
+    std::vector<std::set<size_t>> uniqueInNeighbors(blockCount);
+    std::vector<std::set<size_t>> uniqueOutNeighbors(blockCount);
+    std::vector<int> pinnedIn(blockCount, 0);
+    std::vector<int> pinnedOut(blockCount, 0);
+    std::map<std::pair<size_t, size_t>, int> edgeWeight;
+
     for (const auto& w : diagram.wires) {
         auto srcIt = idToIndex.find(w.sourceBlockId);
         auto dstIt = idToIndex.find(w.targetBlockId);
-        if (srcIt != idToIndex.end()) {
-            ++outgoingCount[srcIt->second];
-        }
-        if (dstIt != idToIndex.end()) {
-            ++incomingCount[dstIt->second];
+        if (srcIt == idToIndex.end() || dstIt == idToIndex.end()) continue;
+        const size_t u = srcIt->second;
+        const size_t v = dstIt->second;
+        if (u == v) continue;
+        edgeWeight[{u, v}] += 1;
+        if (w.pinned) {
+            ++pinnedOut[u];
+            ++pinnedIn[v];
+        } else {
+            uniqueOutNeighbors[u].insert(v);
+            uniqueInNeighbors[v].insert(u);
         }
     }
 
-    // Partition blocks into InputPins, Modules, and OutputPins while sizing each
-    // block cleanly for readability.
+    // Partition blocks into InputPins, Modules, and OutputPins with compact,
+    // readable dimensions sized to their grouped port counts.
     std::vector<size_t> inputPins;
     std::vector<size_t> modules;
     std::vector<size_t> outputPins;
@@ -502,20 +529,24 @@ void autoLayoutDiagram(Diagram& diagram) {
         auto& b = diagram.blocks[i];
         switch (b.kind) {
             case BlockKind::InputPin:
-                b.w = std::max(140.0, 24.0 + static_cast<double>(b.instanceName.size()) * 9.0);
+                b.w = std::max(140.0, 24.0 + static_cast<double>(b.instanceName.size()) * 8.5);
                 b.h = 44.0;
                 inputPins.push_back(i);
                 break;
             case BlockKind::OutputPin:
-                b.w = std::max(140.0, 24.0 + static_cast<double>(b.instanceName.size()) * 9.0);
+                b.w = std::max(140.0, 24.0 + static_cast<double>(b.instanceName.size()) * 8.5);
                 b.h = 44.0;
                 outputPins.push_back(i);
                 break;
             case BlockKind::Module: {
-                const int maxSidePorts = std::max(incomingCount[i], outgoingCount[i]);
+                const int inPorts  = static_cast<int>(uniqueInNeighbors[i].size()) + pinnedIn[i];
+                const int outPorts = static_cast<int>(uniqueOutNeighbors[i].size()) + pinnedOut[i];
+                const int maxSidePorts = std::max({inPorts, outPorts, 1});
                 const size_t titleChars = std::max(b.moduleName.size(), b.instanceName.size());
-                b.w = std::max(190.0, 48.0 + static_cast<double>(titleChars) * 9.0);
-                b.h = std::max(90.0, 52.0 + static_cast<double>(maxSidePorts) * 24.0);
+                b.w = std::clamp(48.0 + static_cast<double>(titleChars) * 8.5, 185.0, 260.0);
+                // Match DiagramItems's compact 22px port row height + header.
+                const double extraDesc = b.description.empty() ? 0.0 : 16.0;
+                b.h = std::max(90.0, 62.0 + extraDesc + static_cast<double>(maxSidePorts) * 22.0);
                 moduleLocalIndex[i] = static_cast<int>(modules.size());
                 modules.push_back(i);
                 break;
@@ -523,94 +554,167 @@ void autoLayoutDiagram(Diagram& diagram) {
         }
     }
 
-    // Build a deduplicated directed graph between Module blocks so topological
-    // layering reflects dataflow from left to right.
+    // Phase 2: Build the module-to-module directed graph and break feedback
+    // cycles in a hardware-aware way (preferring to break edges that feed back
+    // into FlipFlop registers or RegFile writeback ports).
     const size_t modCount = modules.size();
-    std::vector<std::set<size_t>> adj(modCount);
-    std::vector<int> inDegree(modCount, 0);
-
-    for (const auto& w : diagram.wires) {
-        auto srcIt = idToIndex.find(w.sourceBlockId);
-        auto dstIt = idToIndex.find(w.targetBlockId);
-        if (srcIt == idToIndex.end() || dstIt == idToIndex.end()) {
-            continue;
-        }
-        int u = moduleLocalIndex[srcIt->second];
-        int v = moduleLocalIndex[dstIt->second];
+    std::vector<std::set<size_t>> rawAdj(modCount);
+    for (const auto& [uv, weight] : edgeWeight) {
+        (void)weight;
+        const int u = moduleLocalIndex[uv.first];
+        const int v = moduleLocalIndex[uv.second];
         if (u >= 0 && v >= 0 && u != v) {
-            if (adj[static_cast<size_t>(u)].insert(static_cast<size_t>(v)).second) {
-                ++inDegree[static_cast<size_t>(v)];
-            }
+            rawAdj[static_cast<size_t>(u)].insert(static_cast<size_t>(v));
         }
     }
 
-    // Kahn's topological layering with graceful cycle breaking:
-    //   1. Start from all zero-in-degree modules at layer 0.
-    //   2. Relax downstream modules to `max(layer[v], layer[u] + 1)`.
-    //   3. If a feedback cycle prevents some modules from reaching in-degree 0,
-    //      pick the remaining module with the smallest remaining in-degree
-    //      (tie-breaking deterministically) and resume relaxation.
-    std::vector<int>  modLayer(modCount, 0);
-    std::vector<bool> visited(modCount, false);
-    std::queue<size_t> ready;
-
-    for (size_t u = 0; u < modCount; ++u) {
-        if (inDegree[u] == 0) {
-            ready.push(u);
-            visited[u] = true;
-        }
-    }
-
-    size_t visitedCount = ready.size();
-    auto drainQueue = [&]() {
-        while (!ready.empty()) {
-            size_t u = ready.front();
-            ready.pop();
-            for (size_t v : adj[u]) {
-                if (visited[v]) {
-                    continue;
-                }
-                modLayer[v] = std::max(modLayer[v], modLayer[u] + 1);
-                --inDegree[v];
-                if (inDegree[v] <= 0) {
-                    visited[v] = true;
-                    ++visitedCount;
-                    ready.push(v);
-                }
-            }
-        }
+    // Priority score for choosing the next node when breaking a cycle:
+    //   - Lower score = placed earlier (further left).
+    //   - Control/decode/fetch/regfile start earlier; FlipFlops/exceptions/
+    //     writeback sit later so feedback edges naturally flow backward.
+    auto startPriority = [&](size_t modIdx) -> int {
+        const auto& blk = diagram.blocks[modules[modIdx]];
+        if (blk.shape == BlockShape::Control) return 0;
+        if (blk.shape == BlockShape::RegFile) return 1;
+        if (blk.shape == BlockShape::Alu)     return 2;
+        if (blk.shape == BlockShape::Mux)     return 3;
+        if (blk.shape == BlockShape::FlipFlop) return 4;
+        return 2;
     };
 
-    drainQueue();
+    // Build a clean DAG (`dagAdj`) by ordering modules with a deterministic
+    // topological peel + hardware-aware cycle breaker. Edges going from a
+    // later node to an earlier node in this order are treated as feedback arcs.
+    std::vector<int> remIn(modCount, 0);
+    for (size_t u = 0; u < modCount; ++u) {
+        for (size_t v : rawAdj[u]) ++remIn[v];
+    }
 
-    // Break any remaining feedback cycles deterministically without looping forever.
-    while (visitedCount < modCount) {
-        size_t bestNode = modCount;
+    std::vector<bool> placed(modCount, false);
+    std::vector<size_t> topoOrder;
+    topoOrder.reserve(modCount);
+    std::vector<int> topoRank(modCount, 0);
+
+    while (topoOrder.size() < modCount) {
+        size_t best = modCount;
         for (size_t u = 0; u < modCount; ++u) {
-            if (visited[u]) {
+            if (placed[u]) continue;
+            if (best == modCount) {
+                best = u;
                 continue;
             }
-            if (bestNode == modCount ||
-                inDegree[u] < inDegree[bestNode] ||
-                (inDegree[u] == inDegree[bestNode] && modLayer[u] > modLayer[bestNode])) {
-                bestNode = u;
+            // Prefer zero in-degree first; otherwise smallest remaining in-degree,
+            // breaking ties by hardware stage priority (Control -> RegFile -> ALU -> FF).
+            const bool uZero = (remIn[u] == 0);
+            const bool bZero = (remIn[best] == 0);
+            if (uZero != bZero) {
+                if (uZero) best = u;
+            } else if (remIn[u] != remIn[best]) {
+                if (remIn[u] < remIn[best]) best = u;
+            } else if (startPriority(u) != startPriority(best)) {
+                if (startPriority(u) < startPriority(best)) best = u;
             }
         }
-        visited[bestNode] = true;
-        ++visitedCount;
-        ready.push(bestNode);
-        drainQueue();
+        placed[best] = true;
+        topoRank[best] = static_cast<int>(topoOrder.size());
+        topoOrder.push_back(best);
+        for (size_t v : rawAdj[best]) {
+            if (!placed[v]) --remIn[v];
+        }
     }
 
-    // Assign final column numbers:
-    //   - Column 0: InputPins (if any exist)
-    //   - Middle columns: Modules ordered by topological layer
-    //   - Rightmost column: OutputPins (if any exist)
+    // Keep only forward edges (u -> v where topoRank[u] < topoRank[v]) in the DAG.
+    std::vector<std::vector<size_t>> dagAdj(modCount);
+    std::vector<std::vector<size_t>> dagPred(modCount);
+    for (size_t u = 0; u < modCount; ++u) {
+        for (size_t v : rawAdj[u]) {
+            if (topoRank[u] < topoRank[v]) {
+                dagAdj[u].push_back(v);
+                dagPred[v].push_back(u);
+            }
+        }
+    }
+
+    // Phase 3: Balanced layering (ASAP + slack compaction).
+    // Standard longest-path layering can create long chains of 1-node columns
+    // (12+ columns wide). We compute ASAP layers, then cap the total number of
+    // module columns to a readable aspect ratio (~4–6 columns for 15–30 blocks)
+    // by folding nodes with slack into balanced columns while keeping edges
+    // flowing left-to-right wherever possible.
+    std::vector<int> modLayer(modCount, 0);
+    for (size_t u : topoOrder) {
+        for (size_t v : dagAdj[u]) {
+            modLayer[v] = std::max(modLayer[v], modLayer[u] + 1);
+        }
+    }
+
     int maxModLayer = 0;
-    for (int layer : modLayer) {
-        maxModLayer = std::max(maxModLayer, layer);
+    for (int l : modLayer) maxModLayer = std::max(maxModLayer, l);
+
+    // Pull source-only / slack nodes rightward toward their consumers (ALAP
+    // tightening) so wires stay short instead of spanning 6 empty columns.
+    for (auto it = topoOrder.rbegin(); it != topoOrder.rend(); ++it) {
+        const size_t u = *it;
+        if (dagAdj[u].empty()) continue;
+        int minSuccLayer = maxModLayer;
+        for (size_t v : dagAdj[u]) {
+            minSuccLayer = std::min(minSuccLayer, modLayer[v]);
+        }
+        if (minSuccLayer - 1 > modLayer[u]) {
+            modLayer[u] = minSuccLayer - 1;
+        }
     }
 
+    // Compact sparse tail/middle layers when the graph has many columns with
+    // only 1-2 blocks: target ~sqrt(N) balanced module columns (e.g. 5 for 20
+    // modules) so the schematic fills a clean widescreen aspect ratio without
+    // leaving sparse 1-2 block holes in the middle.
+    const int targetCols = std::max(3, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(modCount)))));
+    if (maxModLayer + 1 > targetCols && maxModLayer > 0) {
+        for (size_t u = 0; u < modCount; ++u) {
+            modLayer[u] = (modLayer[u] * (targetCols - 1) + maxModLayer / 2) / maxModLayer;
+        }
+        maxModLayer = 0;
+        for (int l : modLayer) maxModLayer = std::max(maxModLayer, l);
+    }
+
+    // Light column load-balancing: if a column has significantly more blocks
+    // than an adjacent column and a block can slide without violating any
+    // forward DAG edge, move it to even out column heights.
+    if (maxModLayer >= 1) {
+        const int numModCols = maxModLayer + 1;
+        std::vector<int> colCount(static_cast<size_t>(numModCols), 0);
+        for (int l : modLayer) ++colCount[static_cast<size_t>(l)];
+        for (int pass = 0; pass < 3; ++pass) {
+            for (size_t u = 0; u < modCount; ++u) {
+                const int c = modLayer[u];
+                int minAllowed = 0;
+                int maxAllowed = maxModLayer;
+                for (size_t p = 0; p < modCount; ++p) {
+                    if (std::find(dagAdj[p].begin(), dagAdj[p].end(), u) != dagAdj[p].end()) {
+                        minAllowed = std::max(minAllowed, modLayer[p] + 1);
+                    }
+                }
+                for (size_t v : dagAdj[u]) {
+                    maxAllowed = std::min(maxAllowed, modLayer[v] - 1);
+                }
+                // Try sliding left or right into a less-crowded legal column.
+                int bestCol = c;
+                if (c + 1 <= maxAllowed && colCount[static_cast<size_t>(c + 1)] + 1 < colCount[static_cast<size_t>(c)]) {
+                    bestCol = c + 1;
+                } else if (c - 1 >= minAllowed && colCount[static_cast<size_t>(c - 1)] + 1 < colCount[static_cast<size_t>(c)]) {
+                    bestCol = c - 1;
+                }
+                if (bestCol != c) {
+                    --colCount[static_cast<size_t>(c)];
+                    ++colCount[static_cast<size_t>(bestCol)];
+                    modLayer[u] = bestCol;
+                }
+            }
+        }
+    }
+
+    // Assign final column numbers: InputPins (col 0), Modules, OutputPins (last).
     const int moduleStartCol = inputPins.empty() ? 0 : 1;
     int outputCol = 0;
     if (!modules.empty()) {
@@ -618,21 +722,19 @@ void autoLayoutDiagram(Diagram& diagram) {
     } else if (!inputPins.empty()) {
         outputCol = 1;
     }
-
     const int numCols = outputPins.empty()
         ? (modules.empty() ? (inputPins.empty() ? 0 : 1) : moduleStartCol + maxModLayer + 1)
         : outputCol + 1;
 
     std::vector<int> blockCol(blockCount, 0);
     std::vector<std::vector<size_t>> columns(static_cast<size_t>(numCols));
-
     for (size_t idx : inputPins) {
         blockCol[idx] = 0;
         columns[0].push_back(idx);
     }
     for (size_t m = 0; m < modCount; ++m) {
-        size_t idx = modules[m];
-        int col = moduleStartCol + modLayer[m];
+        const size_t idx = modules[m];
+        const int col = moduleStartCol + modLayer[m];
         blockCol[idx] = col;
         columns[static_cast<size_t>(col)].push_back(idx);
     }
@@ -641,86 +743,154 @@ void autoLayoutDiagram(Diagram& diagram) {
         columns[static_cast<size_t>(outputCol)].push_back(idx);
     }
 
-    // Build incoming-edge lookup across all blocks (pins + modules) so we can
-    // order each column by predecessor barycenter to minimize wire crossings.
-    std::vector<std::vector<size_t>> predecessors(blockCount);
-    for (const auto& w : diagram.wires) {
-        auto srcIt = idToIndex.find(w.sourceBlockId);
-        auto dstIt = idToIndex.find(w.targetBlockId);
-        if (srcIt != idToIndex.end() && dstIt != idToIndex.end()) {
-            if (blockCol[srcIt->second] < blockCol[dstIt->second]) {
-                predecessors[dstIt->second].push_back(srcIt->second);
+    // Build weighted neighbor lists across ALL blocks (pins + modules) for
+    // Sugiyama crossing minimization and vertical Y-relaxation.
+    std::vector<std::vector<std::pair<size_t, int>>> leftNeighbors(blockCount);
+    std::vector<std::vector<std::pair<size_t, int>>> rightNeighbors(blockCount);
+    for (const auto& [uv, w] : edgeWeight) {
+        const size_t u = uv.first;
+        const size_t v = uv.second;
+        if (blockCol[u] < blockCol[v]) {
+            leftNeighbors[v].push_back({u, w});
+            rightNeighbors[u].push_back({v, w});
+        } else if (blockCol[v] < blockCol[u]) {
+            // Feedback arc: still keep u and v vertically close!
+            leftNeighbors[u].push_back({v, w});
+            rightNeighbors[v].push_back({u, w});
+        }
+    }
+
+    // Phase 4: Multi-pass forward & backward Sugiyama barycenter sweeps to
+    // minimize wire crossings across all columns.
+    std::vector<double> orderPos(blockCount, 0.0);
+    auto refreshOrderPos = [&]() {
+        for (int c = 0; c < numCols; ++c) {
+            const auto& col = columns[static_cast<size_t>(c)];
+            for (size_t r = 0; r < col.size(); ++r) {
+                orderPos[col[r]] = static_cast<double>(r);
+            }
+        }
+    };
+    refreshOrderPos();
+
+    auto sortColumnByBarycenter = [&](int c, bool useLeft) {
+        auto& col = columns[static_cast<size_t>(c)];
+        if (col.size() <= 1) return;
+        std::vector<double> score(blockCount, 0.0);
+        for (size_t idx : col) {
+            const auto& nbrs = useLeft ? leftNeighbors[idx] : rightNeighbors[idx];
+            if (nbrs.empty()) {
+                score[idx] = orderPos[idx];
+            } else {
+                double num = 0.0;
+                double den = 0.0;
+                for (const auto& [nbr, w] : nbrs) {
+                    num += orderPos[nbr] * static_cast<double>(w);
+                    den += static_cast<double>(w);
+                }
+                score[idx] = num / den;
+            }
+        }
+        std::stable_sort(col.begin(), col.end(), [&](size_t a, size_t b) {
+            return score[a] < score[b];
+        });
+        for (size_t r = 0; r < col.size(); ++r) {
+            orderPos[col[r]] = static_cast<double>(r);
+        }
+    };
+
+    for (int sweep = 0; sweep < 6; ++sweep) {
+        for (int c = 1; c < numCols; ++c) sortColumnByBarycenter(c, true);
+        for (int c = numCols - 2; c >= 0; --c) sortColumnByBarycenter(c, false);
+    }
+
+    // Phase 5: Initial coordinate placement + vertical Y-relaxation.
+    // Generous horizontal channels leave room for wire labels & routing lanes;
+    // vertical relaxation aligns connected blocks cleanly with zero overlap.
+    constexpr double kStartX        = 60.0;
+    constexpr double kStartY        = 60.0;
+    constexpr double kHorizontalGap = 250.0;
+    constexpr double kVerticalGap   = 56.0;
+
+    std::vector<double> colWidth(static_cast<size_t>(numCols), 0.0);
+    std::vector<double> colHeight(static_cast<size_t>(numCols), 0.0);
+    for (int c = 0; c < numCols; ++c) {
+        double h = 0.0;
+        for (size_t idx : columns[static_cast<size_t>(c)]) {
+            colWidth[static_cast<size_t>(c)] = std::max(colWidth[static_cast<size_t>(c)], diagram.blocks[idx].w);
+            h += diagram.blocks[idx].h + kVerticalGap;
+        }
+        if (h > 0.0) h -= kVerticalGap;
+        colHeight[static_cast<size_t>(c)] = h;
+    }
+
+    double maxColHeight = 0.0;
+    for (double h : colHeight) maxColHeight = std::max(maxColHeight, h);
+
+    double xCursor = kStartX;
+    for (int c = 0; c < numCols; ++c) {
+        const auto& colBlocks = columns[static_cast<size_t>(c)];
+        double yCursor = kStartY + std::max(0.0, (maxColHeight - colHeight[static_cast<size_t>(c)]) * 0.5);
+        for (size_t idx : colBlocks) {
+            auto& blk = diagram.blocks[idx];
+            blk.x = xCursor + (colWidth[static_cast<size_t>(c)] - blk.w) * 0.5;
+            blk.y = yCursor;
+            yCursor += blk.h + kVerticalGap;
+        }
+        if (!colBlocks.empty()) {
+            xCursor += colWidth[static_cast<size_t>(c)] + kHorizontalGap;
+        }
+    }
+
+    // Iterative Y-relaxation: gently pull each block toward its neighbors'
+    // weighted average Y-center, then enforce top-to-bottom non-overlap gaps.
+    for (int iter = 0; iter < 4; ++iter) {
+        for (int c = 0; c < numCols; ++c) {
+            const auto& col = columns[static_cast<size_t>(c)];
+            if (col.empty()) continue;
+
+            // Compute desired Y for each block in this column.
+            for (size_t idx : col) {
+                double num = 0.0;
+                double den = 0.0;
+                for (const auto& [nbr, w] : leftNeighbors[idx]) {
+                    num += (diagram.blocks[nbr].y + diagram.blocks[nbr].h * 0.5) * static_cast<double>(w);
+                    den += static_cast<double>(w);
+                }
+                for (const auto& [nbr, w] : rightNeighbors[idx]) {
+                    num += (diagram.blocks[nbr].y + diagram.blocks[nbr].h * 0.5) * static_cast<double>(w);
+                    den += static_cast<double>(w);
+                }
+                if (den > 0.0) {
+                    const double desiredCenterY = num / den;
+                    const double currentCenterY = diagram.blocks[idx].y + diagram.blocks[idx].h * 0.5;
+                    const double blended = currentCenterY * 0.4 + desiredCenterY * 0.6;
+                    diagram.blocks[idx].y = blended - diagram.blocks[idx].h * 0.5;
+                }
+            }
+
+            // Enforce minimum vertical spacing top-to-bottom (preserving order).
+            for (size_t r = 1; r < col.size(); ++r) {
+                const auto& prev = diagram.blocks[col[r - 1]];
+                auto& curr = diagram.blocks[col[r]];
+                const double minY = prev.y + prev.h + kVerticalGap;
+                if (curr.y < minY) {
+                    curr.y = minY;
+                }
             }
         }
     }
 
-    // Generous horizontal and vertical gaps leave clear room on every wire for
-    // live simulation value pill badges (e.g. "ALU_ADD" or "0xDEADBEEF").
-    constexpr double kStartX        = 60.0;
-    constexpr double kStartY        = 60.0;
-    constexpr double kHorizontalGap = 180.0;
-    constexpr double kVerticalGap   = 64.0;
-
-    // Track column widths and temporary Y centers for barycenter ordering.
-    std::vector<double> colWidth(static_cast<size_t>(numCols), 0.0);
-    std::vector<double> colHeight(static_cast<size_t>(numCols), 0.0);
-    std::vector<double> approxCenterY(blockCount, 0.0);
-
-    for (int c = 0; c < numCols; ++c) {
-        auto& colBlocks = columns[static_cast<size_t>(c)];
-        if (c > 0 && colBlocks.size() > 1) {
-            std::stable_sort(colBlocks.begin(), colBlocks.end(), [&](size_t a, size_t b) {
-                auto barycenter = [&](size_t idx) -> double {
-                    const auto& preds = predecessors[idx];
-                    if (preds.empty()) {
-                        return std::numeric_limits<double>::max();
-                    }
-                    double sum = 0.0;
-                    for (size_t p : preds) {
-                        sum += approxCenterY[p];
-                    }
-                    return sum / static_cast<double>(preds.size());
-                };
-                return barycenter(a) < barycenter(b);
-            });
-        }
-
-        double yCursor = 0.0;
-        double maxW = 0.0;
-        for (size_t idx : colBlocks) {
-            const auto& blk = diagram.blocks[idx];
-            maxW = std::max(maxW, blk.w);
-            approxCenterY[idx] = yCursor + blk.h * 0.5;
-            yCursor += blk.h + kVerticalGap;
-        }
-        colWidth[static_cast<size_t>(c)] = maxW;
-        colHeight[static_cast<size_t>(c)] = colBlocks.empty() ? 0.0 : (yCursor - kVerticalGap);
+    // Normalize top margin so the topmost block always sits cleanly at kStartY.
+    double minY = std::numeric_limits<double>::max();
+    for (const auto& blk : diagram.blocks) {
+        minY = std::min(minY, blk.y);
     }
-
-    double maxColHeight = 0.0;
-    for (double h : colHeight) {
-        maxColHeight = std::max(maxColHeight, h);
-    }
-
-    // Place every block with horizontally separated columns and vertically
-    // centered alignment relative to the tallest column.
-    double xCursor = kStartX;
-    for (int c = 0; c < numCols; ++c) {
-        const auto& colBlocks = columns[static_cast<size_t>(c)];
-        const double verticalOffset = (maxColHeight - colHeight[static_cast<size_t>(c)]) * 0.5;
-        double yCursor = kStartY + std::max(0.0, verticalOffset);
-
-        for (size_t idx : colBlocks) {
-            auto& blk = diagram.blocks[idx];
-            // Center narrower blocks within their column for tidy alignment.
-            const double xOffset = (colWidth[static_cast<size_t>(c)] - blk.w) * 0.5;
-            blk.x = xCursor + xOffset;
-            blk.y = yCursor;
-            yCursor += blk.h + kVerticalGap;
-        }
-
-        if (!colBlocks.empty()) {
-            xCursor += colWidth[static_cast<size_t>(c)] + kHorizontalGap;
+    if (minY < std::numeric_limits<double>::max()) {
+        const double shiftY = kStartY - minY;
+        for (auto& blk : diagram.blocks) {
+            blk.y = std::round((blk.y + shiftY) / 10.0) * 10.0;
+            blk.x = std::round(blk.x / 10.0) * 10.0;
         }
     }
 }

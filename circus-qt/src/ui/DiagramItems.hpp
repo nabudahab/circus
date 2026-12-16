@@ -203,14 +203,29 @@ public:
     QString liveSource() const { return liveSource_; }
 
     // Grouped-bundle display mode: when multiple unpinned wires connect the
-    // same (source -> target) blocks, one representative WireItem represents
-    // the collapsed bundle while the other members stay hidden until expanded
-    // or pinned externally.
-    void setGroupMembers(const QList<WireItem*>& members);
+    // same pair of blocks (in either direction), one representative WireItem
+    // represents the collapsed bundle while the other members stay hidden until
+    // expanded or pinned/extracted externally.
+    void setGroupMembers(const QList<WireItem*>& members, bool bidirectional = false);
     void clearGroup();
     bool isGrouped() const { return groupMembers_.size() > 1; }
+    bool isBidirectional() const { return bidirectional_; }
     const QList<WireItem*>& groupMembers() const { return groupMembers_; }
     void refreshGroupSummary();
+
+    // Collapsed mode: hides verbose signal/value text pills on unpinned
+    // submodule-to-submodule wires until the user clicks, hovers, expands, or
+    // extracts/pins a specific signal.
+    void setCollapsed(bool collapsed);
+    bool isCollapsed() const { return collapsed_; }
+
+    // Bus-rail mode: long-range (multi-column) and backward feedback wires
+    // route cleanly along top/bottom perimeter rails in a quiet dashed style
+    // so they never slash across intermediate blocks or drown out the main
+    // datapath spine. Clicking or hovering lights them up immediately.
+    void setBusRail(bool isBus, double railY = 0.0);
+    bool isBusRail() const { return busRail_; }
+    void setSpotlighted(bool spotlighted);
 
     // Text shown in edit mode, e.g. "data [7:0]", "stream (out -> in)", or
     // "3 signals ▸" when collapsed into a multi-signal bundle.
@@ -222,6 +237,7 @@ public:
                QWidget* widget) override;
 
 protected:
+    QVariant itemChange(GraphicsItemChange change, const QVariant& value) override;
     void hoverEnterEvent(QGraphicsSceneHoverEvent* event) override;
     void hoverLeaveEvent(QGraphicsSceneHoverEvent* event) override;
     void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override;
@@ -243,6 +259,11 @@ private:
     QString             liveValue_;
     QString             liveSource_;
     QList<WireItem*>    groupMembers_;     // Non-empty (>1) when collapsed bundle
+    bool                bidirectional_ = false;
+    bool                collapsed_ = false;
+    bool                busRail_ = false;
+    double              railY_ = 0.0;
+    bool                spotlighted_ = false;
     QString             groupLiveSummary_; // Compact live summary for collapsed pill
 };
 

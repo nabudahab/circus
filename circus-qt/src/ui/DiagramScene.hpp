@@ -96,6 +96,13 @@ public:
     // blocks).
     void deleteSelection();
 
+    // ---- Undo / Redo --------------------------------------------------------------
+    bool canUndo() const { return !undoStack_.empty(); }
+    bool canRedo() const { return !redoStack_.empty(); }
+    bool undo();
+    bool redo();
+    void clearUndoHistory();
+
     // Wire mode: click a source block, then a target block, to draw a wire.
     void setWireMode(bool enabled);
     bool wireMode() const { return wireMode_; }
@@ -141,6 +148,8 @@ public:
 Q_SIGNALS:
     // Any change the user should save (block moved, edited, added, deleted).
     void diagramModified();
+    // Undo/redo availability changed.
+    void undoRedoChanged();
     // Settings (interfaces, enums, top/clock/reset) changed.
     void settingsChanged();
     // A block asked to open its HDL source (double-click or context menu).
@@ -160,6 +169,7 @@ protected:
     // Mouse handling for wire mode; normal selection/drag otherwise.
     void mousePressEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseMoveEvent(QGraphicsSceneMouseEvent* event) override;
+    void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
     // Delete/Backspace deletes the selection; Escape cancels wire mode.
     void keyPressEvent(QKeyEvent* event) override;
 
@@ -179,8 +189,14 @@ private:
     std::string uniqueName(const std::string& base) const;
     // Emits diagramModified() unless a whole diagram is being loaded.
     void markModified();
+    // Captures the current diagram onto the undo stack before a mutation.
+    void pushUndoSnapshot();
+    // Restores a snapshot from undo/redo while preserving any loaded waveform.
+    void restoreSnapshot(const circus::Diagram& snapshot);
     // Recomputes sceneRect() from the items (see kCanvasMargin).
     void refreshSceneRect();
+
+    static constexpr size_t kMaxUndoDepth = 100;
 
     circus::Diagram   settings_;   // Diagram-level fields only
     QList<BlockItem*> blocks_;     // In canvas order (owned by the scene)
@@ -195,6 +211,13 @@ private:
     const circus::VcdWaveform* waveform_ = nullptr; // Not owned
     uint64_t                   liveTime_ = 0;
     QSet<QString>              expandedGroups_;     // Pair keys currently expanded on canvas
+
+    std::vector<circus::Diagram> undoStack_;
+    std::vector<circus::Diagram> redoStack_;
+    bool                         restoringHistory_ = false;
+    bool                         dragInProgress_ = false;
+    bool                         dragMoved_ = false;
+    circus::Diagram              dragStartSnapshot_;
 };
 
 } // namespace circus::ui

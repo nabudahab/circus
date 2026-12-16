@@ -138,8 +138,9 @@ DiagramScene::DiagramScene(QObject* parent) : QGraphicsScene(parent)
         const QList<QGraphicsItem*> sel = selectedItems();
         if (sel.isEmpty()) {
             for (WireItem* w : wires_) {
+                w->setSpotlighted(false);
                 w->setOpacity(1.0);
-                w->setZValue(0.0);
+                w->setZValue(w->isBusRail() ? -0.5 : 0.0);
             }
             return;
         }
@@ -152,6 +153,7 @@ DiagramScene::DiagramScene(QObject* parent) : QGraphicsScene(parent)
             } else if (selWire != nullptr) {
                 focus = (w == selWire);
             }
+            w->setSpotlighted(focus);
             w->setOpacity(focus ? 1.0 : 0.12);
             w->setZValue(focus ? 5.0 : -1.0);
         }
@@ -201,6 +203,7 @@ void DiagramScene::loadDiagram(const circus::Diagram& diagram)
     if (skipped > 0) {
         Q_EMIT statusMessage(tr("%n wire(s) skipped: they name a block that does not exist.", "", skipped));
     }
+    clearUndoHistory();
     Q_EMIT settingsChanged();
     Q_EMIT liveValuesChanged();
 }
@@ -219,6 +222,7 @@ circus::Diagram DiagramScene::diagram() const
 
 void DiagramScene::setSettings(const circus::Diagram& settings)
 {
+    pushUndoSnapshot();
     settings_ = settings;
     settings_.blocks.clear();
     settings_.wires.clear();
@@ -315,12 +319,19 @@ BlockItem* DiagramScene::addBlockItem(const circus::DiagramBlock& block)
         item, &BlockItem::deleteRequested, this,
         [this](const QString& id) {
             if (BlockItem* target = findBlockItem(id)) {
+                pushUndoSnapshot();
                 removeBlockItem(target);
+                rebuildWireGrouping();
                 markModified();
             }
         },
         Qt::QueuedConnection);
-    connect(item, &BlockItem::moved, this, [this]() { markModified(); });
+    connect(item, &BlockItem::moved, this, [this]() {
+        if (dragInProgress_) {
+            dragMoved_ = true;
+        }
+        markModified();
+    });
     return item;
 }
 
@@ -370,6 +381,7 @@ void DiagramScene::removeBlockItem(BlockItem* block)
 
 BlockItem* DiagramScene::addNewBlock(circus::BlockKind kind, const QPointF& scenePos)
 {
+    pushUndoSnapshot();
     circus::DiagramBlock block;
     block.id = uniqueId("b_");
     block.kind = kind;
@@ -412,6 +424,7 @@ BlockItem* DiagramScene::addNewBlock(circus::BlockKind kind, const QPointF& scen
 
 BlockItem* DiagramScene::addNewRegisterBlock(const QPointF& scenePos)
 {
+    pushUndoSnapshot();
     circus::DiagramBlock block;
     block.id = uniqueId("proc_reg_");
     block.kind = circus::BlockKind::Module;
@@ -437,6 +450,7 @@ BlockItem* DiagramScene::addNewRegisterBlock(const QPointF& scenePos)
 
 BlockItem* DiagramScene::addNewCombBlock(const QPointF& scenePos)
 {
+    pushUndoSnapshot();
     circus::DiagramBlock block;
     block.id = uniqueId("proc_comb_");
     block.kind = circus::BlockKind::Module;
@@ -509,6 +523,7 @@ WireItem* DiagramScene::connectBlocks(BlockItem* source, BlockItem* target)
         wire.targetPort = wire.signalName;
     }
 
+    pushUndoSnapshot();
     WireItem* item = addWireItem(wire);
     if (item != nullptr) {
         rebuildWireGrouping();
@@ -534,6 +549,7 @@ void DiagramScene::updateBlock(const circus::DiagramBlock& block)
     if (item == nullptr) {
         return;
     }
+    pushUndoSnapshot();
     item->setBlock(block);
     // Wire labels and tooltips mention block names: refresh them too.
     for (WireItem* wire : item->wires()) {
@@ -549,6 +565,7 @@ void DiagramScene::updateWire(const circus::DiagramWire& wire)
     if (item == nullptr) {
         return;
     }
+    pushUndoSnapshot();
     const bool pinChanged = (item->wire().pinned != wire.pinned);
     item->setWire(wire);
     if (pinChanged) {
@@ -580,6 +597,7 @@ void DiagramScene::deleteSelection()
         return;
     }
 
+    pushUndoSnapshot();
     // Delete wires first; removeBlockItem() handles wires of deleted blocks.
     for (WireItem* wire : wiresToDelete) {
         removeWireItem(wire);
@@ -592,6 +610,110 @@ void DiagramScene::deleteSelection()
                            .arg(blocksToDelete.size())
                            .arg(wiresToDelete.size()));
     markModified();
+}
+
+// ============================================================================
+// Undo / Redo
+// ============================================================================
+
+void DiagramScene::clearUndoHistory()
+{
+    const bool hadHistory = !undoStack_.empty() || !redoStack_.empty();
+    undoStack_.clear();
+    redoStack_.clear();
+    dragInProgress_ = false;
+    dragMoved_ = false;
+    if (hadHistory) {
+        Q_EMIT undoRedoChanged();
+    }
+}
+
+void DiagramScene::pushUndoSnapshot()
+{
+    if (loading_ || restoringHistory_) {
+        return;
+    }
+    undoStack_.push_back(diagram());
+    if (undoStack_.size() > kMaxUndoDepth) {
+        undoStack_.erase(undoStack_.begin());
+    }
+    redoStack_.clear();
+    Q_EMIT undoRedoChanged();
+}
+
+void DiagramScene::restoreSnapshot(const circus::Diagram& snapshot)
+{
+    const circus::VcdWaveform* savedWaveform = waveform_;
+    const uint64_t savedTime = liveTime_;
+    const QSet<QString> savedExpanded = expandedGroups_;
+
+    restoringHistory_ = true;
+    loading_ = true;
+    cancelPendingWire();
+
+    blocks_.clear();
+    wires_.clear();
+    clear();
+
+    settings_ = snapshot;
+    settings_.blocks.clear();
+    settings_.wires.clear();
+
+    for (const circus::DiagramBlock& block : snapshot.blocks) {
+        addBlockItem(block);
+    }
+    for (const circus::DiagramWire& wire : snapshot.wires) {
+        addWireItem(wire);
+    }
+
+    waveform_ = savedWaveform;
+    liveTime_ = savedTime;
+    expandedGroups_ = savedExpanded;
+
+    loading_ = false;
+    restoringHistory_ = false;
+
+    rebuildWireGrouping();
+    refreshSceneRect();
+    refreshLiveValues();
+    Q_EMIT settingsChanged();
+    Q_EMIT liveValuesChanged();
+}
+
+bool DiagramScene::undo()
+{
+    if (undoStack_.empty()) {
+        return false;
+    }
+    redoStack_.push_back(diagram());
+    if (redoStack_.size() > kMaxUndoDepth) {
+        redoStack_.erase(redoStack_.begin());
+    }
+    circus::Diagram target = std::move(undoStack_.back());
+    undoStack_.pop_back();
+
+    restoreSnapshot(target);
+    Q_EMIT undoRedoChanged();
+    Q_EMIT diagramModified();
+    return true;
+}
+
+bool DiagramScene::redo()
+{
+    if (redoStack_.empty()) {
+        return false;
+    }
+    undoStack_.push_back(diagram());
+    if (undoStack_.size() > kMaxUndoDepth) {
+        undoStack_.erase(undoStack_.begin());
+    }
+    circus::Diagram target = std::move(redoStack_.back());
+    redoStack_.pop_back();
+
+    restoreSnapshot(target);
+    Q_EMIT undoRedoChanged();
+    Q_EMIT diagramModified();
+    return true;
 }
 
 void DiagramScene::setWireMode(bool enabled)
@@ -643,7 +765,11 @@ QString DiagramScene::pairKeyFor(const WireItem* wire)
     if (wire == nullptr || wire->sourceBlock() == nullptr || wire->targetBlock() == nullptr) {
         return {};
     }
-    return wire->sourceBlock()->id() + QStringLiteral("->") + wire->targetBlock()->id();
+    // Canonical undirected pair key: guarantees strictly ONE collapsed wire
+    // between any two submodules even when signals flow in both directions.
+    const QString a = wire->sourceBlock()->id();
+    const QString b = wire->targetBlock()->id();
+    return a <= b ? (a + QStringLiteral("<->") + b) : (b + QStringLiteral("<->") + a);
 }
 
 QList<WireItem*> DiagramScene::groupWiresFor(const WireItem* wire) const
@@ -724,7 +850,9 @@ void DiagramScene::setWirePinned(const QString& wireId, bool pinned)
 
 void DiagramScene::rebuildWireGrouping()
 {
-    // Partition all wires by their directed (sourceBlock -> targetBlock) pair.
+    // Partition all wires by their undirected {blockA, blockB} pair so there is
+    // strictly at most ONE collapsed wire between any two submodules until the
+    // user clicks it to expand or extract/pin a specific signal.
     std::map<QString, QList<WireItem*>> byPair;
     for (WireItem* wire : wires_) {
         byPair[pairKeyFor(wire)].append(wire);
@@ -732,20 +860,28 @@ void DiagramScene::rebuildWireGrouping()
 
     for (const auto& [pairKey, group] : byPair) {
         const bool expanded = expandedGroups_.contains(pairKey);
-        if (expanded || group.size() <= 1) {
+        const bool touchesPin = !group.isEmpty() &&
+                                ((group.first()->sourceBlock() != nullptr &&
+                                  group.first()->sourceBlock()->isPin()) ||
+                                 (group.first()->targetBlock() != nullptr &&
+                                  group.first()->targetBlock()->isPin()));
+        if (expanded) {
             for (WireItem* wire : group) {
                 wire->clearGroup();
+                wire->setCollapsed(false);
                 wire->setVisible(true);
             }
             continue;
         }
 
-        // Default collapsed mode: pinned signals stand out on their own wire,
-        // and all remaining unpinned signals collapse into ONE grouped wire.
+        // Default collapsed mode: pinned (extracted) signals stand out on their
+        // own wire with full signal + live value labels; all remaining unpinned
+        // signals collapse into strictly ONE clean wire.
         QList<WireItem*> unpinned;
         for (WireItem* wire : group) {
             if (wire->wire().pinned) {
                 wire->clearGroup();
+                wire->setCollapsed(false);
                 wire->setVisible(true);
             } else {
                 unpinned.append(wire);
@@ -753,21 +889,90 @@ void DiagramScene::rebuildWireGrouping()
         }
 
         if (unpinned.size() == 1) {
-            unpinned.first()->clearGroup();
-            unpinned.first()->setVisible(true);
+            WireItem* only = unpinned.first();
+            only->clearGroup();
+            only->setCollapsed(!touchesPin);
+            only->setVisible(true);
         } else if (unpinned.size() > 1) {
+            // Check whether signals flow in both directions between the two
+            // blocks, and prefer a forward-going (left-to-right) wire as the
+            // visible representative so bidirectional buses route cleanly
+            // forward instead of looping underneath.
+            const QString firstSrc = unpinned.first()->sourceBlock()->id();
+            bool bidirectional = false;
             WireItem* rep = unpinned.first();
+            for (WireItem* w : unpinned) {
+                if (w->sourceBlock()->id() != firstSrc) {
+                    bidirectional = true;
+                }
+                if (w->sourceBlock()->x() <= w->targetBlock()->x() &&
+                    rep->sourceBlock()->x() > rep->targetBlock()->x()) {
+                    rep = w;
+                }
+            }
             rep->setVisible(true);
-            rep->setGroupMembers(unpinned);
-            for (int i = 1; i < unpinned.size(); ++i) {
-                unpinned[i]->clearGroup();
-                unpinned[i]->setSelected(false);
-                unpinned[i]->setVisible(false);
+            rep->setGroupMembers(unpinned, bidirectional);
+            rep->setCollapsed(!touchesPin);
+            for (WireItem* w : unpinned) {
+                if (w == rep) continue;
+                w->clearGroup();
+                w->setCollapsed(false);
+                w->setSelected(false);
+                w->setVisible(false);
             }
         }
     }
 
-    // Recompute block heights & port rows from ONLY the currently visible wires.
+    // Classify visible unpinned submodule-to-submodule wires into primary
+    // adjacent-stage datapath wires vs. Top/Bottom Perimeter Bus Rails
+    // (long multi-column jumps and backward feedback arcs). Routing long-range
+    // and feedback connections along outer perimeter rails keeps the interior
+    // of the datapath clean and legible.
+    double minBlockY = std::numeric_limits<double>::max();
+    double maxBlockY = std::numeric_limits<double>::lowest();
+    for (const BlockItem* block : blocks_) {
+        const QRectF r = block->sceneBoundingRect();
+        minBlockY = std::min(minBlockY, r.top());
+        maxBlockY = std::max(maxBlockY, r.bottom());
+    }
+    const double midY = (minBlockY < maxBlockY) ? (minBlockY + maxBlockY) * 0.5 : 0.0;
+    int topRailTrack = 0;
+    int botRailTrack = 0;
+    for (WireItem* w : wires_) {
+        if (!w->isVisible() || w->sourceBlock() == nullptr || w->targetBlock() == nullptr) {
+            w->setBusRail(false, 0.0);
+            continue;
+        }
+        const bool touchesPin = w->sourceBlock()->isPin() || w->targetBlock()->isPin();
+        if (touchesPin || w->wire().pinned) {
+            w->setBusRail(false, 0.0);
+            continue;
+        }
+        const double srcX = w->sourceBlock()->sceneBoundingRect().center().x();
+        const double dstX = w->targetBlock()->sceneBoundingRect().center().x();
+        const bool longSpan = std::abs(dstX - srcX) > 580.0;
+        const bool backward = dstX < srcX - 40.0;
+        if (longSpan || backward) {
+            const double avgY = (w->sourceBlock()->sceneBoundingRect().center().y() +
+                                 w->targetBlock()->sceneBoundingRect().center().y()) *
+                                0.5;
+            const bool isControl = w->sourceBlock()->block().shape == circus::BlockShape::Control;
+            if (isControl || avgY < midY) {
+                const double railY = minBlockY - 30.0 - static_cast<double>(topRailTrack % 18) * 7.0;
+                ++topRailTrack;
+                w->setBusRail(true, railY);
+            } else {
+                const double railY = maxBlockY + 30.0 + static_cast<double>(botRailTrack % 18) * 7.0;
+                ++botRailTrack;
+                w->setBusRail(true, railY);
+            }
+        } else {
+            w->setBusRail(false, 0.0);
+        }
+    }
+
+    // Recompute block heights & port rows from ONLY the currently visible wires
+    // (which also calls updatePath() on every wire with its new rail assignment).
     for (BlockItem* block : blocks_) {
         block->refreshPorts();
     }
@@ -1027,6 +1232,11 @@ void DiagramScene::drawBackground(QPainter* painter, const QRectF& rect)
 void DiagramScene::mousePressEvent(QGraphicsSceneMouseEvent* event)
 {
     if (!wireMode_) {
+        if (event->button() == Qt::LeftButton) {
+            dragStartSnapshot_ = diagram();
+            dragInProgress_ = true;
+            dragMoved_ = false;
+        }
         // Normal mode: the base class does selection and dragging.
         QGraphicsScene::mousePressEvent(event);
         return;
@@ -1084,6 +1294,25 @@ void DiagramScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event)
         rubberBand_->setLine(line);
     }
     QGraphicsScene::mouseMoveEvent(event);
+}
+
+void DiagramScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event)
+{
+    QGraphicsScene::mouseReleaseEvent(event);
+    if (dragInProgress_ && event->button() == Qt::LeftButton) {
+        dragInProgress_ = false;
+        if (dragMoved_) {
+            dragMoved_ = false;
+            if (!loading_ && !restoringHistory_) {
+                undoStack_.push_back(std::move(dragStartSnapshot_));
+                if (undoStack_.size() > kMaxUndoDepth) {
+                    undoStack_.erase(undoStack_.begin());
+                }
+                redoStack_.clear();
+                Q_EMIT undoRedoChanged();
+            }
+        }
+    }
 }
 
 void DiagramScene::keyPressEvent(QKeyEvent* event)

@@ -38,6 +38,7 @@
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -150,6 +151,16 @@ void MainWindow::createActions()
     quitAction_ = makeAction(tr("&Quit"), QKeySequence::Quit, tr("Close Circus"));
 
     // ---- Edit ----
+    undoAction_ = makeAction(tr("&Undo"), QKeySequence::Undo, tr("Undo the last diagram change"));
+    undoAction_->setObjectName(QStringLiteral("undoAction"));
+    undoAction_->setEnabled(false);
+    redoAction_ = makeAction(tr("&Redo"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z),
+                             tr("Redo the previously undone diagram change"));
+    redoAction_->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z),
+                               QKeySequence(Qt::CTRL | Qt::Key_Y)});
+    redoAction_->setObjectName(QStringLiteral("redoAction"));
+    redoAction_->setEnabled(false);
+
     // Delete/Backspace on the canvas is handled by the scene (so typing in
     // Inspector fields is never mistaken for a delete). The menu entry is
     // here for discoverability.
@@ -210,6 +221,8 @@ void MainWindow::createMenus()
     file->addAction(quitAction_);
 
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
+    edit->addActions({undoAction_, redoAction_});
+    edit->addSeparator();
     edit->addActions({deleteAction_, selectAllAction_});
 
     QMenu* canvas = menuBar()->addMenu(tr("&Canvas"));
@@ -394,6 +407,9 @@ void MainWindow::connectSignals()
     connect(quitAction_, &QAction::triggered, this, &MainWindow::close);
 
     // ---- Edit ----
+    connect(undoAction_, &QAction::triggered, this, &MainWindow::undoEdit);
+    connect(redoAction_, &QAction::triggered, this, &MainWindow::redoEdit);
+    connect(scene_, &DiagramScene::undoRedoChanged, this, &MainWindow::updateUndoRedoActions);
     connect(deleteAction_, &QAction::triggered, scene_, &DiagramScene::deleteSelection);
     connect(selectAllAction_, &QAction::triggered, this, [this]() {
         for (QGraphicsItem* item : scene_->items()) {
@@ -475,6 +491,7 @@ void MainWindow::connectSignals()
                "W: draw wires (click source, then target); Esc: stop\n"
                "M / R / C / I / O: add module / register / combinational / input / output\n"
                "Delete or Backspace: delete the selection\n"
+               "Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo / redo\n"
                "F: fit the diagram in view\n"
                "Alt+Left / Alt+Right: previous / next simulation cycle"));
     });
@@ -780,6 +797,46 @@ std::vector<std::string> MainWindow::rtlFilesAsStd() const
         files.push_back(file.toStdString());
     }
     return files;
+}
+
+// =============================================================================
+// Edit (Undo / Redo)
+// =============================================================================
+
+void MainWindow::undoEdit()
+{
+    if (auto* line = qobject_cast<QLineEdit*>(QApplication::focusWidget())) {
+        line->undo();
+        return;
+    }
+    if (auto* text = qobject_cast<QPlainTextEdit*>(QApplication::focusWidget())) {
+        text->undo();
+        return;
+    }
+    if (scene_->undo()) {
+        statusBar()->showMessage(tr("Undid last change."), 2500);
+    }
+}
+
+void MainWindow::redoEdit()
+{
+    if (auto* line = qobject_cast<QLineEdit*>(QApplication::focusWidget())) {
+        line->redo();
+        return;
+    }
+    if (auto* text = qobject_cast<QPlainTextEdit*>(QApplication::focusWidget())) {
+        text->redo();
+        return;
+    }
+    if (scene_->redo()) {
+        statusBar()->showMessage(tr("Redid change."), 2500);
+    }
+}
+
+void MainWindow::updateUndoRedoActions()
+{
+    undoAction_->setEnabled(scene_->canUndo());
+    redoAction_->setEnabled(scene_->canRedo());
 }
 
 // =============================================================================

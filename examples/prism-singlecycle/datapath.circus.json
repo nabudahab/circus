@@ -12,7 +12,7 @@
       "w": 140,
       "width": 1,
       "x": 60,
-      "y": 1078
+      "y": 230
     },
     {
       "h": 44,
@@ -26,7 +26,7 @@
       "w": 140,
       "width": 1,
       "x": 60,
-      "y": 1186
+      "y": 330
     },
     {
       "h": 44,
@@ -40,7 +40,7 @@
       "w": 140,
       "width": 1,
       "x": 60,
-      "y": 1294
+      "y": 430
     },
     {
       "h": 44,
@@ -53,8 +53,8 @@
       },
       "w": 140,
       "width": 1,
-      "x": 5497,
-      "y": 1132
+      "x": 2830,
+      "y": 600
     },
     {
       "h": 44,
@@ -65,13 +65,13 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 35
       },
-      "w": 222,
+      "w": 211,
       "width": 1,
-      "x": 5456,
-      "y": 1240
+      "x": 2790,
+      "y": 810
     },
     {
-      "h": 796,
+      "h": 392,
       "id": "b_control",
       "instanceName": "control",
       "kind": "module",
@@ -81,13 +81,13 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/control.sv",
         "line": 7
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 380,
-      "y": 60
+      "x": 450,
+      "y": 580
     },
     {
-      "h": 268,
+      "h": 216,
       "id": "b_registerFile",
       "instanceName": "registerFile",
       "kind": "module",
@@ -97,13 +97,13 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/common/register_file/rtl/register_file.sv",
         "line": 13
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 1898,
-      "y": 1074
+      "x": 900,
+      "y": 690
     },
     {
-      "h": 292,
+      "h": 216,
       "id": "b_alu",
       "instanceName": "alu",
       "kind": "module",
@@ -113,13 +113,13 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/alu.sv",
         "line": 8
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 769,
-      "y": 708
+      "x": 900,
+      "y": 960
     },
     {
-      "h": 124,
+      "h": 128,
       "id": "b_img",
       "instanceName": "img",
       "kind": "module",
@@ -128,13 +128,13 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/imm_gen.sv",
         "line": 8
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 380,
-      "y": 920
+      "x": 450,
+      "y": 390
     },
     {
-      "h": 196,
+      "h": 128,
       "id": "b_branch_control",
       "instanceName": "branch_control",
       "kind": "module",
@@ -144,13 +144,13 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/branch_control.sv",
         "line": 4
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 1158,
-      "y": 1016
+      "x": 1370,
+      "y": 1150
     },
     {
-      "h": 652,
+      "h": 304,
       "id": "b_csr",
       "instanceName": "csr",
       "kind": "module",
@@ -159,14 +159,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/units/csr_file.sv",
         "line": 11
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 4270,
-      "y": 882
+      "x": 1370,
+      "y": 550
     },
     {
       "description": "drives: fetched_instruction",
-      "h": 388,
+      "h": 276,
       "id": "proc_fetch_alignment",
       "instanceName": "fetch_alignment",
       "kind": "module",
@@ -175,14 +175,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 171
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 380,
-      "y": 1108
+      "x": 450,
+      "y": 60
     },
     {
       "description": "drives: compressed_decode",
-      "h": 796,
+      "h": 408,
       "id": "proc_map_compressed",
       "instanceName": "map_compressed",
       "kind": "module",
@@ -191,14 +191,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 208
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 380,
-      "y": 1560
+      "x": 450,
+      "y": 1020
     },
     {
       "description": "drives: aluif.port_a",
-      "h": 172,
+      "h": 188,
       "id": "proc_alu_port_a",
       "instanceName": "alu_port_a",
       "kind": "module",
@@ -207,14 +207,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 311
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 2287,
-      "y": 632
+      "x": 1370,
+      "y": 910
     },
     {
       "description": "drives: next_pc",
-      "h": 316,
+      "h": 276,
       "id": "proc_pc_mux",
       "instanceName": "pc_mux",
       "kind": "module",
@@ -224,14 +224,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 328
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 2676,
-      "y": 1050
+      "x": 1370,
+      "y": 220
     },
     {
       "description": "drives: memory_result",
-      "h": 172,
+      "h": 144,
       "id": "proc_memory_result_select",
       "instanceName": "memory_result_select",
       "kind": "module",
@@ -240,14 +240,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 353
       },
-      "w": 228,
+      "w": 218,
       "width": 1,
-      "x": 750,
-      "y": 1064
+      "x": 1350,
+      "y": 1340
     },
     {
       "description": "drives: load_value",
-      "h": 124,
+      "h": 144,
       "id": "proc_load_extension",
       "instanceName": "load_extension",
       "kind": "module",
@@ -256,14 +256,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 366
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 1158,
-      "y": 1276
+      "x": 1850,
+      "y": 1520
     },
     {
       "description": "drives: writeback",
-      "h": 220,
+      "h": 232,
       "id": "proc_writeback_mux",
       "instanceName": "writeback_mux",
       "kind": "module",
@@ -273,14 +273,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 384
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 1528,
-      "y": 1098
+      "x": 1850,
+      "y": 1010
     },
     {
       "description": "drives: interrupt_code, csrfif.trap_cause",
-      "h": 100,
+      "h": 122,
       "id": "proc_interrupt_priority",
       "instanceName": "interrupt_priority",
       "kind": "module",
@@ -289,14 +289,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 420
       },
-      "w": 210,
+      "w": 201,
       "width": 1,
-      "x": 4640,
-      "y": 1158
+      "x": 890,
+      "y": 120
     },
     {
       "description": "drives: held_instruction, +10 more",
-      "h": 916,
+      "h": 342,
       "id": "proc_reg_held_instruction",
       "instanceName": "reg_held_instruction",
       "kind": "module",
@@ -306,14 +306,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 550
       },
-      "w": 228,
+      "w": 218,
       "width": 1,
-      "x": 2268,
-      "y": 868
+      "x": 890,
+      "y": 290
     },
     {
       "description": "drives: fence_state",
-      "h": 148,
+      "h": 122,
       "id": "proc_reg_fence_state",
       "instanceName": "reg_fence_state",
       "kind": "module",
@@ -323,14 +323,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 604
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 769,
-      "y": 1300
+      "x": 900,
+      "y": 1240
     },
     {
       "description": "drives: exception_valid, +2 more",
-      "h": 628,
+      "h": 298,
       "id": "proc_synchronous_exceptions",
       "instanceName": "synchronous_exceptions",
       "kind": "module",
@@ -339,14 +339,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 645
       },
-      "w": 246,
+      "w": 235,
       "width": 1,
-      "x": 3844,
-      "y": 894
+      "x": 1820,
+      "y": 300
     },
     {
       "description": "drives: straddle_pending, straddle_low",
-      "h": 172,
+      "h": 144,
       "id": "proc_straddle_capture",
       "instanceName": "straddle_capture",
       "kind": "module",
@@ -356,14 +356,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 703
       },
-      "w": 192,
+      "w": 185,
       "width": 1,
-      "x": 3472,
-      "y": 1122
+      "x": 2330,
+      "y": 240
     },
     {
       "description": "drives: sleeping, +3 more",
-      "h": 484,
+      "h": 298,
       "id": "proc_architectural_boundary",
       "instanceName": "architectural_boundary",
       "kind": "module",
@@ -373,14 +373,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 720
       },
-      "w": 246,
+      "w": 235,
       "width": 1,
-      "x": 3046,
-      "y": 966
+      "x": 1820,
+      "y": 650
     },
     {
       "description": "drives: memory_mask, memory_value_mask",
-      "h": 196,
+      "h": 166,
       "id": "proc_comb_memory_mask",
       "instanceName": "comb_memory_mask",
       "kind": "module",
@@ -389,14 +389,14 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 755
       },
-      "w": 192,
+      "w": 185,
       "width": 1,
-      "x": 768,
-      "y": 1512
+      "x": 1850,
+      "y": 1300
     },
     {
       "description": "drives: retired, order",
-      "h": 724,
+      "h": 386,
       "id": "proc_retirement_observation",
       "instanceName": "retirement_observation",
       "kind": "module",
@@ -406,10 +406,10 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 776
       },
-      "w": 246,
+      "w": 235,
       "width": 1,
-      "x": 5030,
-      "y": 846
+      "x": 2310,
+      "y": 440
     }
   ],
   "clockName": "clk",

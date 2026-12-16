@@ -11,8 +11,8 @@
       },
       "w": 140,
       "width": 1,
-      "x": 1528,
-      "y": 114
+      "x": 1790,
+      "y": 100
     },
     {
       "h": 44,
@@ -25,8 +25,8 @@
       },
       "w": 140,
       "width": 1,
-      "x": 1528,
-      "y": 222
+      "x": 1790,
+      "y": 200
     },
     {
       "h": 44,
@@ -40,7 +40,7 @@
       "w": 140,
       "width": 1,
       "x": 60,
-      "y": 60
+      "y": 80
     },
     {
       "h": 44,
@@ -54,7 +54,7 @@
       "w": 140,
       "width": 1,
       "x": 60,
-      "y": 168
+      "y": 180
     },
     {
       "h": 44,
@@ -68,10 +68,10 @@
       "w": 140,
       "width": 1,
       "x": 60,
-      "y": 276
+      "y": 280
     },
     {
-      "h": 124,
+      "h": 128,
       "id": "b_core",
       "instanceName": "core",
       "kind": "module",
@@ -80,10 +80,10 @@
         "file": "/home/nabudahab/Documents/Prism/source/core_tiles/singlecycle/rtl/datapath.sv",
         "line": 22
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 380,
-      "y": 128
+      "x": 450,
+      "y": 80
     },
     {
       "h": 90,
@@ -95,13 +95,13 @@
         "file": "/home/nabudahab/Documents/Prism/source/caches/uncached/rtl/uncached_instruction.sv",
         "line": 10
       },
-      "w": 228,
+      "w": 218,
       "width": 1,
-      "x": 750,
-      "y": 145
+      "x": 890,
+      "y": 60
     },
     {
-      "h": 100,
+      "h": 106,
       "id": "b_data_cache",
       "instanceName": "data_cache",
       "kind": "module",
@@ -110,10 +110,10 @@
         "file": "/home/nabudahab/Documents/Prism/source/caches/uncached/rtl/uncached_data.sv",
         "line": 18
       },
-      "w": 190,
+      "w": 185,
       "width": 1,
-      "x": 1158,
-      "y": 140
+      "x": 1350,
+      "y": 60
     }
   ],
   "clockName": "clk",

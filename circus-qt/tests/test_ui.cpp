@@ -658,6 +658,78 @@ void testOpenTestbenchMenu()
     pass("Open Testbench menu lists top-level and existing internal module testbenches");
 }
 
+// -----------------------------------------------------------------------------
+// Test 7: Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z / Ctrl+Y)
+// -----------------------------------------------------------------------------
+void testUndoRedo()
+{
+    DiagramScene scene;
+    DiagramView view(&scene);
+    view.resize(900, 600);
+    view.show();
+    QApplication::processEvents();
+
+    check(!scene.canUndo() && !scene.canRedo(), "fresh scene should have empty undo/redo stacks");
+
+    // 1. Add two blocks and connect them.
+    BlockItem* b1 = scene.addNewBlock(circus::BlockKind::Module, QPointF(100, 100));
+    const QString b1Id = b1->id();
+    BlockItem* b2 = scene.addNewRegisterBlock(QPointF(400, 100));
+    check(scene.blockItems().size() == 2, "expected 2 blocks after adding");
+    check(scene.canUndo() && !scene.canRedo(), "canUndo should be true after adding blocks");
+
+    circus::ui::WireItem* w = scene.connectBlocks(b1, b2);
+    check(w != nullptr && scene.wireItems().size() == 1, "expected 1 wire after connecting");
+
+    // 2. Drag b1 across the canvas: should coalesce into ONE undo step.
+    view.fitDiagramInView();
+    QApplication::processEvents();
+    const QPointF beforeDrag = b1->pos();
+    const QPoint startPx = view.mapFromScene(b1->sceneBoundingRect().center());
+    drag(view, Qt::LeftButton, startPx, startPx + QPoint(80, 40), 8);
+    QApplication::processEvents();
+    check(b1->pos() != beforeDrag, "dragging b1 should move it");
+
+    // Undo drag -> restores b1 to its pre-drag position in one step.
+    check(scene.undo(), "undo drag should succeed");
+    BlockItem* b1AfterUndoDrag = scene.findBlockItem(b1Id);
+    check(b1AfterUndoDrag != nullptr && b1AfterUndoDrag->pos() == beforeDrag,
+          "one undo should revert the entire drag");
+    check(scene.canRedo(), "canRedo should be true after undo");
+
+    // Redo drag -> moves it back.
+    check(scene.redo(), "redo drag should succeed");
+    b1AfterUndoDrag = scene.findBlockItem(b1Id);
+    check(b1AfterUndoDrag != nullptr && b1AfterUndoDrag->pos() != beforeDrag,
+          "redo should re-apply the drag");
+
+    // Undo drag, undo wire, undo register -> back to 1 block, 0 wires.
+    check(scene.undo(), "undo 1 (drag)");
+    check(scene.undo(), "undo 2 (wire)");
+    check(scene.wireItems().isEmpty(), "wire should be gone after undo");
+    check(scene.undo(), "undo 3 (register)");
+    check(scene.blockItems().size() == 1, "only first module should remain");
+
+    // New edit after undo clears redo stack.
+    scene.addNewCombBlock(QPointF(300, 200));
+    check(!scene.canRedo(), "new edit after undo must clear redo stack");
+    check(scene.blockItems().size() == 2, "expected 2 blocks after adding comb block");
+
+    // Verify MainWindow actions and shortcuts (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y).
+    circus::ui::MainWindow window;
+    auto* undoAct = window.findChild<QAction*>(QStringLiteral("undoAction"));
+    auto* redoAct = window.findChild<QAction*>(QStringLiteral("redoAction"));
+    check(undoAct != nullptr && redoAct != nullptr, "MainWindow should expose undoAction and redoAction");
+    check(!undoAct->isEnabled() && !redoAct->isEnabled(), "undo/redo start disabled");
+    check(undoAct->shortcut() == QKeySequence::Undo, "undoAction should bind Ctrl+Z");
+    const QList<QKeySequence> redoKeys = redoAct->shortcuts();
+    check(redoKeys.contains(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)) &&
+              redoKeys.contains(QKeySequence(Qt::CTRL | Qt::Key_Y)),
+          "redoAction should bind both Ctrl+Shift+Z and Ctrl+Y");
+
+    pass("Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z / Ctrl+Y) work across adds, wires, and drags");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -695,6 +767,7 @@ int main(int argc, char* argv[])
 
     testEditorPickerAlwaysVisible();
     testOpenTestbenchMenu();
+    testUndoRedo();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;
