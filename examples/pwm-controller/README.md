@@ -14,7 +14,7 @@ A minimal 4-block SystemVerilog starter example for Circus that demonstrates:
    ```
 2. Press **`F5`** (**Check Mismatches**) — notice **0 errors, 0 warnings**: every block and wire agrees with the SystemVerilog RTL.
 3. Press **`Ctrl+R`** (**Run Verilator**) — compiles `tb/tb_pwm_top.sv`, runs simulation, and loads live signal values onto the diagram.
-4. Scrub cycles with **`Right` / `Left`** arrows (or drag the timeline slider):
+4. Step through cycles with **`Alt+Right` / `Alt+Left`** (or drag the timeline slider):
    - **Cycles 3–18 (`MODE_DUTY_25`):** `run_en = 1` (lit green), `period = 7`, `threshold = 2`. `cnt` counts `0..7`, `wrap` flashes green every 8 cycles (cycles 10, 18), and `pwm_out` is high for 2 of every 8 cycles (25% duty). Looks healthy!
    - **Cycle 19 (`btn_step` pulses `1`):** `mode` transitions to **`MODE_DUTY_50`**. Immediately spot the bug on the wires: **`period` drops from `7` to `3`** while **`threshold` stays stuck at `2`** — `wrap` now fires every 4 cycles (cycles 22, 26, ...), doubling the PWM frequency instead of widening the pulse!
    - **Cycle 36 (`btn_step` pulses `1`):** `mode` transitions to **`MODE_DUTY_75`** — **`period` drops to `2`** while `threshold` stays at `2`, wrapping every 3 cycles (cycles 37, 40, 43, ...)!

@@ -50,15 +50,34 @@ not currently supported because the `slang` subprocess runner uses POSIX APIs).
 - [slang](https://github.com/MikePopoloski/slang/releases) on `PATH` (SystemVerilog elaboration — prebuilt Linux binaries are available on the releases page)
 - [Verilator](https://verilator.org) 5+ on `PATH` (simulation & VCD generation)
 
-## Build, Test, and Run
-
-From the repository root:
+### Install on Ubuntu 24.04
 
 ```sh
+sudo apt update
+sudo apt install -y git curl g++ cmake make qt6-base-dev qt6-base-dev-tools verilator
+curl -L https://github.com/MikePopoloski/slang/releases/download/v12.2/slang-linux-x86_64.tar.gz | sudo tar -xz -C /usr/local/bin slang
+```
+
+The slang download is for x86-64 machines. Check that both tools are found:
+
+```sh
+slang --version      # slang version 12.2.0+...
+verilator --version  # Verilator 5.020 ...
+```
+
+## Build, Test, and Run
+
+```sh
+git clone https://github.com/nabudahab/circus
+cd circus
 cmake -S circus -B circus/build
 cmake --build circus/build -j$(nproc)
 ctest --test-dir circus/build --output-on-failure
 ```
+
+`cmake` should print `Qt6 6.4.2 found -> building circus desktop app` (your Qt
+version may differ). The tests take up to a minute and need no display. They end
+with `100% tests passed, 0 tests failed out of 2`.
 
 Launch the desktop app with the starter PWM controller example (4 blocks + visual FSM + deliberate clock-divider logic bug):
 
@@ -66,7 +85,21 @@ Launch the desktop app with the starter PWM controller example (4 blocks + visua
 ./circus/build/circus examples/pwm-controller/pwm_top.circus.json
 ```
 
-Then press **`Ctrl+R`** to simulate with Verilator and step through cycles (or double-click `u_fsm` to open the visual FSM editor).
+Then press **`Ctrl+R`** to simulate with Verilator. After a few seconds the bar
+at the bottom reads `Cycle 0 / 58` and the wires show live values. Step through
+cycles with **`Alt+Right`** and **`Alt+Left`**, or double-click `u_fsm` to open
+the visual FSM editor. The [example's README](examples/pwm-controller/README.md)
+walks through finding the bug.
+
+### If something is missing
+
+| What you see | Cause |
+| --- | --- |
+| `cmake` prints `Qt6 was not found`, and there is no `circus/build/circus` | The Qt 6 packages are not installed. Install them, then run both `cmake` commands again. |
+| `Ctrl+R` ends with `Simulation failed`, and the Output Log says `cannot execute program: verilator` (scroll the log left to see it) | Verilator is not on `PATH`. |
+| Check Mismatches or Import says `could not run 'slang'. Is slang installed and on PATH?` | slang is not on `PATH`. Simulation still works without it. |
+| `circus_core_tests` fails | It runs both slang and Verilator; check both. |
+| `circus_ui_tests` fails at `generateSubdiagramFromRtl` | It runs slang; check that it is on `PATH`. |
 
 ## Examples
 

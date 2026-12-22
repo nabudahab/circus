@@ -11,23 +11,23 @@ Native C++20 + Qt6 desktop application for drawing RTL block diagrams, checking 
 | Tool / Package | Required For | Notes |
 | --- | --- | --- |
 | C++20 compiler (`g++` or `clang++`) & `cmake` (≥ 3.20) | Building `circus_core` & `circus` | Tested with `g++` and `cmake` |
-| `slang` (on `PATH`) | `Import from RTL`, `Check Mismatches`, `circus_core_tests` | Invoked as `slang --quiet --ast-json ... --ast-json-source-info` |
-| `verilator` (on `PATH`) | `Run Verilator`, `circus_core_tests` | Invoked with `--binary --trace --timing` |
+| `slang` (on `PATH`) | `Import from RTL`, `Check Mismatches`, `circus_core_tests`, `circus_ui_tests` | Invoked as `slang --quiet --ast-json ... --ast-json-source-info` |
+| `verilator` 5+ (on `PATH`) | `Run Verilator`, `circus_core_tests` | Invoked with `--binary --trace --timing` |
 | `qt6-base-dev` & `qt6-base-dev-tools` | Building the `circus` GUI executable | On Ubuntu/Debian: `sudo apt install -y qt6-base-dev qt6-base-dev-tools` |
 
 > **Note:** `CMakeLists.txt` cleanly splits the pure C++20 engine (`circus_core`) from the GUI (`circus`). If Qt6 is not installed yet, CMake still builds `circus_core` and runs `circus_core_tests` without error.
 
 ### Build, Test, and Launch
 
-From `circus/`:
+From this folder (`circus/` inside the repository):
 
 ```bash
 # Configure and build (builds circus_core, circus_core_tests, and circus if Qt6 is found)
 cmake -S . -B build
-cmake --build build -j
+cmake --build build -j$(nproc)
 
 # Run the automated tests: circus_core_tests (uses real slang + verilator) and,
-# when built with Qt6, circus_ui_tests (canvas and toolbar, no display needed)
+# when built with Qt6, circus_ui_tests (uses real slang, no display needed)
 ctest --test-dir build --output-on-failure
 
 # Launch the desktop app (when built with Qt6)
