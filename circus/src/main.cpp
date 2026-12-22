@@ -35,7 +35,7 @@ int main(int argc, char* argv[])
     // where the chosen IDE is remembered, and match circus.desktop on Linux.
     QApplication::setApplicationName(QStringLiteral("Circus"));
     QApplication::setOrganizationName(QStringLiteral("Circus"));
-    QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QApplication::setApplicationVersion(QStringLiteral("0.5.0"));
     QGuiApplication::setDesktopFileName(QStringLiteral("circus"));
     QApplication::setWindowIcon(circus::ui::appIcon());
 

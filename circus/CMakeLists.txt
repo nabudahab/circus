@@ -15,7 +15,7 @@
 # ==============================================================================
 
 cmake_minimum_required(VERSION 3.20)
-project(circus VERSION 0.1.0 LANGUAGES CXX)
+project(circus VERSION 0.5.0 LANGUAGES CXX)
 
 # Use clean, modern C++20 across all targets (no compiler-specific extensions).
 set(CMAKE_CXX_STANDARD 20)
