@@ -40,6 +40,21 @@ SystemVerilog RTL as interactive functional block diagrams.
   editor from the toolbar, context menu, Inspector, or by double-clicking an
   inline `always_comb`/`always_ff` block.
 
+## Download
+
+On x86-64 Linux (Ubuntu 22.04 or newer), download the AppImage from the
+[latest release](https://github.com/nabudahab/circus/releases/latest). It
+includes Qt, so there is nothing to build:
+
+```sh
+chmod +x Circus-0.5.0-x86_64.AppImage
+./Circus-0.5.0-x86_64.AppImage
+```
+
+If it says it cannot mount, add `--appimage-extract-and-run`. Simulating also
+needs Verilator 5 or newer, `g++` and `make`. Importing and checking RTL need
+slang. [Install on Ubuntu 24.04](#install-on-ubuntu-2404) covers all of them.
+
 ## Prerequisites & Supported Platforms
 
 Circus targets **Linux** (tested on Ubuntu/Debian and WSL2; native Windows is
