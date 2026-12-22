@@ -49,6 +49,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
@@ -65,6 +66,7 @@
 #include <QTextStream>
 #include <QThread>
 #include <QTime>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -482,6 +484,18 @@ void MainWindow::createToolbars()
     ideCombo_->setMinimumContentsLength(11);
     ideCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     main->addWidget(ideCombo_);
+
+    // Toolbar width depends on the user's font. When the row is too wide for a
+    // 1280-pixel screen, the three file buttons show only their icons.
+    constexpr int kSmallScreenWidth = 1280;
+    if (main->sizeHint().width() > kSmallScreenWidth) {
+        for (QAction* action : {newAction_, openAction_, saveAction_}) {
+            if (auto* button = qobject_cast<QToolButton*>(main->widgetForAction(action))) {
+                button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            }
+        }
+        main->layout()->invalidate(); // Drop the cached width of the text buttons.
+    }
 
     // A toolbar that does not fit hides its last items behind a ">>" button,
     // and the last item here is the editor picker. Never let the window get
@@ -1542,6 +1556,9 @@ FsmEditorWidget* MainWindow::openFsmEditor(const QString& blockId)
         item->block().instanceName.empty() ? item->block().moduleName : item->block().instanceName));
     const int idx = centralTabs_->addTab(editor, tabTitle);
     centralTabs_->setCurrentIndex(idx);
+    // The canvas gets its real size only after the tab has been laid out, so
+    // fit the state diagram on the next event-loop pass.
+    QTimer::singleShot(0, editor, [editor]() { editor->fitView(); });
 
     if (waveformLoaded_) {
         updateOpenFsmTabsLiveValues(simToolbar_->currentCycle(), simToolbar_->currentTime());

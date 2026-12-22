@@ -1294,6 +1294,15 @@ void testFsmEditorWorkflow()
           "FSM tab should hide side panels and disable Block-only actions");
 
     auto* fsmScene = editor->fsmScene();
+    QApplication::processEvents(); // The fit runs one event-loop pass after opening.
+    for (auto* view : editor->findChildren<DiagramView*>()) {
+        if (view->scene() == fsmScene) {
+            check(view->visibleSceneRect().contains(fsmScene->itemsBoundingRect()) &&
+                      view->zoomFactor() > 0.3,
+                  "a newly opened FSM tab should show the whole state diagram at a readable size");
+        }
+    }
+
     auto sendSceneMouse = [&](QEvent::Type type, const QPointF& pos, Qt::MouseButton btn, Qt::MouseButtons btns) {
         QGraphicsSceneMouseEvent ev(type);
         ev.setScenePos(pos);
@@ -1507,6 +1516,10 @@ int main(int argc, char* argv[])
     }
 
     testEditorPickerAlwaysVisible();
+    // Large text takes the toolbar past 1280 pixels unless it adapts.
+    circus::ui::applyCircusTheme(app, circus::ui::ThemeMode::Dark, circus::ui::UiScale::Large);
+    testEditorPickerAlwaysVisible();
+    circus::ui::applyCircusDarkTheme(app);
     testOpenTestbenchMenu();
     testUndoRedo();
     testViewSettings();
