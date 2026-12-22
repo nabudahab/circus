@@ -85,7 +85,7 @@ Launch the desktop app with the starter PWM controller example (4 blocks + visua
 ./circus/build/circus examples/pwm-controller/pwm_top.circus.json
 ```
 
-Then press **`Ctrl+R`** to simulate with Verilator. After a few seconds the bar
+Then press **`Ctrl+R`** to simulate with Verilator. In about 10 seconds the bar
 at the bottom reads `Cycle 0 / 58` and the wires show live values. Step through
 cycles with **`Alt+Right`** and **`Alt+Left`**, or double-click `u_fsm` to open
 the visual FSM editor. The [example's README](examples/pwm-controller/README.md)
