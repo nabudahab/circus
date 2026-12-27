@@ -13,6 +13,8 @@
 
 #include "ui/DiagramView.hpp"
 
+#include "ui/DiagramScene.hpp"
+
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QResizeEvent>
@@ -70,7 +72,7 @@ QRectF DiagramView::visibleSceneRect() const
 void DiagramView::setIdleCursor(Qt::CursorShape shape)
 {
     idleCursor_ = shape;
-    if (!panning_ && !spaceHeld_) {
+    if (panButton_ == Qt::NoButton && !spaceHeld_) {
         viewport()->setCursor(shape);
     }
 }
@@ -206,9 +208,10 @@ void DiagramView::wheelEvent(QWheelEvent* event)
     event->accept();
 }
 
-void DiagramView::beginPan(const QPoint& viewportPos, bool startedOnEmptyCanvas)
+void DiagramView::beginPan(const QPoint& viewportPos, Qt::MouseButton button,
+                           bool startedOnEmptyCanvas)
 {
-    panning_ = true;
+    panButton_ = button;
     panStartedOnEmpty_ = startedOnEmptyCanvas;
     // A left click on empty canvas only becomes a drag once it has moved;
     // middle-drag and Space+drag are drags from the start.
@@ -216,7 +219,9 @@ void DiagramView::beginPan(const QPoint& viewportPos, bool startedOnEmptyCanvas)
     panPressPos_ = viewportPos;
     // The cursor holds this scene point until the button is released.
     panAnchor_ = mapToScene(viewportPos);
-    viewport()->setCursor(Qt::ClosedHandCursor);
+    if (panMoved_) {
+        viewport()->setCursor(Qt::ClosedHandCursor);
+    }
 }
 
 void DiagramView::mousePressEvent(QMouseEvent* event)
@@ -225,10 +230,15 @@ void DiagramView::mousePressEvent(QMouseEvent* event)
     const bool shiftHeld = (event->modifiers() & Qt::ShiftModifier) != 0;
     const QPoint pos = event->position().toPoint();
 
+    if (panButton_ != Qt::NoButton) {
+        event->accept();
+        return;
+    }
+
     // 1. Middle button, or Space + Left button, ALWAYS pans (even over blocks).
     if (event->button() == Qt::MiddleButton ||
         (event->button() == Qt::LeftButton && spaceHeld_)) {
-        beginPan(pos, false);
+        beginPan(pos, event->button(), false);
         event->accept();
         return;
     }
@@ -237,7 +247,7 @@ void DiagramView::mousePressEvent(QMouseEvent* event)
     //    begin a pan drag. If the user releases without moving, we clear the
     //    selection just like a normal empty-canvas click.
     if (event->button() == Qt::LeftButton && !wireMode && !shiftHeld && itemAt(pos) == nullptr) {
-        beginPan(pos, true);
+        beginPan(pos, event->button(), true);
         event->accept();
         return;
     }
@@ -254,15 +264,16 @@ void DiagramView::mousePressEvent(QMouseEvent* event)
 
 void DiagramView::mouseMoveEvent(QMouseEvent* event)
 {
-    if (panning_) {
+    if (panButton_ != Qt::NoButton) {
         const QPoint pos = event->position().toPoint();
         if (!panMoved_ && (pos - panPressPos_).manhattanLength() >= 4) {
             panMoved_ = true;
+            viewport()->setCursor(Qt::ClosedHandCursor);
         }
-        // Keep the grabbed scene point under the cursor. Working from the
-        // anchor (not from the distance since the last move) means rounding
-        // never adds up: the canvas cannot drift away from the cursor.
-        scrollScenePointTo(panAnchor_, pos);
+        // The scene point grabbed at the start stays under the cursor.
+        if (panMoved_) {
+            scrollScenePointTo(panAnchor_, pos);
+        }
         event->accept();
         return;
     }
@@ -271,16 +282,19 @@ void DiagramView::mouseMoveEvent(QMouseEvent* event)
 
 void DiagramView::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (panning_ && (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)) {
+    if (panButton_ != Qt::NoButton) {
+        event->accept();
+        if (event->button() != panButton_) {
+            return;
+        }
         const bool wasClickOnEmpty = panStartedOnEmpty_ && !panMoved_;
-        panning_ = false;
+        panButton_ = Qt::NoButton;
         panStartedOnEmpty_ = false;
         panMoved_ = false;
         viewport()->setCursor(spaceHeld_ ? Qt::OpenHandCursor : idleCursor_);
         if (wasClickOnEmpty && scene() != nullptr) {
             scene()->clearSelection();
         }
-        event->accept();
         return;
     }
     QGraphicsView::mouseReleaseEvent(event);
@@ -292,9 +306,13 @@ void DiagramView::mouseReleaseEvent(QMouseEvent* event)
 void DiagramView::keyPressEvent(QKeyEvent* event)
 {
     // Holding Space switches the cursor to a hand: left-drag then pans anywhere.
-    if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
-        spaceHeld_ = true;
-        viewport()->setCursor(Qt::OpenHandCursor);
+    if (event->key() == Qt::Key_Space) {
+        if (!event->isAutoRepeat()) {
+            spaceHeld_ = true;
+            if (panButton_ == Qt::NoButton) {
+                viewport()->setCursor(Qt::OpenHandCursor);
+            }
+        }
         event->accept();
         return;
     }
@@ -304,15 +322,41 @@ void DiagramView::keyPressEvent(QKeyEvent* event)
 
 void DiagramView::keyReleaseEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
-        spaceHeld_ = false;
-        if (!panning_) {
-            viewport()->setCursor(idleCursor_);
+    if (event->key() == Qt::Key_Space) {
+        if (!event->isAutoRepeat()) {
+            spaceHeld_ = false;
+            if (panButton_ == Qt::NoButton) {
+                viewport()->setCursor(idleCursor_);
+            }
         }
         event->accept();
         return;
     }
     QGraphicsView::keyReleaseEvent(event);
+}
+
+void DiagramView::changeEvent(QEvent* event)
+{
+    QGraphicsView::changeEvent(event);
+    if (event->type() == QEvent::FontChange) {
+        if (const auto* diagram = qobject_cast<DiagramScene*>(scene())) {
+            for (WireItem* wire : diagram->wireItems()) {
+                if (wire->isVisible()) {
+                    wire->refreshLabelGeometry();
+                }
+            }
+        }
+    }
+}
+
+void DiagramView::focusOutEvent(QFocusEvent* event)
+{
+    // The widget may never receive Space's release after focus moves elsewhere.
+    spaceHeld_ = false;
+    if (panButton_ == Qt::NoButton) {
+        viewport()->setCursor(idleCursor_);
+    }
+    QGraphicsView::focusOutEvent(event);
 }
 
 } // namespace circus::ui

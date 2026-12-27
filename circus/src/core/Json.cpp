@@ -30,7 +30,10 @@ int64_t JsonValue::asInt(int64_t fallback) const {
         return *val;
     }
     if (const auto* val = std::get_if<double>(&data_)) {
-        return static_cast<int64_t>(*val);
+        // INT64_MAX rounds up to 2^63 as a double, so exclude that endpoint.
+        if (*val >= -0x1p63 && *val < 0x1p63) {
+            return static_cast<int64_t>(*val);
+        }
     }
     return fallback;
 }

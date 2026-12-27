@@ -25,6 +25,7 @@
 #endif
 
 #include "core/DiagramIO.hpp"
+#include "core/FsmGenerator.hpp"
 #include "core/Types.hpp"
 #include "ui/DiagramItems.hpp"
 #include "ui/DiagramScene.hpp"
@@ -32,6 +33,7 @@
 #include "ui/FsmEditorWidget.hpp"
 #include "ui/FsmScene.hpp"
 #include "ui/MainWindow.hpp"
+#include "ui/SimToolbar.hpp"
 #include "ui/SvgShapeLoader.hpp"
 #include "ui/Theme.hpp"
 
@@ -65,6 +67,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 
 using circus::ui::BlockItem;
@@ -471,7 +474,8 @@ void testDragPans(DiagramScene& scene, DiagramView& view, const std::string& lab
     check(view.itemAt(afterPan) == nullptr, label + ": expected empty canvas for the click test");
     const QPointF beforeClick = view.mapToScene(afterPan);
     sendMouse(view, QEvent::MouseButtonPress, afterPan, Qt::LeftButton, Qt::LeftButton);
-    sendMouse(view, QEvent::MouseButtonRelease, afterPan, Qt::LeftButton, Qt::NoButton);
+    sendMouse(view, QEvent::MouseMove, afterPan + QPoint(2, 1), Qt::NoButton, Qt::LeftButton);
+    sendMouse(view, QEvent::MouseButtonRelease, afterPan + QPoint(2, 1), Qt::LeftButton, Qt::NoButton);
     check(scene.selectedItems().isEmpty(), label + ": a click on empty canvas kept the selection");
     check(pixelsApart(view, beforeClick, afterPan) == 0, label + ": a click moved the canvas");
 
@@ -488,6 +492,16 @@ void testDragPans(DiagramScene& scene, DiagramView& view, const std::string& lab
     check(block->pos() == blockPos, label + ": a middle-drag moved the block");
     check(pixelsApart(view, blockCenter, windowCenter + QPoint(120, -80)) == 0,
           label + ": a middle-drag over a block did not pan");
+
+    const QPoint chordStart = view.mapFromScene(blockCenter);
+    const QPoint chordEnd = chordStart + QPoint(-40, 20);
+    sendMouse(view, QEvent::MouseButtonPress, chordStart, Qt::MiddleButton, Qt::MiddleButton);
+    sendMouse(view, QEvent::MouseButtonPress, chordStart, Qt::LeftButton, Qt::MiddleButton | Qt::LeftButton);
+    sendMouse(view, QEvent::MouseButtonRelease, chordStart, Qt::LeftButton, Qt::MiddleButton);
+    sendMouse(view, QEvent::MouseMove, chordEnd, Qt::NoButton, Qt::MiddleButton);
+    sendMouse(view, QEvent::MouseButtonRelease, chordEnd, Qt::MiddleButton, Qt::NoButton);
+    check(pixelsApart(view, blockCenter, chordEnd) == 0,
+          label + ": releasing a second button ended the middle-button pan");
 
     // --- Space + left-drag over a block pans too.
     drag(view, Qt::MiddleButton, view.mapFromScene(blockCenter), windowCenter, 4);
@@ -554,7 +568,7 @@ void testEditorPickerAlwaysVisible()
     // Try the narrowest window the user can make, then common sizes. A
     // request below the minimum is raised to the minimum by Qt.
     window.show();
-    for (const int width : {200, 1280, 1440}) {
+    auto checkAtWidth = [&](int width) {
         window.resize(width, 800);
         QApplication::processEvents();
 
@@ -569,9 +583,45 @@ void testEditorPickerAlwaysVisible()
         auto* overflow = toolbar->findChild<QToolButton*>(QStringLiteral("qt_toolbar_ext_button"));
         check(overflow == nullptr || !overflow->isVisible(),
               "toolbar items overflow at window width " + std::to_string(window.width()));
+    };
+    for (const int width : {200, 1280, 1440}) {
+        checkAtWidth(width);
     }
+    const auto scale = circus::ui::currentUiScale();
+    auto* large = window.findChild<QAction*>(QStringLiteral("uiScaleLargeAction"));
+    auto* normal = window.findChild<QAction*>(QStringLiteral("uiScaleNormalAction"));
+    check(large && normal, "UI size actions should exist");
+    large->trigger();
+    check(window.minimumWidth() <= 1280, "switching to large text should preserve the 1280-pixel layout");
+    checkAtWidth(1280);
+    normal->trigger();
+    checkAtWidth(1280);
+    circus::ui::applyCircusTheme(*qApp, circus::ui::ThemeMode::Dark, scale);
+    QSettings().remove(QStringLiteral("view/uiScale"));
     pass("the \"Open HDL in\" editor picker is fully visible from the minimum window width (" +
          std::to_string(window.minimumWidth()) + " px) up");
+}
+
+void testSimulationToolbar()
+{
+    using circus::ui::SimToolbar;
+    SimToolbar toolbar;
+    auto* readout = toolbar.findChild<QLabel*>(QStringLiteral("cycleReadout"));
+    check(readout != nullptr && !toolbar.hasCycles(), "new simulation toolbar should be empty");
+    int emissions = 0;
+    QObject::connect(&toolbar, &SimToolbar::cycleChanged, [&emissions](int, quint64) { ++emissions; });
+    toolbar.setCycles({0, std::numeric_limits<uint64_t>::max()}, QStringLiteral("100 ps"));
+    check(emissions == 1 && toolbar.currentTime() == 0 && readout->text().contains(QStringLiteral("0 ps")),
+          "loading cycles should emit once at zero");
+    toolbar.goToCycle(20);
+    check(emissions == 2 && toolbar.currentCycle() == 1 &&
+              readout->text().contains(QStringLiteral("1844674407370955161500 ps")),
+          "cycle index should clamp and large times should stay exact");
+    toolbar.setCycles({}, QStringLiteral("1 ns"));
+    check(emissions == 2 && !toolbar.hasCycles() && toolbar.currentCycle() == 0 &&
+              readout->text() == QStringLiteral("No waveform loaded"),
+          "an empty cycle list should reset controls and readout");
+    pass("Simulation toolbar resets empty timelines, clamps playback, and displays exact times");
 }
 
 // -----------------------------------------------------------------------------
@@ -853,6 +903,10 @@ void testSvgShapeLoader()
     }
     const QPainterPath badLoaded = circus::ui::loadSvgVectorPath(badSvgPath, &err);
     check(badLoaded.isEmpty(), "malformed SVG with +-5 / overflow should produce an empty path");
+    const QString parseError = err;
+    err.clear();
+    check(!parseError.isEmpty() && circus::ui::loadSvgVectorPath(badSvgPath, &err).isEmpty() &&
+              err == parseError, "cached SVG failures must preserve the error message");
 
     pass("SvgShapeLoader: built-in EDA silhouettes, custom SVG parsing, and malformed input rejection");
 }
@@ -877,7 +931,7 @@ void testGroupingTunnelsAndPinning()
         b.h = 100.0;
         diag.blocks.push_back(b);
     };
-    addMod("col0", 60.0, 100.0);
+    addMod("col0", 62.5, 101.25);
     addMod("col1", 460.0, 100.0);
     addMod("col2", 900.0, 100.0); // > 580px from col0 -> becomes a Net Tunnel
 
@@ -901,6 +955,8 @@ void testGroupingTunnelsAndPinning()
 
     DiagramScene scene;
     scene.loadDiagram(diag);
+    check(scene.diagram().blocks.front().x == 62.5 && scene.diagram().blocks.front().y == 101.25,
+          "loading should preserve saved coordinates between grid lines");
 
     // 1. Bidirectional pair collapses to strictly ONE visible grouped wire.
     int visiblePairWires = 0;
@@ -917,6 +973,14 @@ void testGroupingTunnelsAndPinning()
     check(bundleRep->isGrouped() && bundleRep->isBidirectional(),
           "collapsed bidirectional bundle should be marked grouped and bidirectional");
 
+    scene.setFindings({{circus::FindingSeverity::Error, "width-mismatch", "Hidden wire mismatch",
+                        "w_fwd2", {}}});
+    check(bundleRep->toolTip().contains(QStringLiteral("Hidden wire mismatch")),
+          "a finding on a hidden wire should appear on its visible bundle");
+    scene.clearFindings();
+    check(!bundleRep->toolTip().contains(QStringLiteral("Hidden wire mismatch")),
+          "clearing findings should remove hidden wire findings from the bundle");
+
     // 2. Long-range wire is a hidden Net Tunnel at rest, materializes on select,
     //    and respects setShowAllBusWires(true).
     circus::ui::WireItem* longWire = scene.findWireItem(QStringLiteral("w_long"));
@@ -926,6 +990,8 @@ void testGroupingTunnelsAndPinning()
 
     scene.selectElement(QStringLiteral("col0"));
     check(!longWire->isHiddenTunnel(), "selecting col0 should spotlight its tunneled wire");
+    scene.findBlockItem(QStringLiteral("col1"))->setSelected(true);
+    check(!longWire->isHiddenTunnel(), "selecting two blocks should spotlight both sets of wires");
     scene.clearSelection();
     check(longWire->isHiddenTunnel(), "clearing selection should return bus rail to hidden tunnel");
 
@@ -947,6 +1013,18 @@ void testGroupingTunnelsAndPinning()
         if (w->id() != QStringLiteral("w_long") && w->isVisible()) ++visibleAfterUnpin;
     }
     check(visibleAfterUnpin == 1, "unpinning should collapse back to 1 wire");
+
+    check(scene.undo() && scene.findWireItem(QStringLiteral("w_fwd2"))->wire().pinned,
+          "one undo should restore a pin removed from a grouped wire");
+    check(scene.redo() && !scene.findWireItem(QStringLiteral("w_fwd2"))->wire().pinned,
+          "redo should restore the collapsed wire");
+    scene.selectElement(QStringLiteral("w_fwd1"));
+    scene.deleteWire(QStringLiteral("w_fwd2"));
+    check(scene.findWireItem(QStringLiteral("w_fwd2")) == nullptr &&
+              scene.findWireItem(QStringLiteral("w_fwd1"))->isSelected(),
+          "deleting a hidden wire by ID should preserve its selected bundle representative");
+    check(scene.undo() && scene.findWireItem(QStringLiteral("w_fwd2")) != nullptr,
+          "undo should restore a deleted hidden wire");
 
     pass("Grouping, Net Tunnels, Click-to-Trace, and external signal pinning");
 }
@@ -1056,6 +1134,15 @@ void testNestedModuleDrillDown()
     check(window.openPath(coreTilePath), "failed to open core_tile.circus.json");
     QApplication::processEvents();
 
+    QString error;
+    check(!window.openPath(coreTilePath + QStringLiteral(".missing"), &error) &&
+              error.contains(QStringLiteral(".missing")), "missing diagrams should return a noninteractive error");
+    check(!window.loadVcd(coreTilePath, &error) && error.contains(QStringLiteral("enddefinitions")),
+          "invalid VCD input should return the parser error without a dialog");
+    check(!window.selectElement(QStringLiteral("missing-block")) &&
+              window.currentTopModule() == QStringLiteral("core_tile"),
+          "failed startup requests should leave the open diagram intact");
+
     check(window.hierarchyDepth() == 0, "root diagram starts at hierarchy depth 0");
     check(!breadcrumbBar->isVisible(), "breadcrumb bar should be hidden at root level");
     check(!upAction->isEnabled(), "navigateUpAction should be disabled at root level");
@@ -1145,6 +1232,13 @@ void testNestedModuleDrillDown()
         outPin.instanceName = "val";
         outPin.width = 8;
         leafDiag.blocks.push_back(outPin);
+
+        circus::DiagramBlock controller;
+        controller.id = "b_fsm";
+        controller.instanceName = "u_fsm";
+        controller.moduleName = "controller";
+        controller.fsm = circus::makeDefaultFsmSpec();
+        leafDiag.blocks.push_back(controller);
     }
 
     const QString topPath = tmp.filePath(QStringLiteral("dual_top.circus.json"));
@@ -1166,15 +1260,21 @@ void testNestedModuleDrillDown()
             << "    $var wire 1 ! clk $end\n"
             << "    $scope module u_a $end\n"
             << "      $var wire 8 \" val $end\n"
+            << "      $scope module u_fsm $end\n"
+            << "        $var reg 1 % state $end\n"
+            << "      $upscope $end\n"
             << "    $upscope $end\n"
             << "    $scope module u_b $end\n"
             << "      $var wire 8 # val $end\n"
+            << "      $scope module u_fsm $end\n"
+            << "        $var reg 1 & state $end\n"
+            << "      $upscope $end\n"
             << "    $upscope $end\n"
             << "  $upscope $end\n"
             << "$upscope $end\n"
             << "$enddefinitions $end\n"
-            << "#0\n0!\nb10101010 \"\nb01010101 #\n"
-            << "#10\n1!\n";
+            << "#0\n0!\nb10101010 \"\nb01010101 #\n0%\n1&\n"
+            << "#10\n1!\n#20\n0!\nx&\n#30\n1!\n";
     }
 
     // Write SV files for RTL-generated drill-down of sub_pipe.
@@ -1205,6 +1305,9 @@ void testNestedModuleDrillDown()
           "u_a.val liveSource should name u_a.val");
     check(scopeLabel->isVisible() && scopeLabel->text().contains(QStringLiteral("u_a")),
           "breadcrumb scope label should show VCD scope u_a");
+    auto* fsmA = window.openFsmEditor(QStringLiteral("b_fsm"));
+    check(fsmA && fsmA->fsmScene()->findStateItem(QStringLiteral("st_idle"))->isSimActive(),
+          "the FSM in u_a should highlight its IDLE state");
 
     // Back up, then drill into u_b -> val must be 0x55 from tb.dut.u_b.val.
     check(window.navigateUp(), "navigateUp from u_a failed");
@@ -1215,6 +1318,21 @@ void testNestedModuleDrillDown()
           "u_b.val should read 0x55, got: " + (valPinB ? valPinB->liveValue().toStdString() : "<null>"));
     check(valPinB->liveSource().contains(QStringLiteral("u_b.val")),
           "u_b.val liveSource should name u_b.val");
+    auto* fsmB = window.openFsmEditor(QStringLiteral("b_fsm"));
+    check(fsmB && fsmB->fsmScene()->findStateItem(QStringLiteral("st_active"))->isSimActive(),
+          "the identically named FSM in u_b should highlight its own ACTIVE state");
+    bool scopedFsmWire = false;
+    for (auto* wire : fsmB->threeBlockScene()->wireItems()) {
+        if (wire->wire().signalName == "state" &&
+            wire->liveSource().contains(QStringLiteral("u_b.u_fsm.state"))) {
+            scopedFsmWire = true;
+        }
+    }
+    check(scopedFsmWire, "the 3-Block HDL state wire should use the same instance scope");
+    window.goToCycle(1);
+    for (auto* state : fsmB->fsmScene()->stateItems()) {
+        check(!state->isSimActive(), "an unknown state must not pick up another instance's value");
+    }
     check(window.navigateUp(), "navigateUp from u_b failed");
 
     // Create Blank subdiagram for b_gen -> should seed pin 'x' from parent wire.
@@ -1295,13 +1413,16 @@ void testFsmEditorWorkflow()
 
     auto* fsmScene = editor->fsmScene();
     QApplication::processEvents(); // The fit runs one event-loop pass after opening.
+    DiagramView* stateView = nullptr;
     for (auto* view : editor->findChildren<DiagramView*>()) {
         if (view->scene() == fsmScene) {
-            check(view->visibleSceneRect().contains(fsmScene->itemsBoundingRect()) &&
-                      view->zoomFactor() > 0.3,
-                  "a newly opened FSM tab should show the whole state diagram at a readable size");
+            stateView = view;
+            break;
         }
     }
+    check(stateView && stateView->visibleSceneRect().contains(fsmScene->itemsBoundingRect()) &&
+              stateView->zoomFactor() > 0.3,
+          "a newly opened FSM tab should show the whole state diagram at a readable size");
 
     auto sendSceneMouse = [&](QEvent::Type type, const QPointF& pos, Qt::MouseButton btn, Qt::MouseButtons btns) {
         QGraphicsSceneMouseEvent ev(type);
@@ -1315,6 +1436,7 @@ void testFsmEditorWorkflow()
 
     // 2. Add state + drag-click transition from state rim -> inline condition commit.
     auto* stNew = fsmScene->addNewState(QPointF(280.0, 120.0));
+    const QString newStateName = QString::fromStdString(stNew->state().name);
     auto* st0 = fsmScene->stateItems()[0];
     const QPointF st0Orig = st0->pos();
     const QPointF rimStart = st0->pos() + QPointF(st0->effectiveRadius() - 2.0, 0.0);
@@ -1348,7 +1470,7 @@ void testFsmEditorWorkflow()
     check(fsmScene->undo(), "FSM undo should restore deleted transition");
 
     // Live SV preview, VCD highlight, and read-only 3-Block HDL tab.
-    check(editor->generatedSystemVerilog().contains(QString::fromStdString(stNew->state().name)),
+    check(editor->generatedSystemVerilog().contains(newStateName),
           "live SV preview should reflect new state");
     fsmScene->setSimulationState(QStringLiteral("ACTIVE"), QStringLiteral("IDLE"));
     check(fsmScene->findStateItem(QStringLiteral("st_active"))->isSimActive(),
@@ -1413,6 +1535,88 @@ void testFsmEditorWorkflow()
           "deleting an FSM block on the main canvas should close its orphaned FSM tab");
 
     pass("FSM Editor UI: drag-connect, inline edit, read-only 3-Block, table Delete/Ctrl+Z, Block undo preservation");
+}
+
+void testFsmSaveAndValidation()
+{
+    QTemporaryDir tmp;
+    check(tmp.isValid(), "could not create an FSM persistence fixture");
+    const QString path = tmp.filePath(QStringLiteral("controller.circus.json"));
+    circus::Diagram diagram;
+    circus::DiagramBlock block;
+    block.id = "b_fsm";
+    block.instanceName = "u_fsm";
+    block.moduleName = "controller";
+    block.fsm = circus::makeDefaultFsmSpec();
+    block.fsm->states.front().x = 123.0;
+    block.fsm->states.front().color = "#263c59";
+    block.fsm->states.front().radius = 124.5;
+    block.fsm->transitions.front().mealyOutputs.push_back({"busy", "1'b1", "done"});
+    circus::FsmTransition invalid;
+    invalid.id = "dangling_edge";
+    invalid.fromStateId = "st_idle";
+    invalid.toStateId = "st_1";
+    block.fsm->transitions.push_back(invalid);
+    diagram.blocks.push_back(block);
+    check(circus::saveDiagramToFile(diagram, path.toStdString()), "could not write FSM diagram");
+
+    circus::ui::MainWindow window;
+    window.show();
+    check(window.openPath(path), "could not open FSM persistence fixture");
+    auto* editor = window.openFsmEditor(QStringLiteral("b_fsm"));
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("centralTabs"));
+    auto* save = window.findChild<QAction*>(QStringLiteral("saveDiagramAction"));
+    check(editor && tabs && save, "FSM persistence widgets should exist");
+    QApplication::processEvents();
+    check(tabs->tabText(1).contains(QStringLiteral("[FSM !]")),
+          "an invalid FSM should show a validation badge when first opened");
+
+    auto* scene = editor->fsmScene();
+    auto* state = scene->findStateItem(QStringLiteral("st_idle"));
+    check(state && state->pos().x() == 123.0, "opening an FSM should preserve off-grid coordinates");
+    state->setSelected(true);
+    auto* stateOutputs = editor->findChild<QTableWidget*>(QStringLiteral("fsmStateOutputsTable"));
+    check(stateOutputs && stateOutputs->item(0, 1), "state outputs must be editable");
+    stateOutputs->cellChanged(0, 1);
+    check(state->state().color == "#263c59" && state->state().radius == 124.5,
+          "Inspector edits must retain custom colors and nonstandard radii");
+    QKeyEvent rename(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
+    QApplication::sendEvent(scene, &rename);
+    auto* edit = editor->findChild<QLineEdit*>(QStringLiteral("fsmInlineStateNameEdit"));
+    check(edit && edit->isVisible(), "F2 should open the inline state name editor");
+    edit->setText(QStringLiteral("WAITING"));
+    edit->setModified(true);
+    save->trigger();
+
+    circus::Diagram persisted;
+    check(circus::loadDiagramFromFile(path.toStdString(), persisted), "could not read saved FSM diagram");
+    check(!window.isWindowModified() && persisted.blocks.size() == 1 && persisted.blocks.front().fsm,
+          "successful save should persist one FSM and clear the modified flag");
+    const auto& spec = *persisted.blocks.front().fsm;
+    check(spec.states.front().name == "WAITING" && spec.states.front().x == 123.0 &&
+              spec.findTransition("dangling_edge") != nullptr,
+          "Save should commit the inline state name and round-trip untouched FSM data");
+    scene->clearSelection();
+    auto* edge = scene->findTransitionItem(QStringLiteral("tr_1"));
+    check(edge != nullptr, "default FSM should have an editable transition");
+    edge->setSelected(true);
+    auto* outputs = editor->findChild<QTableWidget*>(QStringLiteral("fsmTransMealyTable"));
+    check(outputs && outputs->item(0, 2) && outputs->item(0, 2)->text() == "done",
+          "transition output conditions should appear in the Inspector");
+    outputs->cellChanged(0, 1);
+    check(edge->transition().mealyOutputs.front().condition == "done",
+          "a no-op transition edit must retain the output guard");
+    auto* added = scene->addNewState(QPointF(480.0, 120.0));
+    check(added->id() != QStringLiteral("st_1"), "a new state must not bind a broken transition");
+    auto* remove = editor->findChild<QPushButton*>(QStringLiteral("removeBrokenTransition"));
+    check(remove && !remove->isHidden(), "a broken transition should be removable from validation");
+    remove->click();
+    check(!scene->findTransitionItem(QStringLiteral("dangling_edge")) &&
+              scene->findStateItem(QStringLiteral("st_idle")) && remove->isHidden(),
+          "removing a broken edge should leave its surviving state intact");
+    check(scene->undo() && scene->findTransitionItem(QStringLiteral("dangling_edge")),
+          "removal of a broken transition should be undoable");
+    pass("FSM save commits inline edits and preserves loaded coordinates and validation errors");
 }
 
 // -----------------------------------------------------------------------------
@@ -1520,6 +1724,7 @@ int main(int argc, char* argv[])
     circus::ui::applyCircusTheme(app, circus::ui::ThemeMode::Dark, circus::ui::UiScale::Large);
     testEditorPickerAlwaysVisible();
     circus::ui::applyCircusDarkTheme(app);
+    testSimulationToolbar();
     testOpenTestbenchMenu();
     testUndoRedo();
     testViewSettings();
@@ -1528,6 +1733,7 @@ int main(int argc, char* argv[])
     testSinglePortOutputFanOut();
     testNestedModuleDrillDown();
     testFsmEditorWorkflow();
+    testFsmSaveAndValidation();
     testWireObstacleAvoidance();
     testAppIcon();
 

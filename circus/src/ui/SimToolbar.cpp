@@ -23,6 +23,7 @@
 #include <QToolButton>
 
 #include <algorithm>
+#include <utility>
 
 namespace circus::ui {
 
@@ -71,7 +72,8 @@ SimToolbar::SimToolbar(QWidget* parent) : QToolBar(tr("Simulation"), parent)
     addWidget(prevButton_);
 
     slider_ = new QSlider(Qt::Horizontal, this);
-    slider_->setMinimumWidth(220);
+    slider_->setMinimumWidth(100);
+    slider_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     slider_->setToolTip(tr("Drag to scrub through cycles"));
     addWidget(slider_);
 
@@ -107,9 +109,13 @@ SimToolbar::SimToolbar(QWidget* parent) : QToolBar(tr("Simulation"), parent)
     clearCycles();
 }
 
-void SimToolbar::setCycles(const std::vector<uint64_t>& cycleTimes, const QString& timescale)
+void SimToolbar::setCycles(std::vector<uint64_t> cycleTimes, const QString& timescale)
 {
-    cycleTimes_ = cycleTimes;
+    if (cycleTimes.empty()) {
+        clearCycles();
+        return;
+    }
+    cycleTimes_ = std::move(cycleTimes);
     timescale_ = timescale.isEmpty() ? QStringLiteral("1ns") : timescale;
 
     const int last = std::max(0, static_cast<int>(cycleTimes_.size()) - 1);
@@ -122,11 +128,8 @@ void SimToolbar::setCycles(const std::vector<uint64_t>& cycleTimes, const QStrin
         cycleSpin_->setRange(0, last);
     }
 
-    const bool enabled = !cycleTimes_.empty();
-    for (QWidget* w : {static_cast<QWidget*>(prevButton_), static_cast<QWidget*>(nextButton_),
-                       static_cast<QWidget*>(slider_), static_cast<QWidget*>(cycleSpin_)}) {
-        w->setEnabled(enabled);
-    }
+    slider_->setEnabled(last > 0);
+    cycleSpin_->setEnabled(last > 0);
 
     currentCycle_ = -1; // Force goToCycle(0) to emit
     goToCycle(0);
@@ -168,10 +171,15 @@ QString SimToolbar::currentClock() const
 
 uint64_t SimToolbar::currentTime() const
 {
-    if (currentCycle_ < 0 || currentCycle_ >= static_cast<int>(cycleTimes_.size())) {
-        return 0;
+    return timeAtCycle(currentCycle_).value_or(0);
+}
+
+std::optional<uint64_t> SimToolbar::timeAtCycle(int index) const
+{
+    if (index < 0 || static_cast<size_t>(index) >= cycleTimes_.size()) {
+        return std::nullopt;
     }
-    return cycleTimes_[static_cast<size_t>(currentCycle_)];
+    return cycleTimes_[static_cast<size_t>(index)];
 }
 
 void SimToolbar::setRunning(bool running)
@@ -190,6 +198,8 @@ void SimToolbar::goToCycle(int index)
         return;
     }
     currentCycle_ = index;
+    prevButton_->setEnabled(index > 0);
+    nextButton_->setEnabled(static_cast<size_t>(index) + 1 < cycleTimes_.size());
 
     {
         // Keep the slider and spinbox in step without re-entering here.
@@ -219,13 +229,15 @@ QString SimToolbar::formatTime(uint64_t time) const
 {
     // A VCD timescale is a multiplier and a unit, e.g. "10 ps": the real
     // time of a VCD timestamp is timestamp * 10 ps.
-    static const QRegularExpression pattern(QStringLiteral("^\\s*(\\d+)\\s*([a-zA-Z]+)\\s*$"));
+    static const QRegularExpression pattern(QStringLiteral("^\\s*1(0{0,2})\\s*([a-zA-Z]+)\\s*$"));
     const QRegularExpressionMatch match = pattern.match(timescale_);
     if (!match.hasMatch()) {
         return QString::number(time);
     }
-    const quint64 multiplier = match.captured(1).toULongLong();
-    return QStringLiteral("%1 %2").arg(static_cast<quint64>(time) * multiplier).arg(match.captured(2));
+    // Legal multipliers are 1, 10, and 100. Append zeros so large VCD times
+    // still display exactly when the converted time exceeds uint64_t.
+    return QStringLiteral("%1%2 %3")
+        .arg(QString::number(time), time == 0 ? QString() : match.captured(1), match.captured(2));
 }
 
 } // namespace circus::ui

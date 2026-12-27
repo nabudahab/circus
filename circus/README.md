@@ -34,7 +34,13 @@ ctest --test-dir build --output-on-failure
 ./build/circus                              # Start with an empty diagram
 ./build/circus path/to/design.circus.json   # Open an existing diagram
 ./build/circus path/to/project/             # Open a project folder (first *.circus.json + RTL files)
+./build/circus design.circus.json --vcd trace.vcd --cycle 3 --screenshot cycle-3.png
 ```
+
+For a screenshot without a display, set `QT_QPA_PLATFORM=offscreen`. Use a
+`.png` destination. A missing or invalid input, unknown `--select` ID or
+failed screenshot write returns a nonzero exit code and prints the error.
+`--cycle` requires `--vcd` and a nonnegative index. The first cycle is zero.
 
 ---
 
@@ -98,17 +104,18 @@ The codebase has two layers:
 ### 1. Generate RTL from Diagram
 * **Entry:** `RTL > Generate RTL...` (`Ctrl+G`) or main toolbar **Generate RTL**.
 * **How it works:** `MainWindow::generateRtl()` calls `generateRtlFromDiagram()` with `generateTestbench = true` and `overwriteExisting = false`.
-* **Output:** Writes `<topModule>_pkg.sv` (when enums are defined), `<iface>.sv` (with `initiator` and `target` modports), `<module>.sv` skeletons (with inferred ports and safe `'0` default drivers), `<topModule>.sv` (structural wiring), and `tb_<topModule>.sv` (10 ns clock, 2-cycle reset, 40-cycle deterministic stimulus, and `$dumpfile("<topModule>.vcd")`). Existing `.sv` files are preserved untouched, `rtlFiles_` is updated, and module blocks automatically link to their `module <name>` declaration lines.
+* **Output:** Writes the enum package when needed, interfaces, submodules, the structural top and `tb_<topModule>.sv`. The generated testbench releases reset on the falling edge after two rising edges, applies 40 cycles of stimulus and dumps `<topModule>.vcd`. Generate RTL checks for conflicting output names before writing and preserves existing files and symbolic links. The editor updates its source list and links modules to their declaration lines.
 
 ### 2. Import Diagram from RTL
 * **Entry:** `RTL > Import from RTL Files...` (`Ctrl+I`) or `RTL > Import from RTL Folder...` (skips `build/`, `obj_dir/`, hidden directories, etc., and places `*_pkg.sv` files first).
 * **How it works:** Runs `elaborateRtlWithSlang()` + `diagramFromRtl()` on a background `QThread` so the GUI stays responsive.
-* **Output:** Extracts enums and interfaces, hides the primary clock/reset from the canvas while turning remaining top-level ports into `InputPin`/`OutputPin` blocks, turns submodule instances into `Module` blocks linked to their declaration `file:line`, converts inter-module nets and interface instances into `DiagramWire`s, and arranges everything left-to-right with `autoLayoutDiagram()`.
+* **Output:** Extracts enums and interfaces, hides the first recognized single-bit clock input and reset input, and keeps secondary clocks and resets visible. The importer links module blocks to their declarations, converts inter-module nets and interfaces into wires, and arranges everything left to right with `autoLayoutDiagram()`.
 
 ### 3. Verilator Cycle-by-Cycle Playback
 * **Entry:** `Simulation > Run Verilator` (`Ctrl+R`), bottom toolbar **Run Verilator**, or **Load VCD...** (`Ctrl+L`) for an existing `.vcd`.
 * **How it works:** `MainWindow::runVerilator()` locates `tb_<topModule>` in the design's RTL sources, builds and runs it via `runVerilatorSimulation()` in `<projectDir>/build/circus-sim` on a background thread, and loads the resulting `.vcd` into `VcdWaveform`.
-* **Playback:** `loadVcd()` populates the `Clock` dropdown in `SimToolbar` with 1-bit clock candidates and calls `VcdWaveform::extractClockCycles()` for rising edges. Scrubbing the cycle slider, spinbox, or `<` / `>` buttons (`Alt+Left` / `Alt+Right`) triggers `DiagramScene::updateLiveValues()`, updating every wire pill and pin pill on the canvas.
+* **Playback:** Choose a clock to step through its rising edges with the slider, spinbox or **Alt+Left** and **Alt+Right**. With no rising edges, the timeline uses every timestamp, including initial values at time zero. When several values arrive at the same time, playback and edge detection use the final value. Nested diagrams and FSM tabs read from the active instance scope.
+* If simulation stops after a final `#` or before a value's signal identifier, Circus keeps the completed samples. A malformed timestamp or scalar change in the middle of a dump still reports an error.
 
 ### 4. Open HDL in VS Code / Zed (and Other IDEs)
 * **Entry:** Double-click any inline `always_comb`/`always_ff` block or pin on the canvas, right-click any block → **Open HDL in IDE**, click **Open HDL in \<IDE\>** in the Inspector, use the toolbar **HDL** button, or double-click a finding in the **Problems** dock.
@@ -136,4 +143,9 @@ The codebase has two layers:
 ### 8. Visual FSM Editor & Live State Replay
 * **Entry:** Click **FSM** in the toolbar to place a new FSM block, or double-click any existing FSM block (such as `u_fsm` in `examples/pwm-controller/pwm_top.circus.json`) to open it in a tab.
 * **Editing & codegen:** Add states, drag from a state's outer rim to draw transitions, edit guard conditions inline, configure Moore/Mealy outputs in the **Outputs Matrix**, inspect the canonical **3-Block HDL** layout, and generate latch-free SystemVerilog-2012 via `FsmGenerator`.
-* **Live replay:** Whenever a VCD simulation is loaded, scrubbing the cycle timeline highlights the active state and taken transition directly inside the FSM tab.
+* **Live replay** highlights the current state in the selected instance. The VCD must contain the FSM instance name, including for a standalone testbench. A missing instance or unknown value clears the highlight. Circus highlights an edge only when the state changes and a single transition connects the two sampled states.
+* **Transition outputs** can each have their own condition in the Inspector. When a transition refers to a missing state, use **Remove broken transition** in the SystemVerilog preview to remove the edge without deleting the surviving state. The tooltip identifies the endpoints. Undo restores the edge.
+
+### 9. Wire groups and custom shapes
+* Select a group in the Inspector to see each member's waveform signal, bit range, sample time and any mismatch. Pin a member to show it separately. Undo and Redo cover both pinning and unpinning.
+* Custom SVG shapes support rectangles, circles, ellipses, polygons, polylines and paths. Use absolute or relative `M`, `L`, `H`, `V`, `C`, `Q` and `Z` path commands. Flatten transforms and convert arcs to curves before importing.

@@ -12,7 +12,7 @@ SystemVerilog RTL as interactive functional block diagrams.
 - **Visual FSM generator & live state replay:** Draw states and drag-connect
   transitions directly on the canvas, edit conditions inline, inspect the
   canonical **3-Block HDL** view, generate latch-free SystemVerilog-2012, and
-  watch active states and transitions highlight during simulation replay.
+  replay the active state and any unambiguous state changes during simulation.
 - **Diagram → SystemVerilog:** Draw modules, pins, interfaces, and enums, then
   generate clean SystemVerilog (`<top>_pkg.sv`, `interface` files with modports,
   module skeletons, top-level wiring, and a Verilator-ready testbench).
@@ -27,8 +27,8 @@ SystemVerilog RTL as interactive functional block diagrams.
   (e.g. `ALU_ADD`, `ALU_SUB`), **Hex**, **Binary**, **Unsigned Decimal**, or
   **Signed Decimal** (including 4-state `x`/`z`).
 - **Grouped connections & pinning:** Parallel signals between the same two
-  blocks collapse into one clean wire by default; click to inspect/expand or pin
-  individual signals externally onto the canvas.
+  blocks collapse into one wire by default. Inspect or expand the group, or pin
+  individual signals to the canvas. Undo and Redo also cover pinning and unpinning.
 - **Mismatch checking:** Compare your diagram against elaborated RTL to surface
   missing/extra instances, connections, interfaces, and width mismatches.
 - **Nested module drill-down:** Double-click any submodule block to open its

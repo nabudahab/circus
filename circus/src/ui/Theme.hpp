@@ -103,7 +103,7 @@ inline QColor portDot()       { return isLight() ? QColor(2, 132, 199)       : Q
 // --- Text on the canvas ------------------------------------------------------
 inline QColor textPrimary()   { return isLight() ? QColor(15, 23, 42)        : QColor(226, 232, 240); }
 inline QColor textMuted()     { return isLight() ? QColor(71, 85, 105)       : QColor(140, 152, 170); }
-inline QColor textDim()       { return isLight() ? QColor(100, 116, 139)     : QColor(92, 104, 122); }
+inline QColor textDim()       { return isLight() ? QColor(100, 116, 139)     : QColor(126, 141, 163); }
 
 // --- Highlights ----------------------------------------------------------------
 inline QColor accent()        { return isLight() ? QColor(2, 132, 199)       : QColor(56, 189, 248); }

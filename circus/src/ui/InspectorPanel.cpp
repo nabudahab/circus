@@ -36,6 +36,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -124,6 +125,8 @@ QLabel* makeTitle(const QString& text)
 {
     auto* label = new QLabel(text);
     label->setObjectName(QStringLiteral("inspectorTitle")); // Styled in Theme.cpp
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
     return label;
 }
 
@@ -132,6 +135,7 @@ QLabel* makeHint(const QString& text)
 {
     auto* label = new QLabel(text);
     label->setObjectName(QStringLiteral("inspectorHint"));
+    label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     return label;
 }
@@ -141,6 +145,8 @@ QLabel* makeLiveValueLabel()
 {
     auto* label = new QLabel;
     label->setObjectName(QStringLiteral("liveValue"));
+    label->setTextFormat(Qt::PlainText);
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     label->setWordWrap(true);
     return label;
@@ -149,6 +155,7 @@ QLabel* makeLiveValueLabel()
 QLabel* makeLiveSourceLabel()
 {
     auto* label = makeHint(QString());
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     return label;
 }
@@ -226,8 +233,8 @@ public:
         packageEdit_ = new QLineEdit(toQ(initial.packageName));
         packageEdit_->setPlaceholderText(tr("optional, e.g. alu_pkg"));
         widthSpin_ = new QSpinBox;
-        widthSpin_->setRange(1, 64);
-        widthSpin_->setValue(std::clamp(initial.width, 1, 64));
+        widthSpin_->setRange(1, std::max(64, initial.width));
+        widthSpin_->setValue(std::max(1, initial.width));
         widthSpin_->setSuffix(tr(" bits"));
         form->addRow(tr("Name"), nameEdit_);
         form->addRow(tr("Package"), packageEdit_);
@@ -456,7 +463,7 @@ private:
         table_->setCellWidget(row, 1, dir); // The table takes ownership
 
         auto* width = new QSpinBox;
-        width->setRange(1, 4096);
+        width->setRange(1, std::max(4096, signal.width));
         width->setValue(std::max(1, signal.width));
         table_->setCellWidget(row, 2, width);
 
@@ -498,7 +505,6 @@ InspectorPanel::InspectorPanel(DiagramScene* scene, QWidget* parent)
     scroll->setWidget(stack_);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -549,6 +555,7 @@ QWidget* InspectorPanel::buildDiagramPage()
     // Top-level settings.
     auto* topGroup = new QGroupBox(tr("Top Module"));
     auto* form = new QFormLayout(topGroup);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     topEdit_ = new QLineEdit;
     clockEdit_ = new QLineEdit;
     resetEdit_ = new QLineEdit;
@@ -631,6 +638,7 @@ QWidget* InspectorPanel::buildModulePage()
 
     auto* group = new QGroupBox(tr("Instance"));
     auto* form = new QFormLayout(group);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     moduleNameEdit_ = new QLineEdit;
     moduleNameEdit_->setPlaceholderText(tr("module type, e.g. alu"));
     instanceEdit_ = new QLineEdit;
@@ -664,7 +672,7 @@ QWidget* InspectorPanel::buildModulePage()
     form->addRow(tr("Module"), moduleNameEdit_);
     form->addRow(tr("Instance"), instanceEdit_);
     form->addRow(tr("Shape"), moduleShapeCombo_);
-    form->addRow(QString(), customSvgRow_);
+    form->addRow(customSvgRow_);
     form->addRow(tr("Description"), descriptionEdit_);
     layout->addWidget(group);
 
@@ -713,11 +721,11 @@ QWidget* InspectorPanel::buildModulePage()
     connect(instanceEdit_, &QLineEdit::editingFinished, this, &InspectorPanel::applyModuleEdits);
     connect(moduleShapeCombo_, &QComboBox::activated, this, &InspectorPanel::applyModuleEdits);
     connect(browseSvgButton_, &QPushButton::clicked, this, [this]() {
-        BlockItem* item = currentBlock();
+        const QPointer<BlockItem> item = currentBlock();
         if (item == nullptr) return;
         const QString file = QFileDialog::getOpenFileName(
             this, tr("Choose Custom Block Shape SVG"), QString(), tr("SVG Files (*.svg)"));
-        if (file.isEmpty()) return;
+        if (file.isEmpty() || item == nullptr || item != currentBlock()) return;
         QString err;
         if (loadSvgVectorPath(file, &err).isEmpty()) {
             QMessageBox::warning(this, tr("Custom SVG Shape"), err);
@@ -776,6 +784,7 @@ QWidget* InspectorPanel::buildPinPage()
 
     auto* group = new QGroupBox(tr("Top-Level Port"));
     auto* form = new QFormLayout(group);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     pinNameEdit_ = new QLineEdit;
     pinWidthSpin_ = new QSpinBox;
     pinWidthSpin_->setRange(1, 4096);
@@ -839,6 +848,7 @@ QWidget* InspectorPanel::buildWirePage()
     // Connection: net name and the port on each end.
     auto* group = new QGroupBox(tr("Connection"));
     auto* form = new QFormLayout(group);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     signalEdit_ = new QLineEdit;
     signalEdit_->setPlaceholderText(tr("net or interface instance name"));
     sourcePortEdit_ = new QLineEdit;
@@ -856,12 +866,13 @@ QWidget* InspectorPanel::buildWirePage()
     form->addRow(tr("Source port"), sourcePortEdit_);
     form->addRow(tr("Target port"), targetPortEdit_);
     form->addRow(tr("Kind"), kindCombo_);
-    form->addRow(QString(), wirePinCheck_);
+    form->addRow(wirePinCheck_);
     layout->addWidget(group);
 
     // Type: width or interface, enum type and edit buttons.
     auto* typeGroup = new QGroupBox(tr("Type"));
     auto* typeForm = new QFormLayout(typeGroup);
+    typeForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     wireWidthSpin_ = new QSpinBox;
     wireWidthSpin_->setRange(1, 4096);
     wireWidthSpin_->setKeyboardTracking(false);
@@ -871,7 +882,7 @@ QWidget* InspectorPanel::buildWirePage()
     interfaceCombo_ = new QComboBox;
     auto* ifaceEditButton = new QPushButton(tr("Edit Interface..."));
     typeForm->addRow(tr("Interface"), interfaceCombo_);
-    typeForm->addRow(QString(), ifaceEditButton);
+    typeForm->addRow(ifaceEditButton);
 
     wireEnumCombo_ = new QComboBox;
     auto* enumEditButton = new QPushButton(tr("Edit Enum..."));
@@ -880,13 +891,14 @@ QWidget* InspectorPanel::buildWirePage()
     enumButtons->addWidget(enumEditButton);
     enumButtons->addWidget(enumNewButton);
     typeForm->addRow(tr("Enum type"), wireEnumCombo_);
-    typeForm->addRow(QString(), enumButtons);
+    typeForm->addRow(enumButtons);
     layout->addWidget(typeGroup);
 
     // Display radix and live value.
     auto* liveGroup = new QGroupBox(tr("Value at Current Cycle"));
     auto* liveLayout = new QVBoxLayout(liveGroup);
     auto* formatForm = new QFormLayout;
+    formatForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     formatCombo_ = new QComboBox;
     fillFormatCombo(formatCombo_);
     formatForm->addRow(tr("Display"), formatCombo_);
@@ -911,8 +923,9 @@ QWidget* InspectorPanel::buildWirePage()
     }
     connect(wirePinCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         if (populating_ || currentId_.isEmpty()) return;
-        scene_->setWirePinned(currentId_, checked);
-        if (WireItem* w = scene_->findWireItem(currentId_)) {
+        const QString wireId = currentId_;
+        scene_->setWirePinned(wireId, checked);
+        if (WireItem* w = scene_->findWireItem(wireId)) {
             populating_ = true;
             showWire(w);
             populating_ = false;
@@ -959,7 +972,10 @@ QWidget* InspectorPanel::buildWirePage()
             applyWireEdits();
         }
     });
-    connect(deleteButton, &QPushButton::clicked, this, [this]() { scene_->deleteSelection(); });
+    connect(deleteButton, &QPushButton::clicked, this, [this]() {
+        scene_->deleteWire(currentId_);
+        refresh();
+    });
     return page;
 }
 
@@ -1062,6 +1078,11 @@ void InspectorPanel::showModule(const BlockItem* item)
     customSvgLabel_->setText(block.customSvgPath.empty()
                                  ? tr("(no SVG chosen)")
                                  : QFileInfo(toQ(block.customSvgPath)).fileName());
+    QString svgError;
+    if (block.shape == circus::BlockShape::CustomSvg && !block.customSvgPath.empty() &&
+        loadSvgVectorPath(toQ(block.customSvgPath), &svgError).isEmpty()) {
+        customSvgLabel_->setText(svgError);
+    }
     customSvgLabel_->setToolTip(toQ(block.customSvgPath));
     descriptionEdit_->setPlainText(toQ(block.description));
 
@@ -1075,7 +1096,7 @@ void InspectorPanel::showModule(const BlockItem* item)
                     : tr("Linked (file not found): %1").arg(toQ(block.childDiagram)));
         } else if (item->hasSubdiagram()) {
             subdiagramLabel_->setText(
-                tr("Found %1.circus.json in this folder.").arg(toQ(block.moduleName)));
+                tr("Found a matching subdiagram in this folder."));
         } else {
             subdiagramLabel_->setText(
                 tr("No subdiagram yet. Open to generate from RTL, link one, or start blank."));
@@ -1102,6 +1123,7 @@ void InspectorPanel::showPin(const BlockItem* item)
 
     pinTitle_->setText(block.kind == circus::BlockKind::InputPin ? tr("Input Pin") : tr("Output Pin"));
     pinNameEdit_->setText(toQ(block.instanceName));
+    pinWidthSpin_->setMaximum(std::max(4096, block.width));
     pinWidthSpin_->setValue(std::max(1, block.width));
     fillEnumCombo(pinEnumCombo_, block.enumType);
     selectFormat(pinFormatCombo_, item->displayFormat());
@@ -1113,19 +1135,7 @@ void InspectorPanel::showWire(const WireItem* item)
     currentId_ = item->id();
     showPage(wirePage_);
 
-    auto endText = [](const BlockItem* block, const std::string& port) {
-        if (block == nullptr) {
-            return QStringLiteral("?");
-        }
-        QString text = toQ(block->block().instanceName);
-        if (!port.empty()) {
-            text += QLatin1Char('.') + toQ(port);
-        }
-        return text;
-    };
-    wireEnds_->setText(QStringLiteral("%1   →   %2")
-                           .arg(endText(item->sourceBlock(), wire.sourcePort),
-                                endText(item->targetBlock(), wire.targetPort)));
+    showWireEnds(item);
 
     // Populate the Grouped Signals list whenever 2+ signals share (source -> target).
     const QList<WireItem*> siblings = scene_->groupWiresFor(item);
@@ -1137,18 +1147,7 @@ void InspectorPanel::showWire(const WireItem* item)
         wireGroupToggleBtn_->setText(expanded ? tr("Collapse to 1 Wire") : tr("Expand All on Canvas"));
         wireGroupList_->clear();
         for (const WireItem* sib : siblings) {
-            const circus::DiagramWire& sw = sib->wire();
-            QString label = toQ(sw.signalName.empty() ? sw.targetPort : sw.signalName);
-            if (sw.width > 1) {
-                label += QStringLiteral(" [%1b]").arg(sw.width);
-            }
-            if (sib->hasLiveValue()) {
-                label += QStringLiteral("  =  %1").arg(sib->liveValue());
-            }
-            if (sw.pinned) {
-                label += QStringLiteral("  [pinned]");
-            }
-            auto* row = new QListWidgetItem(label);
+            auto* row = new QListWidgetItem;
             row->setData(Qt::UserRole, sib->id());
             wireGroupList_->addItem(row);
             if (sib->id() == currentId_) {
@@ -1171,6 +1170,7 @@ void InspectorPanel::showWire(const WireItem* item)
     sourcePortEdit_->setEnabled(item->sourceBlock() != nullptr && !item->sourceBlock()->isPin());
     targetPortEdit_->setEnabled(item->targetBlock() != nullptr && !item->targetBlock()->isPin());
     kindCombo_->setCurrentIndex(std::max(0, kindCombo_->findData(static_cast<int>(wire.kind))));
+    wireWidthSpin_->setMaximum(std::max(4096, wire.width));
     wireWidthSpin_->setValue(std::max(1, wire.width));
     fillInterfaceCombo(interfaceCombo_, wire.interfaceName);
     fillEnumCombo(wireEnumCombo_, wire.enumType);
@@ -1179,23 +1179,46 @@ void InspectorPanel::showWire(const WireItem* item)
                       interfaceCombo_);
 }
 
+void InspectorPanel::showWireEnds(const WireItem* item)
+{
+    const circus::DiagramWire& wire = item->wire();
+    auto endText = [](const BlockItem* block, const std::string& port) {
+        if (block == nullptr) {
+            return QStringLiteral("?");
+        }
+        QString text = toQ(block->block().instanceName);
+        if (!port.empty()) {
+            text += QLatin1Char('.') + toQ(port);
+        }
+        return text;
+    };
+    wireEnds_->setText(QStringLiteral("%1   →   %2")
+                           .arg(endText(item->sourceBlock(), wire.sourcePort),
+                                endText(item->targetBlock(), wire.targetPort)));
+}
+
 void InspectorPanel::refreshLiveValue()
 {
     const bool live = scene_->hasLiveValues();
     if (WireItem* wire = currentWire()) {
         showLiveReadout(wireLiveValue_, wireLiveSource_, live, wire->liveValue(), wire->liveSource());
         // Keep live values inside the Grouped Signals list in sync as the user scrubs cycles.
-        if (wireGroupBox_->isVisible()) {
+        if (!wireGroupBox_->isHidden()) {
             for (int i = 0; i < wireGroupList_->count(); ++i) {
                 QListWidgetItem* row = wireGroupList_->item(i);
                 const WireItem* sib = scene_->findWireItem(row->data(Qt::UserRole).toString());
                 if (sib == nullptr) continue;
                 const circus::DiagramWire& sw = sib->wire();
                 QString label = toQ(sw.signalName.empty() ? sw.targetPort : sw.signalName);
-                if (sw.width > 1) label += QStringLiteral(" [%1b]").arg(sw.width);
+                if (sw.kind == circus::WireKind::Signal && sw.width > 1) {
+                    label += QStringLiteral(" [%1b]").arg(sw.width);
+                }
                 if (sib->hasLiveValue()) label += QStringLiteral("  =  %1").arg(sib->liveValue());
                 if (sw.pinned) label += QStringLiteral("  [pinned]");
                 row->setText(label);
+                row->setToolTip(sib->hasLiveValue()
+                    ? QStringLiteral("%1\n%2").arg(label, sib->liveSource())
+                    : label);
             }
         }
     } else if (BlockItem* block = currentBlock(); block != nullptr && block->isPin()) {
@@ -1322,6 +1345,8 @@ void InspectorPanel::applyWireEdits()
                            wire.enumType == before.enumType && wire.displayFormat == before.displayFormat;
     if (!unchanged) {
         scene_->updateWire(wire);
+        showWireEnds(item);
+        refreshLiveValue();
     }
 }
 

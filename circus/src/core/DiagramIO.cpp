@@ -641,6 +641,29 @@ bool loadDiagramFromFile(const std::string& filePath,
         }
         return false;
     }
+    // The editor also opens plain .json paths. Don't let an unrelated document
+    // or a newer diagram format appear as an empty design that Save can replace.
+    if (!root.hasKey("topModule") && !root.hasKey("blocks") && !root.hasKey("wires")) {
+        if (errorOut) *errorOut = "No diagram fields found in '" + filePath + "'";
+        return false;
+    }
+    if (root.hasKey("formatVersion") && root.atKey("formatVersion").asDouble() != 1.0) {
+        if (errorOut) *errorOut = "Unsupported diagram format version in '" + filePath + "'";
+        return false;
+    }
+    if (root.hasKey("topModule") && !root.atKey("topModule").isString()) {
+        if (errorOut) *errorOut = "Diagram topModule must be a string";
+        return false;
+    }
+    for (const char* key : {"blocks", "wires", "enums", "interfaces"}) {
+        if (!root.hasKey(key)) continue;
+        const auto& field = root.atKey(key);
+        if (!field.isArray() || !std::all_of(field.asArray().begin(), field.asArray().end(),
+                                              [](const JsonValue& item) { return item.isObject(); })) {
+            if (errorOut) *errorOut = std::string("Diagram field '") + key + "' must be an array of objects";
+            return false;
+        }
+    }
 
     // Build into a fresh Diagram first so `diagramOut` stays untouched on error.
     Diagram loaded;
@@ -693,8 +716,7 @@ bool loadDiagramFromFile(const std::string& filePath,
 //            RegFile writeback loops so forward dataflow stays left-to-right.
 //   Phase 3: Balanced longest-path layering (ASAP + ALAP slack compaction) so
 //            the graph uses compact columns instead of 14 nearly-empty ones.
-//   Phase 4: Multi-pass forward/backward Sugiyama barycenter sweeps + adjacent
-//            pair swaps to minimize wire crossings between columns.
+//   Phase 4: Forward and backward barycenter sweeps reduce wire crossings.
 //   Phase 5: Vertical Y-relaxation — gently pulls each block toward the average
 //            Y-center of its connected neighbors while strictly preserving
 //            non-overlapping vertical gaps.
@@ -914,10 +936,8 @@ void autoLayoutDiagram(Diagram& diagram) {
                 const int c = modLayer[u];
                 int minAllowed = 0;
                 int maxAllowed = maxModLayer;
-                for (size_t p = 0; p < modCount; ++p) {
-                    if (std::find(dagAdj[p].begin(), dagAdj[p].end(), u) != dagAdj[p].end()) {
-                        minAllowed = std::max(minAllowed, modLayer[p] + 1);
-                    }
+                for (size_t p : dagPred[u]) {
+                    minAllowed = std::max(minAllowed, modLayer[p] + 1);
                 }
                 for (size_t v : dagAdj[u]) {
                     maxAllowed = std::min(maxAllowed, modLayer[v] - 1);
@@ -997,10 +1017,10 @@ void autoLayoutDiagram(Diagram& diagram) {
     };
     refreshOrderPos();
 
+    std::vector<double> score(blockCount);
     auto sortColumnByBarycenter = [&](int c, bool useLeft) {
         auto& col = columns[static_cast<size_t>(c)];
         if (col.size() <= 1) return;
-        std::vector<double> score(blockCount, 0.0);
         for (size_t idx : col) {
             const auto& nbrs = useLeft ? leftNeighbors[idx] : rightNeighbors[idx];
             if (nbrs.empty()) {
@@ -1130,9 +1150,8 @@ std::string resolveChildDiagramPath(const DiagramBlock& block,
     const fs::path inputPath(parentDiagramPath);
     const bool parentIsFile = fs::is_regular_file(inputPath, ec);
     const fs::path parentDir = parentIsFile ? inputPath.parent_path() : inputPath;
-    if (parentDir.empty()) {
-        return {};
-    }
+    // A bare filename has an empty parent path. Joining it with a sibling
+    // filename resolves that sibling in the current working directory.
 
     auto tryCandidate = [&](const fs::path& candidate) -> std::string {
         std::error_code candEc;

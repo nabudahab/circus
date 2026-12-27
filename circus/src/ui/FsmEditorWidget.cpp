@@ -54,6 +54,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace circus::ui {
@@ -129,63 +130,35 @@ constexpr ColorPreset kStateColorPresets[] = {
     {"Olive",    "#38361a"}
 };
 
-// Decodes a VCD binary string (e.g. "010") into an FSM state name if known.
-// Handles arbitrary bit widths safely (including >64-state one-hot FSMs).
 QString decodeStateFromWaveform(const circus::VcdWaveform& waveform,
-                                const std::string& instanceName,
+                                int signalIndex,
                                 const circus::FsmSpec& fsm,
                                 const circus::EnumDef& stateEnum,
                                 uint64_t time) {
-    const std::string candidates[] = {
-        instanceName.empty() ? std::string("state") : (instanceName + ".state"),
-        "state"
-    };
-    for (const std::string& path : candidates) {
-        auto rawOpt = waveform.valueAtTime(path, time);
-        if (!rawOpt.has_value() || rawOpt->empty()) continue;
-        const std::string& raw = *rawOpt;
-
-        // Validate 2-state bits (0/1 only; X/Z cannot map to a known state).
-        bool allBinary = true;
-        for (char c : raw) {
-            if (c != '0' && c != '1') {
-                allBinary = false;
-                break;
-            }
-        }
-        if (!allBinary) continue;
-
-        if (fsm.encoding == circus::FsmEncoding::OneHot && raw.size() > 64) {
-            // For >64-bit one-hot, find the sole '1' bit from LSB.
-            int oneBitIndex = -1;
-            int oneCount = 0;
-            for (size_t i = 0; i < raw.size(); ++i) {
-                if (raw[raw.size() - 1 - i] == '1') {
-                    oneBitIndex = static_cast<int>(i);
-                    ++oneCount;
-                }
-            }
-            if (oneCount == 1 && oneBitIndex >= 0 &&
-                static_cast<size_t>(oneBitIndex) < fsm.states.size()) {
-                return QString::fromStdString(fsm.states[static_cast<size_t>(oneBitIndex)].name);
-            }
-            continue;
-        }
-
-        if (raw.size() > 64) {
-            // Reject >64-bit non-one-hot values cleanly instead of truncating.
-            continue;
-        }
-
-        uint64_t val = 0;
-        for (char c : raw) {
-            val = (val << 1) | static_cast<uint64_t>(c - '0');
-        }
-        if (auto name = stateEnum.lookup(val)) {
-            return QString::fromStdString(*name);
-        }
+    const auto raw = waveform.valueAtTime(signalIndex, time);
+    if (!raw || raw->empty() || raw->find_first_not_of("01") != std::string::npos) {
+        return {};
     }
-    return QString();
+
+    if (fsm.encoding == circus::FsmEncoding::OneHot) {
+        const size_t bit = raw->find('1');
+        if (bit != std::string::npos && bit == raw->rfind('1')) {
+            const size_t index = raw->size() - 1 - bit;
+            if (index < fsm.states.size()) {
+                return QString::fromStdString(fsm.states[index].name);
+            }
+        }
+        return {};
+    }
+    if (raw->size() > 64) {
+        return {};
+    }
+    uint64_t value = 0;
+    for (const char bit : *raw) {
+        value = (value << 1) | static_cast<uint64_t>(bit - '0');
+    }
+    const auto name = stateEnum.lookup(value);
+    return name ? QString::fromStdString(*name) : QString();
 }
 
 } // namespace
@@ -867,7 +840,7 @@ QWidget* FsmEditorWidget::buildTransitionPage() {
     form->addRow(tr("Guard Condition:"), transCondEdit_);
 
     transPrioritySpin_ = new QSpinBox(page);
-    transPrioritySpin_->setRange(0, 99);
+    transPrioritySpin_->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
     transPrioritySpin_->setKeyboardTracking(false);
     transPrioritySpin_->setToolTip(tr("Lower priority is evaluated first in if / else if"));
     form->addRow(tr("Priority:"), transPrioritySpin_);
@@ -890,9 +863,9 @@ QWidget* FsmEditorWidget::buildTransitionPage() {
 
     auto* mealyBox = new QGroupBox(tr("Mealy Outputs on Transition"), page);
     auto* mealyLay = new QVBoxLayout(mealyBox);
-    transMealyTable_ = new QTableWidget(0, 2, mealyBox);
+    transMealyTable_ = new QTableWidget(0, 3, mealyBox);
     transMealyTable_->setObjectName(QStringLiteral("fsmTransMealyTable"));
-    transMealyTable_->setHorizontalHeaderLabels({tr("Signal"), tr("Value")});
+    transMealyTable_->setHorizontalHeaderLabels({tr("Signal"), tr("Value"), tr("If Condition (opt)")});
     transMealyTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     transMealyTable_->verticalHeader()->setVisible(false);
     transMealyTable_->setMinimumHeight(130);
@@ -917,8 +890,12 @@ QWidget* FsmEditorWidget::buildTransitionPage() {
     connect(transMealyTable_, &QTableWidget::cellChanged, this, &FsmEditorWidget::applyTransitionEdits);
 
     connect(resetCurveBtn, &QPushButton::clicked, this, [this]() {
-        transCtrlXSpin_->setValue(0.0);
-        transCtrlYSpin_->setValue(0.0);
+        {
+            const QSignalBlocker blockX(transCtrlXSpin_);
+            const QSignalBlocker blockY(transCtrlYSpin_);
+            transCtrlXSpin_->setValue(0.0);
+            transCtrlYSpin_->setValue(0.0);
+        }
         applyTransitionEdits();
     });
     connect(addBtn, &QPushButton::clicked, this, [this]() {
@@ -932,6 +909,7 @@ QWidget* FsmEditorWidget::buildTransitionPage() {
             transMealyTable_->insertRow(row);
             transMealyTable_->setItem(row, 0, new QTableWidgetItem(defaultSig));
             transMealyTable_->setItem(row, 1, new QTableWidgetItem(QStringLiteral("1'b1")));
+            transMealyTable_->setItem(row, 2, new QTableWidgetItem(QString()));
             transMealyTable_->setCurrentCell(row, 0);
         }
         applyTransitionEdits();
@@ -952,6 +930,17 @@ QWidget* FsmEditorWidget::buildSvPreviewPane() {
     validationBanner_ = new QLabel(page);
     validationBanner_->setWordWrap(true);
     layout->addWidget(validationBanner_);
+    // An edge with a missing endpoint has no curve to select on the canvas.
+    removeBrokenEdge_ = new QPushButton(tr("Remove broken transition"), page);
+    removeBrokenEdge_->setObjectName(QStringLiteral("removeBrokenTransition"));
+    layout->addWidget(removeBrokenEdge_);
+    connect(removeBrokenEdge_, &QPushButton::clicked, this, [this]() {
+        if (auto* edge = firstBrokenTransition()) {
+            fsmScene_->clearSelection();
+            edge->setSelected(true);
+            fsmScene_->deleteSelection();
+        }
+    });
 
     svPreviewEdit_ = new QPlainTextEdit(page);
     svPreviewEdit_->setObjectName(QStringLiteral("fsmSvPreview"));
@@ -1008,6 +997,10 @@ void FsmEditorWidget::loadFromBlock(const circus::Diagram& parentDiagram,
     refreshSystemVerilogPreview();
     updateUndoRedoButtons();
     fsmView_->fitDiagramInView();
+}
+
+void FsmEditorWidget::commitInlineEdit() {
+    closeInlinePopup(true);
 }
 
 void FsmEditorWidget::syncBlockContext(const circus::Diagram& parentDiagram,
@@ -1456,7 +1449,7 @@ void FsmEditorWidget::openInlineTransitionEditor(const QString& transitionId) {
         inlinePrioritySpin_ = new QSpinBox(inlinePopup_);
         inlinePrioritySpin_->setObjectName(QStringLiteral("fsmInlinePrioritySpin"));
         inlinePrioritySpin_->setPrefix(QStringLiteral("#"));
-        inlinePrioritySpin_->setRange(0, 99);
+        inlinePrioritySpin_->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         inlinePrioritySpin_->setValue(trans.priority);
         inlinePrioritySpin_->setToolTip(tr("Evaluation priority (lower runs first)"));
         inlinePrioritySpin_->installEventFilter(this);
@@ -1615,6 +1608,7 @@ void FsmEditorWidget::closeInlinePopup(bool commit) {
                 circus::FsmTransition tr = trItem->transition();
                 tr.condition = edit->text().trimmed().toStdString();
                 if (prio != nullptr) {
+                    prio->interpretText();
                     tr.priority = prio->value();
                 }
                 fsmScene_->updateTransition(tr);
@@ -1820,14 +1814,33 @@ int FsmEditorWidget::syncPortsFromParent(const circus::Diagram& parentDiagram,
 }
 
 void FsmEditorWidget::updateLiveValues(const circus::VcdWaveform& waveform,
+                                       const std::string& parentScope,
                                        uint64_t time,
-                                       uint64_t prevTime,
-                                       bool hasPrevTime) {
+                                       std::optional<uint64_t> prevTime) {
+    const std::string& instance = blockMeta_.instanceName;
+    // A unit-level VCD can omit the parent hierarchy, but if the parent is
+    // present the instance must be resolved within that exact hierarchy.
+    std::string scope = parentScope;
+    if (!scope.empty() && !waveform.hasScope(scope)) {
+        scope.clear();
+    }
+    if (!instance.empty()) {
+        scope = scope.empty() ? instance : scope + "." + instance;
+    }
+    if (!scope.empty() && !waveform.hasScope(scope)) {
+        clearLiveValues();
+        return;
+    }
+
     const circus::FsmSpec sp = fsmScene_->spec();
     const circus::EnumDef stEnum = circus::fsmStateEnumDef(sp);
-    const QString curState = decodeStateFromWaveform(waveform, blockMeta_.instanceName, sp, stEnum, time);
-    const QString prevState = hasPrevTime
-        ? decodeStateFromWaveform(waveform, blockMeta_.instanceName, sp, stEnum, prevTime)
+    int stateSignal = waveform.findSignalIndex(scope.empty() ? "state" : scope + ".state");
+    if (stateSignal < 0 && sp.exposeStatePort) {
+        stateSignal = waveform.findSignalIndex(scope.empty() ? "state_o" : scope + ".state_o");
+    }
+    const QString curState = decodeStateFromWaveform(waveform, stateSignal, sp, stEnum, time);
+    const QString prevState = prevTime
+        ? decodeStateFromWaveform(waveform, stateSignal, sp, stEnum, *prevTime)
         : QString();
 
     fsmScene_->setSimulationState(curState, prevState);
@@ -1835,6 +1848,7 @@ void FsmEditorWidget::updateLiveValues(const circus::VcdWaveform& waveform,
         if (threeBlockDirty_) {
             refreshThreeBlockDiagram();
         }
+        threeBlockScene_->setWaveformScopePath(scope);
         threeBlockScene_->updateLiveValues(waveform, time);
     }
 }
@@ -1855,6 +1869,10 @@ circus::DiagramBlock FsmEditorWidget::currentBlockSnapshot() const {
 void FsmEditorWidget::onSceneModified() {
     if (populating_) return;
     const circus::FsmSpec sp = fsmScene_->spec();
+    {
+        const QSignalBlocker blocker(showOutputsAction_);
+        showOutputsAction_->setChecked(sp.showOutputsOnStates);
+    }
     blockMeta_.fsm = sp;
     if (!applyingInspectorEdit_) {
         if (inspectorStack_->currentWidget() == fsmSettingsPage_) {
@@ -1949,9 +1967,15 @@ void FsmEditorWidget::showStateProperties(const FsmStateItem* item) {
     stateNameEdit_->setModified(false);
     stateResetCheck_->setChecked(item->isResetState());
 
-    const int colorIdx = stateColorCombo_->findData(QString::fromStdString(st.color));
-    stateColorCombo_->setCurrentIndex(colorIdx >= 0 ? colorIdx : 0);
-    stateRadiusSpin_->setValue(static_cast<int>(std::round(st.radius)));
+    const int presets = static_cast<int>(std::size(kStateColorPresets));
+    if (stateColorCombo_->count() > presets) stateColorCombo_->removeItem(presets);
+    const QString color = QString::fromStdString(st.color);
+    if (stateColorCombo_->findData(color) < 0) stateColorCombo_->addItem(color, color);
+    stateColorCombo_->setCurrentIndex(stateColorCombo_->findData(color));
+    const int radius = static_cast<int>(std::clamp(std::round(st.radius), 0.0,
+                                                   double(std::numeric_limits<int>::max())));
+    stateRadiusSpin_->setRange(std::min(36, radius), std::max(110, radius));
+    stateRadiusSpin_->setValue(radius);
 
     {
         QSignalBlocker b(stateOutputsTable_);
@@ -1994,6 +2018,7 @@ void FsmEditorWidget::showTransitionProperties(const FsmTransitionItem* item) {
         for (int r = 0; r < static_cast<int>(tr.mealyOutputs.size()); ++r) {
             transMealyTable_->setItem(r, 0, new QTableWidgetItem(QString::fromStdString(tr.mealyOutputs[r].signal)));
             transMealyTable_->setItem(r, 1, new QTableWidgetItem(QString::fromStdString(tr.mealyOutputs[r].value)));
+            transMealyTable_->setItem(r, 2, new QTableWidgetItem(QString::fromStdString(tr.mealyOutputs[r].condition)));
         }
     }
 
@@ -2061,7 +2086,8 @@ void FsmEditorWidget::applyStateEdits() {
     circus::FsmState st = item->state();
     st.name   = stateNameEdit_->text().trimmed().toStdString();
     st.color  = stateColorCombo_->currentData().toString().toStdString();
-    st.radius = static_cast<double>(stateRadiusSpin_->value());
+    // Preserve fractional radii on unrelated edits in the integer-only Inspector.
+    if (stateRadiusSpin_->value() != std::round(st.radius)) st.radius = stateRadiusSpin_->value();
 
     st.outputs.clear();
     for (int r = 0; r < stateOutputsTable_->rowCount(); ++r) {
@@ -2099,12 +2125,14 @@ void FsmEditorWidget::applyTransitionEdits() {
     for (int r = 0; r < transMealyTable_->rowCount(); ++r) {
         const auto* sigIt = transMealyTable_->item(r, 0);
         const auto* valIt = transMealyTable_->item(r, 1);
+        const auto* condIt = transMealyTable_->item(r, 2);
         const QString sig = sigIt ? sigIt->text().trimmed() : QString();
         const QString val = valIt ? valIt->text().trimmed() : QString();
         if (sig.isEmpty()) continue;
         circus::FsmOutputAssign oa;
         oa.signal = sig.toStdString();
         oa.value  = val.isEmpty() ? "1'b0" : val.toStdString();
+        oa.condition = condIt ? condIt->text().trimmed().toStdString() : "";
         tr.mealyOutputs.push_back(std::move(oa));
     }
 
@@ -2241,9 +2269,23 @@ void FsmEditorWidget::refreshThreeBlockDiagram() {
     threeBlockDirty_ = false;
 }
 
+FsmTransitionItem* FsmEditorWidget::firstBrokenTransition() const {
+    for (auto* edge : fsmScene_->transitionItems()) {
+        if (!edge->fromState() || !edge->toState()) return edge;
+    }
+    return nullptr;
+}
+
 void FsmEditorWidget::refreshSystemVerilogPreview() {
     const circus::DiagramBlock snap = currentBlockSnapshot();
     const circus::FsmValidationResult val = circus::validateFsm(*snap.fsm);
+    auto* broken = firstBrokenTransition();
+    removeBrokenEdge_->setVisible(broken != nullptr);
+    if (broken) {
+        const auto& edge = broken->transition();
+        removeBrokenEdge_->setToolTip(tr("Remove %1 (%2 → %3). You can undo this change.")
+            .arg(broken->id(), QString::fromStdString(edge.fromStateId), QString::fromStdString(edge.toStateId)));
+    }
 
     int errors = 0;
     int warnings = 0;
@@ -2270,8 +2312,13 @@ void FsmEditorWidget::refreshSystemVerilogPreview() {
     }
 
     const QString sv = QString::fromStdString(circus::generateFsmModuleSv(parentContext_, snap));
-    svPreviewEdit_->setPlainText(sv);
-    Q_EMIT validationErrorsChanged(errors);
+    if (svPreviewEdit_->toPlainText() != sv) {
+        svPreviewEdit_->setPlainText(sv);
+    }
+    if (validationErrorCount_ != errors) {
+        validationErrorCount_ = errors;
+        Q_EMIT validationErrorsChanged(errors);
+    }
 }
 
 void FsmEditorWidget::updateUndoRedoButtons() {

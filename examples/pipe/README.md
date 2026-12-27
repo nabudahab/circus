@@ -16,9 +16,9 @@ Import the RTL folder directly from Circus:
 
 | Path | Role |
 | --- | --- |
-| `rtl/stream.sv` | `stream` interface with `valid`, `ready`, and `data[7:0]` (`src`/`dst` modports) |
-| `rtl/producer.sv` | Byte counter source driving `stream.src` |
-| `rtl/filter.sv` | Drops odd bytes between `in` (`stream.dst`) and `out` (`stream.src`) |
+| `rtl/stream.sv` | `stream` interface with `valid`, `ready`, and `data[7:0]` (`initiator`/`target` modports) |
+| `rtl/producer.sv` | Byte counter source driving `stream.initiator` |
+| `rtl/filter.sv` | Drops odd bytes between `in` (`stream.target`) and `out` (`stream.initiator`) |
 | `rtl/consumer.sv` | Accumulates incoming bytes into `total` |
 | `rtl/pipe.sv` | Structural top module wiring `producer`, `filter`, and `consumer` |
 | `rtl/tb_pipe.sv` | Verilator testbench dumping a `.vcd` waveform |

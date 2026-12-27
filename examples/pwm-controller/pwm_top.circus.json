@@ -10,7 +10,7 @@
       "shape": "rectangle",
       "source": {
         "file": "rtl/pwm_top.sv",
-        "line": 10
+        "line": 9
       },
       "w": 150.0,
       "width": 1,
@@ -27,7 +27,7 @@
       "shape": "rectangle",
       "source": {
         "file": "rtl/pwm_top.sv",
-        "line": 11
+        "line": 10
       },
       "w": 150.0,
       "width": 1,
@@ -194,7 +194,7 @@
       "shape": "control",
       "source": {
         "file": "rtl/mode_fsm.sv",
-        "line": 4
+        "line": 3
       },
       "w": 200.0,
       "width": 1,
@@ -225,7 +225,7 @@
       "instanceName": "u_cnt",
       "kind": "module",
       "moduleName": "pwm_counter",
-      "shape": "flip_flop",
+      "shape": "flipflop",
       "source": {
         "file": "rtl/pwm_counter.sv",
         "line": 4
@@ -262,7 +262,7 @@
       "shape": "rectangle",
       "source": {
         "file": "rtl/pwm_top.sv",
-        "line": 12
+        "line": 11
       },
       "w": 150.0,
       "width": 1,
@@ -279,7 +279,7 @@
       "shape": "rectangle",
       "source": {
         "file": "rtl/pwm_top.sv",
-        "line": 13
+        "line": 12
       },
       "w": 150.0,
       "width": 1,

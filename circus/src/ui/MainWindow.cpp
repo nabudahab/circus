@@ -55,6 +55,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
@@ -71,6 +72,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <exception>
 #include <map>
 #include <memory>
 
@@ -84,6 +86,17 @@ constexpr int kRoleFile = Qt::UserRole + 1;       // RTL file to open
 constexpr int kRoleLine = Qt::UserRole + 2;       // 1-based RTL line
 
 const QString kDiagramSuffix = QStringLiteral(".circus.json");
+
+// Screenshot commands have no user to dismiss a modal error dialog.
+bool reportLoadError(QWidget* parent, const QString& title, const QString& message, QString* errorOut)
+{
+    if (errorOut) {
+        *errorOut = message;
+    } else {
+        QMessageBox::warning(parent, title, message);
+    }
+    return false;
+}
 
 QString toQ(const std::string& text)
 {
@@ -137,6 +150,9 @@ MainWindow::~MainWindow()
     cancelRequested_.store(true);
     if (worker_ != nullptr && worker_->isRunning()) {
         worker_->wait();
+    }
+    if (worker_ != nullptr) {
+        QApplication::restoreOverrideCursor();
     }
     // Detach the scene from our `waveform_` member and disconnect selection
     // signals BEFORE C++ destroys `waveform_` (which happens before Qt's
@@ -219,10 +235,12 @@ void MainWindow::createActions()
 
     // ---- File ----
     newAction_ = makeAction(tr("&New Diagram"), QKeySequence::New, tr("Start an empty diagram"));
+    newAction_->setObjectName(QStringLiteral("newDiagramAction"));
     newAction_->setIcon(s->standardIcon(QStyle::SP_FileIcon));
     openAction_ = makeAction(tr("&Open..."), QKeySequence::Open, tr("Open a .circus.json diagram"));
     openAction_->setIcon(s->standardIcon(QStyle::SP_DialogOpenButton));
     saveAction_ = makeAction(tr("&Save"), QKeySequence::Save, tr("Save the diagram"));
+    saveAction_->setObjectName(QStringLiteral("saveDiagramAction"));
     saveAction_->setIcon(s->standardIcon(QStyle::SP_DialogSaveButton));
     saveAsAction_ = makeAction(tr("Save &As..."), QKeySequence::SaveAs, tr("Save the diagram to a new file"));
     rtlSourcesAction_ = makeAction(tr("Set RTL &Sources..."), QKeySequence(),
@@ -351,8 +369,8 @@ void MainWindow::createActions()
     controlsAction_ = makeAction(tr("Canvas &Controls"), QKeySequence(), tr("Mouse and keyboard controls"));
     aboutAction_ = makeAction(tr("&About Circus"), QKeySequence(), tr("About Circus"));
 
-    busyActions_ = {newAction_,          openAction_,  generateAction_, importFilesAction_,
-                    importFolderAction_, checkAction_, runSimAction_,   loadVcdAction_};
+    busyActions_ = {newAction_, openAction_, rtlSourcesAction_, generateAction_, importFilesAction_,
+                    importFolderAction_, checkAction_, runSimAction_, loadVcdAction_};
 }
 
 void MainWindow::createMenus()
@@ -417,7 +435,7 @@ void MainWindow::createMenus()
 void MainWindow::createToolbars()
 {
     // ---- Main toolbar (top) ----
-    QToolBar* main = addToolBar(tr("Main"));
+    QToolBar* main = mainToolbar_ = addToolBar(tr("Main"));
     main->setObjectName(QStringLiteral("mainToolbar"));
     main->setMovable(false);
     main->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -485,26 +503,31 @@ void MainWindow::createToolbars()
     ideCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     main->addWidget(ideCombo_);
 
-    // Toolbar width depends on the user's font. When the row is too wide for a
-    // 1280-pixel screen, the three file buttons show only their icons.
-    constexpr int kSmallScreenWidth = 1280;
-    if (main->sizeHint().width() > kSmallScreenWidth) {
-        for (QAction* action : {newAction_, openAction_, saveAction_}) {
-            if (auto* button = qobject_cast<QToolButton*>(main->widgetForAction(action))) {
-                button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-            }
-        }
-        main->layout()->invalidate(); // Drop the cached width of the text buttons.
-    }
-
-    // A toolbar that does not fit hides its last items behind a ">>" button,
-    // and the last item here is the editor picker. Never let the window get
-    // narrower than the toolbar, so the picker is always on screen.
-    setMinimumWidth(main->sizeHint().width());
+    updateMainToolbarWidth();
 
     // ---- Simulation toolbar (bottom) ----
     simToolbar_ = new SimToolbar(this);
     addToolBar(Qt::BottomToolBarArea, simToolbar_);
+}
+
+void MainWindow::updateMainToolbarWidth()
+{
+    auto setFileButtonStyle = [this](Qt::ToolButtonStyle style) {
+        for (QAction* action : {newAction_, openAction_, saveAction_}) {
+            if (auto* button = qobject_cast<QToolButton*>(mainToolbar_->widgetForAction(action))) {
+                button->setToolButtonStyle(style);
+            }
+        }
+        mainToolbar_->layout()->invalidate();
+    };
+
+    // Leave room for the editor picker after changing the application font.
+    constexpr int kSmallScreenWidth = 1280;
+    setFileButtonStyle(Qt::ToolButtonTextBesideIcon);
+    if (mainToolbar_->sizeHint().width() > kSmallScreenWidth) {
+        setFileButtonStyle(Qt::ToolButtonIconOnly);
+    }
+    setMinimumWidth(mainToolbar_->sizeHint().width());
 }
 
 void MainWindow::createDocks()
@@ -630,11 +653,11 @@ void MainWindow::connectSignals()
             blockInspectorWasVisible_ = checked;
         }
     });
-    connect(inspectorDock_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+    connect(inspectorDock_, &QDockWidget::visibilityChanged, this, [this]() {
         if (activeFsmEditor() == nullptr) {
-            blockInspectorWasVisible_ = visible;
+            blockInspectorWasVisible_ = !inspectorDock_->isHidden();
             QSignalBlocker b(toggleInspectorAction_);
-            toggleInspectorAction_->setChecked(visible);
+            toggleInspectorAction_->setChecked(blockInspectorWasVisible_);
         }
     });
 
@@ -647,8 +670,11 @@ void MainWindow::connectSignals()
     connect(centralTabs_, &QTabWidget::tabCloseRequested, this, [this](int index) {
         if (index <= 0) return;
         QWidget* w = centralTabs_->widget(index);
+        if (auto* editor = qobject_cast<FsmEditorWidget*>(w)) {
+            editor->commitInlineEdit();
+        }
         centralTabs_->removeTab(index);
-        delete w;
+        w->deleteLater();
         updateUndoRedoActions();
     });
     connect(centralTabs_, &QTabWidget::currentChanged, this, [this](int) {
@@ -787,10 +813,12 @@ void MainWindow::connectSignals()
 
     // ---- Scene and Inspector ----
     connect(scene_, &DiagramScene::diagramModified, this, [this]() {
+        ++diagramRevision_;
         setWindowModified(true);
         syncOpenFsmTabsWithScene();
     });
     connect(scene_, &DiagramScene::settingsChanged, this, [this]() {
+        scene_->setWaveformScopePath(activeWaveformScopePath().toStdString());
         updateBreadcrumbBar();
         syncOpenFsmTabsWithScene();
     });
@@ -864,33 +892,31 @@ void MainWindow::connectSignals()
 // File
 // =============================================================================
 
-bool MainWindow::openPath(const QString& path)
+bool MainWindow::openPath(const QString& path, QString* errorOut)
 {
+    if (worker_ != nullptr) {
+        statusBar()->showMessage(tr("Wait for the running task to finish before opening a project."), 4000);
+        return false;
+    }
     const QFileInfo info(path);
     if (!info.exists()) {
-        QMessageBox::warning(this, tr("Open"), tr("%1 does not exist.").arg(path));
-        return false;
+        return reportLoadError(this, tr("Open"), tr("%1 does not exist.").arg(path), errorOut);
     }
 
     if (info.isDir()) {
-        // A project folder: collect its RTL, then open its diagram if any.
-        rtlFiles_ = collectRtlFiles(info.absoluteFilePath());
-        log(tr("Project folder %1: found %2 RTL file(s).").arg(info.absoluteFilePath()).arg(rtlFiles_.size()));
         const QDir dir(info.absoluteFilePath());
         const QStringList diagrams =
             dir.entryList({QStringLiteral("*") + kDiagramSuffix}, QDir::Files, QDir::Name);
         if (diagrams.isEmpty()) {
+            rtlFiles_ = collectRtlFiles(dir.absolutePath());
+            invalidateRtlCacheIfStale();
+            log(tr("Project folder %1: found %2 RTL file(s).").arg(dir.absolutePath()).arg(rtlFiles_.size()));
             log(tr("No %1 file in the folder. Use RTL > Import from RTL to draft one.").arg(kDiagramSuffix));
             return true;
         }
-        const QStringList keepRtl = rtlFiles_;
-        const bool ok = loadDiagramFile(dir.filePath(diagrams.first()));
-        if (ok && scene_->settings().rtlFiles.empty()) {
-            rtlFiles_ = keepRtl;
-        }
-        return ok;
+        return loadDiagramFile(dir.filePath(diagrams.first()), errorOut);
     }
-    return loadDiagramFile(info.absoluteFilePath());
+    return loadDiagramFile(info.absoluteFilePath(), errorOut);
 }
 
 void MainWindow::newDiagram()
@@ -900,7 +926,10 @@ void MainWindow::newDiagram()
     }
     clearHierarchyStack();
     closeAllFsmTabs();
+    clearWaveform();
+    scene_->setWireMode(false);
     scene_->loadDiagram(circus::Diagram{});
+    scene_->setRtlEnums({});
     centralTabs_->setTabText(0, tr("Block Diagram"));
     rtlFiles_.clear();
     cachedRtlDesign_.reset();
@@ -915,9 +944,6 @@ void MainWindow::newDiagram()
 
 void MainWindow::openDiagram()
 {
-    if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("open another diagram"))) {
-        return;
-    }
     const QString path = QFileDialog::getOpenFileName(
         this, tr("Open Diagram"), projectDir(),
         tr("Circus diagrams (*%1);;JSON files (*.json);;All files (*)").arg(kDiagramSuffix));
@@ -926,17 +952,21 @@ void MainWindow::openDiagram()
     }
 }
 
-bool MainWindow::loadDiagramFile(const QString& path)
+bool MainWindow::loadDiagramFile(const QString& path, QString* errorOut)
 {
+    if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("open another diagram"))) {
+        return false;
+    }
     circus::Diagram diagram;
     std::string error;
     if (!circus::loadDiagramFromFile(path.toStdString(), diagram, &error)) {
-        QMessageBox::warning(this, tr("Open Diagram"),
-                             tr("Could not open %1:\n%2").arg(path, toQ(error)));
-        return false;
+        return reportLoadError(this, tr("Open Diagram"),
+                               tr("Could not open %1:\n%2").arg(path, toQ(error)), errorOut);
     }
     clearHierarchyStack();
     closeAllFsmTabs();
+    scene_->setRtlEnums({});
+    scene_->setWireMode(false);
     scene_->loadDiagram(diagram);
     centralTabs_->setTabText(0, toQ(diagram.topModule.empty() ? "Block Diagram" : diagram.topModule));
     setCurrentFile(path);
@@ -944,7 +974,8 @@ bool MainWindow::loadDiagramFile(const QString& path)
     // Pick up explicit RTL files configured on the diagram, or scan beside it.
     const QString diagramDir = QFileInfo(path).absolutePath();
     rtlFiles_ = effectiveRtlFilesForDiagram(diagram, diagramDir);
-    invalidateRtlCacheIfStale();
+    cachedRtlDesign_.reset();
+    cachedRtlFiles_.clear();
     refreshSubdiagramBadges();
     const std::string scopePath = activeWaveformScopePath().toStdString();
     scene_->setWaveformScopePath(scopePath);
@@ -955,7 +986,7 @@ bool MainWindow::loadDiagramFile(const QString& path)
             .arg(rtlFiles_.size()));
 
     // Keep showing the loaded waveform on the new diagram.
-    if (waveformLoaded_) {
+    if (simToolbar_->hasCycles()) {
         scene_->updateLiveValues(waveform_, simToolbar_->currentTime());
     }
     showProblemsNote(tr("Check not run yet. Use RTL > Check Mismatches."), false);
@@ -975,8 +1006,9 @@ bool MainWindow::saveDiagramAs()
 {
     const QString suggested =
         QDir(projectDir()).filePath(toQ(scene_->settings().topModule) + kDiagramSuffix);
-    QString path = QFileDialog::getSaveFileName(this, tr("Save Diagram As"), suggested,
-                                                tr("Circus diagrams (*%1)").arg(kDiagramSuffix));
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Save Diagram As"), suggested, tr("Circus diagrams (*%1)").arg(kDiagramSuffix),
+        nullptr, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) {
         return false;
     }
@@ -986,11 +1018,21 @@ bool MainWindow::saveDiagramAs()
         }
         path += kDiagramSuffix;
     }
+    const QFileInfo target(path);
+    if ((target.exists() || target.isSymLink()) &&
+        QMessageBox::question(this, tr("Save Diagram As"),
+                              tr("Replace the existing file %1?").arg(path),
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return false;
+    }
     return writeDiagramFile(path);
 }
 
 bool MainWindow::writeDiagramFile(const QString& path)
 {
+    if (FsmEditorWidget* editor = activeFsmEditor()) {
+        editor->commitInlineEdit();
+    }
     std::string error;
     if (!circus::saveDiagramToFile(scene_->diagram(), path.toStdString(), &error)) {
         QMessageBox::warning(this, tr("Save Diagram"), tr("Could not save %1:\n%2").arg(path, toQ(error)));
@@ -1006,6 +1048,9 @@ bool MainWindow::writeDiagramFile(const QString& path)
 
 bool MainWindow::maybeSave()
 {
+    if (FsmEditorWidget* editor = activeFsmEditor()) {
+        editor->commitInlineEdit();
+    }
     if (!isWindowModified()) {
         return true;
     }
@@ -1475,14 +1520,19 @@ void MainWindow::syncOpenFsmTabsWithScene()
             delete editor;
             continue;
         }
-        const QString tabTitle = tr("%1 [FSM]").arg(toQ(
-            item->block().instanceName.empty() ? item->block().moduleName : item->block().instanceName));
+        const QString tabTitle = fsmTabTitle(*editor, item->block());
         if (centralTabs_->tabText(i) != tabTitle) {
             centralTabs_->setTabText(i, tabTitle);
         }
         editor->syncBlockContext(diag, item->block());
     }
     updateUndoRedoActions();
+}
+
+QString MainWindow::fsmTabTitle(const FsmEditorWidget& editor, const circus::DiagramBlock& block) const
+{
+    const QString name = toQ(block.instanceName.empty() ? block.moduleName : block.instanceName);
+    return editor.validationErrorCount() > 0 ? tr("%1 [FSM !]").arg(name) : tr("%1 [FSM]").arg(name);
 }
 
 FsmEditorWidget* MainWindow::openFsmEditor(const QString& blockId)
@@ -1541,20 +1591,15 @@ FsmEditorWidget* MainWindow::openFsmEditor(const QString& blockId)
             wireModeAction_->setChecked(on);
         }
     });
-    connect(editor, &FsmEditorWidget::validationErrorsChanged, this, [this, editor, blockId](int errors) {
+    connect(editor, &FsmEditorWidget::validationErrorsChanged, this, [this, editor, blockId]() {
         const int tabIdx = centralTabs_->indexOf(editor);
         if (tabIdx <= 0) return;
-        BlockItem* blk = scene_->findBlockItem(blockId);
-        const QString base = blk != nullptr
-            ? toQ(blk->block().instanceName.empty() ? blk->block().moduleName : blk->block().instanceName)
-            : blockId;
-        centralTabs_->setTabText(
-            tabIdx, errors > 0 ? tr("%1 [FSM !]").arg(base) : tr("%1 [FSM]").arg(base));
+        if (const BlockItem* block = scene_->findBlockItem(blockId)) {
+            centralTabs_->setTabText(tabIdx, fsmTabTitle(*editor, block->block()));
+        }
     });
 
-    const QString tabTitle = tr("%1 [FSM]").arg(toQ(
-        item->block().instanceName.empty() ? item->block().moduleName : item->block().instanceName));
-    const int idx = centralTabs_->addTab(editor, tabTitle);
+    const int idx = centralTabs_->addTab(editor, fsmTabTitle(*editor, item->block()));
     centralTabs_->setCurrentIndex(idx);
     // The canvas gets its real size only after the tab has been laid out, so
     // fit the state diagram on the next event-loop pass.
@@ -1571,6 +1616,7 @@ void MainWindow::onFsmSpecEdited(const QString& blockId, const circus::FsmSpec& 
     if (scene_->findBlockItem(blockId) == nullptr) return;
     scene_->updateBlockFsmSilent(blockId, newSpec);
     inspector_->refresh();
+    ++diagramRevision_;
     setWindowModified(true);
 }
 
@@ -1599,11 +1645,13 @@ void MainWindow::onFsmWriteSvRequested(const QString& blockId)
     if (item == nullptr || !item->block().fsm.has_value()) return;
 
     const std::string modName = item->block().moduleName.empty() ? "fsm" : item->block().moduleName;
+    const QPointer<BlockItem> original = item;
     const QString suggested = QDir(projectDir()).filePath(toQ(modName) + QStringLiteral(".sv"));
     const QString path = QFileDialog::getSaveFileName(
         this, tr("Write FSM SystemVerilog"), suggested,
         tr("SystemVerilog Files (*.sv);;All Files (*)"));
     if (path.isEmpty()) return;
+    if (!original || !original->block().fsm.has_value()) return;
 
     std::string err;
     if (!circus::writeFsmModuleSvFile(scene_->diagram(), item->block(), path.toStdString(),
@@ -1615,7 +1663,8 @@ void MainWindow::onFsmWriteSvRequested(const QString& blockId)
 
     // Link block's HDL source and add file to project rtlFiles_ if not present.
     circus::DiagramBlock updated = item->block();
-    updated.source = {path.toStdString(), 1};
+    updated.source = findModuleDeclarationInFiles(modName, {path});
+    if (!updated.source.isValid()) updated.source = {path.toStdString(), 1};
     scene_->updateBlock(updated);
     if (!rtlFiles_.contains(path)) {
         rtlFiles_.append(path);
@@ -1628,13 +1677,12 @@ void MainWindow::onFsmWriteSvRequested(const QString& blockId)
 
 void MainWindow::updateOpenFsmTabsLiveValues(int cycleIndex, uint64_t timestamp)
 {
-    if (!waveformLoaded_ || centralTabs_ == nullptr) return;
-    const bool hasPrev = (cycleIndex > 0 &&
-                          static_cast<size_t>(cycleIndex - 1) < cycleTimes_.size());
-    const uint64_t prevTime = hasPrev ? cycleTimes_[static_cast<size_t>(cycleIndex - 1)] : 0;
+    if (!simToolbar_->hasCycles() || centralTabs_->count() <= 1) return;
+    const auto previous = simToolbar_->timeAtCycle(cycleIndex - 1);
+    const std::string scope = activeWaveformScopePath().toStdString();
     for (int i = 1; i < centralTabs_->count(); ++i) {
         if (auto* editor = qobject_cast<FsmEditorWidget*>(centralTabs_->widget(i))) {
-            editor->updateLiveValues(waveform_, timestamp, prevTime, hasPrev);
+            editor->updateLiveValues(waveform_, scope, timestamp, previous);
         }
     }
 }
@@ -1735,9 +1783,6 @@ void MainWindow::importFromRtlFolder()
 
 void MainWindow::importFromRtl(const QStringList& files)
 {
-    if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("import from RTL"))) {
-        return;
-    }
     bool ok = false;
     const QString top = QInputDialog::getText(
         this, tr("Import from RTL"), tr("Top module (leave empty to let slang pick it):"),
@@ -1779,8 +1824,14 @@ void MainWindow::importFromRtl(const QStringList& files)
             if (!job->result.diagnostics.empty()) {
                 logBlock(tr("slang messages"), toQ(job->result.diagnostics));
             }
+            if (!maybeSave() || !confirmDiscardModifiedAncestors(0, tr("import from RTL"))) {
+                statusBar()->showMessage(tr("Import canceled. The current diagram is still open."), 5000);
+                return;
+            }
             clearHierarchyStack();
             closeAllFsmTabs();
+            clearWaveform();
+            scene_->setWireMode(false);
             scene_->loadDiagram(job->diagram);
             centralTabs_->setTabText(0, toQ(job->diagram.topModule.empty() ? "Block Diagram" : job->diagram.topModule));
             scene_->setRtlEnums(job->result.design.enums);
@@ -1818,6 +1869,7 @@ void MainWindow::checkMismatches()
         std::vector<circus::Finding> findings;
     };
     auto job = std::make_shared<CheckJob>();
+    const uint64_t revision = diagramRevision_;
     job->diagram = scene_->diagram();
     const std::string elabTop =
         job->diagram.elaborationTop.empty() ? job->diagram.topModule : job->diagram.elaborationTop;
@@ -1843,7 +1895,12 @@ void MainWindow::checkMismatches()
                 job->findings = circus::checkDiagramAgainstRtl(job->diagram, job->result.design);
             }
         },
-        [this, job]() {
+        [this, job, revision, checkFiles]() {
+            if (diagramRevision_ != revision) {
+                scene_->clearFindings();
+                showProblemsNote(tr("The diagram changed during the check. Run Check Mismatches again."), true);
+                return;
+            }
             if (!job->result.ok) {
                 // Elaboration failed: report the check as not run, never as passed.
                 scene_->clearFindings();
@@ -1854,7 +1911,7 @@ void MainWindow::checkMismatches()
                 return;
             }
             cachedRtlDesign_ = job->result.design;
-            cachedRtlFiles_ = rtlFiles_;
+            cachedRtlFiles_ = checkFiles;
             scene_->setRtlEnums(job->result.design.enums);
             scene_->setFindings(job->findings);
             showFindings(job->findings);
@@ -1927,7 +1984,6 @@ void MainWindow::runVerilator()
         tr("Running Verilator..."),
         [job]() { job->result = circus::runVerilatorSimulation(job->options); },
         [this, job]() {
-            simToolbar_->setRunning(false);
             logBlock(tr("Verilator output (exit code %1)").arg(job->result.exitCode),
                      toQ(job->result.outputLog));
             if (!job->result.ok) {
@@ -1953,23 +2009,26 @@ void MainWindow::loadVcdDialog()
     }
 }
 
-bool MainWindow::loadVcd(const QString& path)
+bool MainWindow::loadVcd(const QString& path, QString* errorOut)
 {
+    if (worker_ != nullptr) {
+        statusBar()->showMessage(tr("Wait for the running task to finish before loading a waveform."), 4000);
+        return false;
+    }
     circus::VcdWaveform fresh;
     std::string error;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const bool ok = fresh.loadFromFile(path.toStdString(), &error);
     QApplication::restoreOverrideCursor();
     if (!ok) {
-        QMessageBox::warning(this, tr("Load VCD"), tr("Could not read %1:\n%2").arg(path, toQ(error)));
-        return false;
+        return reportLoadError(this, tr("Load VCD"),
+                               tr("Could not read %1:\n%2").arg(path, toQ(error)), errorOut);
     }
 
     // The scene points at waveform_: detach it before replacing the data.
     scene_->clearLiveValues();
     waveform_ = std::move(fresh);
     waveformLoaded_ = true;
-    vcdPath_ = path;
 
     // Offer every 1-bit signal that looks like a clock; prefer the
     // diagram's clock name.
@@ -2004,6 +2063,15 @@ bool MainWindow::loadVcd(const QString& path)
     return true;
 }
 
+void MainWindow::clearWaveform()
+{
+    scene_->clearLiveValues();
+    waveform_ = {};
+    waveformLoaded_ = false;
+    simToolbar_->clearCycles();
+    simToolbar_->setClockCandidates({}, {});
+}
+
 void MainWindow::recomputeCycles()
 {
     if (!waveformLoaded_) {
@@ -2023,9 +2091,8 @@ void MainWindow::recomputeCycles()
         log(tr("%1 cycles on %2.").arg(cycles.size()).arg(clock));
     }
     // setCycles() emits cycleChanged(0, ...), which pushes values to the scene.
-    cycleTimes_ = cycles;
-    simToolbar_->setCycles(cycles, toQ(waveform_.timescale()));
-    if (cycles.empty()) {
+    simToolbar_->setCycles(std::move(cycles), toQ(waveform_.timescale()));
+    if (!simToolbar_->hasCycles()) {
         scene_->clearLiveValues();
         for (int i = 1; i < centralTabs_->count(); ++i) {
             if (auto* editor = qobject_cast<FsmEditorWidget*>(centralTabs_->widget(i))) {
@@ -2050,9 +2117,9 @@ void MainWindow::goToCycle(int cycleIndex)
     }
 }
 
-void MainWindow::selectElement(const QString& id)
+bool MainWindow::selectElement(const QString& id)
 {
-    scene_->selectElement(id);
+    return scene_->selectElement(id) != nullptr;
 }
 
 // =============================================================================
@@ -2068,6 +2135,7 @@ void MainWindow::applyViewAppearance(ThemeMode mode, UiScale scale)
     if (auto* app = qobject_cast<QApplication*>(QApplication::instance())) {
         applyCircusTheme(*app, mode, scale);
     }
+    updateMainToolbarWidth();
     if (logView_ != nullptr) {
         logView_->setFont(monospaceFont(9.0));
     }
@@ -2520,17 +2588,41 @@ void MainWindow::runInBackground(const QString& busyText, std::function<void()> 
 
     // QThread::create() wraps a function in a thread object; start() runs
     // it on a new OS thread.
-    worker_ = QThread::create(std::move(work));
+    auto error = std::make_shared<std::exception_ptr>();
+    worker_ = QThread::create([work = std::move(work), error]() {
+        try {
+            work();
+        } catch (...) {
+            *error = std::current_exception();
+        }
+    });
     // Parent it to the window so it is cleaned up even if the window closes
     // before the queued `finished` handler runs.
     worker_->setParent(this);
     // `finished` is emitted from the worker thread. Because the receiver
     // (`this`) lives on the GUI thread, Qt queues the lambda to run there,
     // where touching widgets is safe.
-    connect(worker_, &QThread::finished, this, [this, onDone = std::move(onDone)]() {
+    connect(worker_, &QThread::finished, this, [this, error, onDone = std::move(onDone)]() {
         worker_->deleteLater();
         worker_ = nullptr;
+        simToolbar_->setRunning(false);
         setBusy(false);
+        if (cancelRequested_.load()) {
+            return;
+        }
+        if (*error) {
+            QString detail = tr("Unknown error");
+            try {
+                std::rethrow_exception(*error);
+            } catch (const std::exception& e) {
+                detail = QString::fromLocal8Bit(e.what());
+            } catch (...) {
+            }
+            logBlock(tr("Background task failed"), detail);
+            statusBar()->showMessage(tr("Task failed. See the Output Log."), 8000);
+            showLog();
+            return;
+        }
         onDone();
     });
     worker_->start();
@@ -2557,7 +2649,7 @@ void MainWindow::setBusy(bool busy, const QString& text)
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    if (worker_ != nullptr && worker_->isRunning()) {
+    if (worker_ != nullptr) {
         const auto answer = QMessageBox::question(
             this, tr("Task Running"),
             tr("A slang or Verilator task is still running. Cancel it and quit?"));
@@ -2666,12 +2758,13 @@ void MainWindow::refreshSubdiagramBadges()
 void MainWindow::updateBreadcrumbBar()
 {
     const bool drilledIn = !hierarchyStack_.empty();
-    navigateUpAction_->setEnabled(drilledIn);
+    navigateUpAction_->setEnabled(drilledIn && worker_ == nullptr);
     breadcrumbBar_->setVisible(drilledIn);
 
     // Clear previous breadcrumb widgets.
     while (QLayoutItem* child = breadcrumbTrailLayout_->takeAt(0)) {
         if (QWidget* w = child->widget()) {
+            w->hide();
             w->deleteLater();
         }
         delete child;
@@ -2766,6 +2859,7 @@ void MainWindow::enterSubdiagram(const QString& blockId, const circus::Diagram& 
     }
 
     closeAllFsmTabs();
+    scene_->setWireMode(false);
     scene_->loadDiagram(childDiagram);
     centralTabs_->setTabText(0, toQ(childDiagram.topModule.empty() ? "Block Diagram" : childDiagram.topModule));
     setCurrentFile(childFilePath);
@@ -2775,7 +2869,7 @@ void MainWindow::enterSubdiagram(const QString& blockId, const circus::Diagram& 
 
     const std::string scopePath = activeWaveformScopePath().toStdString();
     scene_->setWaveformScopePath(scopePath);
-    if (waveformLoaded_) {
+    if (simToolbar_->hasCycles()) {
         scene_->updateLiveValues(waveform_, simToolbar_->currentTime());
     }
 
@@ -2866,6 +2960,13 @@ bool MainWindow::openSubdiagram(const QString& blockId, bool interactive)
             QMessageBox::warning(this, tr("Open Subdiagram"),
                                  tr("Could not open %1:\n%2").arg(chosen, toQ(error)));
             return false;
+        }
+        if (QFileInfo(chosen).canonicalFilePath() == QFileInfo(currentFile_).canonicalFilePath()) {
+            QMessageBox::warning(this, tr("Open Subdiagram"), tr("Choose a different file from the parent diagram."));
+            return false;
+        }
+        if (BlockItem* current = scene_->findBlockItem(blockId)) {
+            setSubdiagramLink(current, chosen);
         }
         enterSubdiagram(blockId, child, chosen, false);
         log(tr("Drilled into %1 (%2) -> %3.").arg(instName, modName, chosen));
@@ -3016,14 +3117,13 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
     if (files.isEmpty()) {
         return;
     }
-    rtlFiles_ = files;
-
     // Fast path: reuse the already-elaborated RTL design if it matches and
     // already contains the requested submodule.
     if (cachedRtlDesign_.has_value() && cachedRtlFiles_ == files &&
         cachedRtlDesign_->findModule(targetModule) != nullptr) {
         const circus::Diagram child = circus::diagramFromRtl(*cachedRtlDesign_, targetModule);
         enterSubdiagram(blockId, child, QString(), true);
+        rtlFiles_ = files;
         scene_->setRtlEnums(cachedRtlDesign_->enums);
         log(tr("Generated subdiagram for %1 from cached RTL (%2 blocks, %3 wires).")
                 .arg(toQ(targetModule))
@@ -3045,6 +3145,7 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
         circus::Diagram          diagram;
     };
     auto job = std::make_shared<SubdiagramJob>();
+    const uint64_t revision = diagramRevision_;
     for (const QString& f : files) {
         job->sourceFiles.push_back(f.toStdString());
     }
@@ -3085,7 +3186,7 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
                 job->diagram = circus::diagramFromRtl(job->result.design, job->targetModule);
             }
         },
-        [this, job, blockId, files]() {
+        [this, job, blockId, files, revision]() {
             if (!job->result.ok || job->result.design.findModule(job->targetModule) == nullptr) {
                 const QString diag = job->result.diagnostics.empty()
                                          ? tr("Module \"%1\" was not found in the elaborated RTL.")
@@ -3100,15 +3201,14 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
                 return;
             }
 
-            cachedRtlDesign_ = job->result.design;
-            cachedRtlFiles_ = files;
-
-            if (scene_->findBlockItem(blockId) == nullptr) {
-                log(tr("Generated subdiagram for %1, but the target block is no longer on the canvas.")
-                        .arg(toQ(job->targetModule)));
+            if (diagramRevision_ != revision) {
+                statusBar()->showMessage(tr("The parent diagram changed. Generate the subdiagram again."), 7000);
                 return;
             }
             enterSubdiagram(blockId, job->diagram, QString(), true);
+            rtlFiles_ = files;
+            cachedRtlDesign_ = job->result.design;
+            cachedRtlFiles_ = files;
             scene_->setRtlEnums(job->result.design.enums);
             log(tr("Generated subdiagram for %1: %2 blocks, %3 wires.")
                     .arg(toQ(job->targetModule))
@@ -3150,6 +3250,7 @@ bool MainWindow::navigateToHierarchyDepth(int targetDepth)
     rtlFiles_ = restored.rtlFiles;
     invalidateRtlCacheIfStale();
     closeAllFsmTabs();
+    scene_->setWireMode(false);
     scene_->loadDiagram(restored.diagram);
     centralTabs_->setTabText(0, toQ(restored.diagram.topModule.empty() ? "Block Diagram" : restored.diagram.topModule));
     setCurrentFile(restored.filePath);
@@ -3159,7 +3260,7 @@ bool MainWindow::navigateToHierarchyDepth(int targetDepth)
 
     const std::string scopePath = activeWaveformScopePath().toStdString();
     scene_->setWaveformScopePath(scopePath);
-    if (waveformLoaded_) {
+    if (simToolbar_->hasCycles()) {
         scene_->updateLiveValues(waveform_, simToolbar_->currentTime());
     }
 
@@ -3185,12 +3286,18 @@ void MainWindow::linkSubdiagram(const QString& blockId)
     if (chosen.isEmpty()) {
         return;
     }
+    if (BlockItem* current = scene_->findBlockItem(blockId)) {
+        setSubdiagramLink(current, chosen);
+    }
+}
 
+void MainWindow::setSubdiagramLink(BlockItem* item, const QString& path)
+{
     // Store a clean relative path when the target lives near the parent diagram.
-    QString stored = chosen;
+    QString stored = path;
     const QString baseDir = projectDir();
     if (!baseDir.isEmpty()) {
-        const QString rel = QDir(baseDir).relativeFilePath(chosen);
+        const QString rel = QDir(baseDir).relativeFilePath(path);
         if (!rel.startsWith(QStringLiteral("../../../"))) {
             stored = rel;
         }

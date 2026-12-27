@@ -23,6 +23,7 @@
 #include <QToolBar>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 class QComboBox;
@@ -42,7 +43,7 @@ public:
     // Loads the timestamps of each clock cycle (cycle i happens at
     // cycleTimes[i]) and the VCD timescale (e.g. "1ns", "10ps"). Moves to
     // cycle 0 and emits cycleChanged().
-    void setCycles(const std::vector<uint64_t>& cycleTimes, const QString& timescale);
+    void setCycles(std::vector<uint64_t> cycleTimes, const QString& timescale);
     // Clears the cycles and disables the scrubbing controls.
     void clearCycles();
 
@@ -52,6 +53,8 @@ public:
     QString currentClock() const;
 
     int currentCycle() const { return currentCycle_; }
+    bool hasCycles() const { return !cycleTimes_.empty(); }
+    std::optional<uint64_t> timeAtCycle(int index) const;
     // Moves to `index` (clamped), syncs slider + spinbox + readout, and
     // emits cycleChanged().
     void goToCycle(int index);

@@ -26,10 +26,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -94,19 +96,14 @@ std::string toLower(std::string text) {
     return text;
 }
 
-// Parses a non-negative decimal integer; returns false if `text` is not one.
-bool parseNonNegativeInt(const std::string& text, long long& valueOut) {
+// Slang emits signed decimal indices for elaborated packed ranges.
+bool parseDecimalInt(const std::string& text, int& value) {
     const std::string t = trim(text);
-    if (t.empty()) return false;
-    long long value = 0;
-    for (char c : t) {
-        if (!std::isdigit(static_cast<unsigned char>(c))) return false;
-        value = value * 10 + (c - '0');
-        if (value > 1000000000LL) return false; // Far beyond any sane bit width.
-    }
-    valueOut = value;
-    return true;
+    const auto [end, error] = std::from_chars(t.data(), t.data() + t.size(), value);
+    return error == std::errc{} && end == t.data() + t.size();
 }
+
+constexpr long long kMaxSignalWidth = 1 << 24;
 
 // -----------------------------------------------------------------------------
 // JSON node helpers
@@ -439,8 +436,7 @@ private:
         if (!seenEnums_.insert(package + "::" + def.name).second) return;
         def.location = locationOf(node);
 
-        uint64_t maxValue = 0;
-        int widthFromLiteral = 0;
+        def.width = analyzeType(node.atKey("baseType").asString()).width;
         for (const JsonValue& member : membersOf(node)) {
             if (member.atKey("kind").asString() != "EnumValue") continue;
             const std::string literal = member.atKey("value").asString();
@@ -448,25 +444,23 @@ private:
             // Values look like "4'b10": the number before the apostrophe is the
             // enum's underlying bit width.
             const size_t tick = literal.find('\'');
-            if (widthFromLiteral == 0 && tick != std::string::npos) {
-                long long w = 0;
-                if (parseNonNegativeInt(literal.substr(0, tick), w) && w > 0) {
-                    widthFromLiteral = static_cast<int>(w);
+            if (tick != std::string::npos) {
+                int w = 0;
+                if (parseDecimalInt(literal.substr(0, tick), w) && w > 0) {
+                    def.width = w;
                 }
             }
             if (const auto value = parseSvLiteral(literal)) {
                 def.values[*value] = member.atKey("name").asString();
-                maxValue = std::max(maxValue, *value);
+            } else if (literal.starts_with('-') && def.width <= 64) {
+                // Unsized signed enum values are printed as decimal (e.g. -2 for int).
+                // Store the same unsigned bit pattern the waveform reader returns.
+                if (const auto magnitude = parseSvLiteral(literal.substr(1))) {
+                    uint64_t bits = uint64_t{0} - *magnitude;
+                    if (def.width < 64) bits &= (uint64_t{1} << def.width) - 1;
+                    def.values[bits] = member.atKey("name").asString();
+                }
             }
-        }
-
-        if (widthFromLiteral > 0) {
-            def.width = widthFromLiteral;
-        } else {
-            // No sized literal to read: use the fewest bits that hold every value.
-            int bits = 1;
-            while (bits < 64 && (maxValue >> bits) != 0) ++bits;
-            def.width = bits;
         }
         design_.enums.push_back(std::move(def));
     }
@@ -513,13 +507,14 @@ private:
             const std::string range = dims.substr(pos + 1, close - pos - 1);
             const size_t colon = range.find(':');
             if (colon == std::string::npos) break; // "[N]" or "[$]" - not a packed range
-            long long left = 0;
-            long long right = 0;
-            if (!parseNonNegativeInt(range.substr(0, colon), left) ||
-                !parseNonNegativeInt(range.substr(colon + 1), right)) {
+            int left = 0;
+            int right = 0;
+            if (!parseDecimalInt(range.substr(0, colon), left) ||
+                !parseDecimalInt(range.substr(colon + 1), right)) {
                 break;
             }
-            total *= (left > right ? left - right : right - left) + 1;
+            const long long width = std::llabs(static_cast<long long>(left) - right) + 1;
+            total = std::min(kMaxSignalWidth, total * width);
             pos = close + 1;
         }
         return total;
@@ -559,7 +554,7 @@ private:
             baseWidth = builtinTypeWidth(base);
         }
         const long long total = baseWidth * packedDimensionsWidth(dims);
-        info.width = static_cast<int>(std::clamp<long long>(total, 1, 1 << 24));
+        info.width = static_cast<int>(std::clamp(total, 1LL, kMaxSignalWidth));
         return info;
     }
 
@@ -657,8 +652,12 @@ private:
         for (const JsonValue* inst : instanceNodes) {
             module.instances.push_back(buildInstance(*inst, interfaceInstances, symbolAddrToName));
         }
+        // Signal-dependent processes claim their saved IDs first, even when
+        // a constant-only process drives another bit in the same vector.
+        std::vector<RtlProcessBlock> constantProcesses;
         collectModuleDataflow(body.atKey("members"), symbolAddrToName,
-                              module.assignments, module.processes);
+                              module.assignments, module.processes, constantProcesses);
+        std::move(constantProcesses.begin(), constantProcesses.end(), std::back_inserter(module.processes));
         design_.modules[slot] = std::move(module);
 
         for (const JsonValue* inst : instanceNodes) {
@@ -770,9 +769,7 @@ private:
                 const TypeInfo info = analyzeType(node.atKey("type").asString());
                 assign.width = info.width;
                 assign.enumType = info.enumType;
-                if (!assign.rhs.empty()) {
-                    out.push_back(std::move(assign));
-                }
+                out.push_back(std::move(assign));
             }
             return;
         }
@@ -820,7 +817,8 @@ private:
         const JsonValue& members,
         const std::unordered_map<std::string, std::string>& symbolAddrToName,
         std::vector<RtlAssignment>& assignments,
-        std::vector<RtlProcessBlock>& processes) const {
+        std::vector<RtlProcessBlock>& processes,
+        std::vector<RtlProcessBlock>& constantProcesses) const {
         for (const JsonValue& member : members.asArray()) {
             const std::string kind = member.atKey("kind").asString();
             if (kind == "ContinuousAssign") {
@@ -847,22 +845,28 @@ private:
                         if (seenIn.insert(src).second) proc.inputs.push_back(src);
                     }
                 }
-                // Drop self-reads of outputs inside always_comb (keep on always_ff
-                // only when driven externally, otherwise self-feedback clutter).
+                // Self-reads do not need a wire, but they still count as signal
+                // dependencies when naming processes such as a toggling register.
                 proc.inputs.erase(
                     std::remove_if(proc.inputs.begin(), proc.inputs.end(),
                                    [&seenOut](const std::string& s) { return seenOut.count(s) > 0; }),
                     proc.inputs.end());
 
                 if (proc.name.empty() && !proc.outputs.empty()) {
-                    proc.name = (proc.kind == "always_ff" ? "reg_" : "comb_") + proc.outputs.front();
+                    // A leading constant default is a driver, but saved diagrams
+                    // name an unlabelled process after its first signal-dependent assignment.
+                    const auto driven = std::find_if(procAssigns.begin(), procAssigns.end(),
+                        [](const RtlAssignment& a) { return !a.rhs.empty(); });
+                    const auto& name = driven == procAssigns.end() ? proc.outputs.front() : driven->lhs;
+                    proc.name = (proc.kind == "always_ff" ? "reg_" : "comb_") + name;
                 }
                 if (!proc.name.empty()) {
-                    processes.push_back(std::move(proc));
+                    auto& destination = seenIn.empty() ? constantProcesses : processes;
+                    destination.push_back(std::move(proc));
                 }
             } else if (kind == "GenerateBlock" || kind == "GenerateBlockArray") {
                 collectModuleDataflow(member.atKey("members"), symbolAddrToName, assignments,
-                                      processes);
+                                      processes, constantProcesses);
             }
         }
     }

@@ -23,6 +23,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string_view>
 
 namespace circus {
@@ -263,6 +264,9 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
             if (!parseUint64(parts[1], width) || width == 0) {
                 width = 1; // real/event variables may declare 0 or odd widths
             }
+            if (width > std::numeric_limits<int>::max()) {
+                return fail("signal width out of range in " + filePath);
+            }
 
             VcdSignal sig;
             sig.idCode = std::string(parts[2]);
@@ -318,28 +322,48 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
             return; // change for an undeclared id: ignore rather than abort
         }
         const auto hIdx = static_cast<std::size_t>(found->second);
+        // A dumpvars block before the first # marker describes time zero.
+        if (timestamps_.empty()) {
+            timestamps_.push_back(currentTime);
+        }
         std::vector<VcdSample>& history = histories_[hIdx];
         std::string bits = normalizeBits(std::move(value), historyWidths_[hIdx]);
         if (!history.empty() && history.back().time == currentTime) {
             // Several changes in one timestep: the last one is the settled value.
             history.back().bits = std::move(bits);
-        } else if (history.empty() || history.back().bits != bits) {
-            // Skip repeats (e.g. from $dumpall) so every stored sample is a change.
+        } else if (outOfOrder || history.empty() || history.back().bits != bits) {
+            // Only chronological dumps can safely skip repeated values here.
             history.push_back({currentTime, std::move(bits)});
         }
     };
 
     // ---- Value section -------------------------------------------------------
+    // A simulation can stop partway through the final timestamp or value.
+    // Keep completed samples only at EOF. Interior errors still fail the load.
+    auto truncatedTail = [&]() {
+        return tokens.next().empty() &&
+               std::any_of(histories_.begin(), histories_.end(),
+                           [](const auto& history) { return !history.empty(); });
+    };
+    const Tokenizer valueStart = tokens;
     for (std::string_view tok = tokens.next(); !tok.empty(); tok = tokens.next()) {
         const char head = tok.front();
 
         if (head == '#') {
             uint64_t time = 0;
+            if (tok.size() == 1 && truncatedTail()) break;
             if (!parseUint64(tok.substr(1), time)) {
                 return fail("bad timestamp '" + std::string(tok) + "' in " + filePath);
             }
-            if (!timestamps_.empty() && time < timestamps_.back()) {
+            if (!outOfOrder && !timestamps_.empty() && time < timestamps_.back()) {
+                // An earlier event can split two equal samples that were
+                // already coalesced. Replay once without dropping repeats.
                 outOfOrder = true;
+                for (auto& history : histories_) history.clear();
+                timestamps_.clear();
+                currentTime = 0;
+                tokens = valueStart;
+                continue;
             }
             currentTime = time;
             if (timestamps_.empty() || timestamps_.back() != time) {
@@ -353,13 +377,20 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
             // value changes, and $end closes it; both need no action here.
         } else if (head == 'b' || head == 'B') {
             const std::string_view id = tokens.next();
-            if (id.empty()) break;
+            if ((tok.size() == 1 && !id.empty()) || tok.find_first_not_of("01xXzZ", 1) != std::string_view::npos) {
+                return fail("malformed vector change in " + filePath);
+            }
+            if (id.empty()) {
+                if (truncatedTail()) break;
+                return fail("missing vector identifier in " + filePath);
+            }
             recordChange(id, lowercaseValue(tok.substr(1)));
         } else if (head == 'r' || head == 'R') {
             tokens.next(); // real values have no bit pattern to show; skip the id
         } else if (std::string_view("01xXzZ").find(head) != std::string_view::npos) {
             // Scalar change: value and id are glued together, e.g. "1!".
             if (tok.size() < 2) {
+                if (truncatedTail()) break;
                 return fail("scalar change without id in " + filePath);
             }
             recordChange(tok.substr(1), lowercaseValue(tok.substr(0, 1)));
@@ -375,10 +406,15 @@ bool VcdWaveform::loadFromFile(const std::string& filePath, std::string* errorOu
         for (auto& history : histories_) {
             std::stable_sort(history.begin(), history.end(),
                              [](const VcdSample& a, const VcdSample& b) { return a.time < b.time; });
+            // Keep the last assignment at each time for both playback and edge detection.
+            auto first = std::unique(history.rbegin(), history.rend(),
+                                     [](const VcdSample& a, const VcdSample& b) { return a.time == b.time; });
+            history.erase(history.begin(), first.base());
         }
     }
 
     maxTime_ = timestamps_.empty() ? 0 : timestamps_.back();
+    if (errorOut) errorOut->clear();
     return true;
 }
 
@@ -387,19 +423,15 @@ int VcdWaveform::findSignalIndex(const std::string& nameOrSuffix) const {
         return -1;
     }
 
-    // An exact hierarchical name always wins.
-    for (std::size_t i = 0; i < signals_.size(); ++i) {
-        if (signals_[i].fullName == nameOrSuffix) {
-            return static_cast<int>(i);
-        }
-    }
-
-    // Otherwise pick the boundary-aligned suffix match closest to the top of
+    // An exact name wins. Otherwise pick the suffix match closest to the top of
     // the hierarchy (fewest scope levels). Ties go to the lexicographically
     // smaller name, then the earlier declaration, so the choice is stable.
     int best = -1;
     for (std::size_t i = 0; i < signals_.size(); ++i) {
         const VcdSignal& candidate = signals_[i];
+        if (candidate.fullName == nameOrSuffix) {
+            return static_cast<int>(i);
+        }
         if (!isBoundarySuffix(candidate.fullName, nameOrSuffix)) {
             continue;
         }
@@ -519,25 +551,26 @@ std::optional<VcdResolvedSignal> VcdWaveform::resolveSignalInScope(
     const VcdSignal& sig = signals_[static_cast<std::size_t>(baseIdx)];
     const int sigWidth = std::max(sig.width, 1);
 
-    int startBit = 0;
-    int sliceWidth = 0;
+    // Bounds are signed indices. Even a rejected range can span more than INT_MAX.
+    int64_t startBit = 0;
+    int64_t sliceWidth = 0;
     if (sig.msb >= sig.lsb) {
         if (sliceLeft < sliceRight || sliceLeft > sig.msb || sliceRight < sig.lsb) {
             return std::nullopt;
         }
-        startBit = sig.msb - sliceLeft;
-        sliceWidth = sliceLeft - sliceRight + 1;
+        startBit = int64_t{sig.msb} - sliceLeft;
+        sliceWidth = int64_t{sliceLeft} - sliceRight + 1;
     } else {
         if (sliceLeft > sliceRight || sliceLeft < sig.msb || sliceRight > sig.lsb) {
             return std::nullopt;
         }
-        startBit = sliceLeft - sig.msb;
-        sliceWidth = sliceRight - sliceLeft + 1;
+        startBit = int64_t{sliceLeft} - sig.msb;
+        sliceWidth = int64_t{sliceRight} - sliceLeft + 1;
     }
     if (startBit < 0 || sliceWidth <= 0 || startBit + sliceWidth > sigWidth) {
         return std::nullopt;
     }
-    return VcdResolvedSignal{baseIdx, sliceLeft, sliceRight, sliceWidth, true};
+    return VcdResolvedSignal{baseIdx, sliceLeft, sliceRight, static_cast<int>(sliceWidth), true};
 }
 
 std::optional<std::string> VcdWaveform::valueAtTime(int signalIndex, uint64_t time) const {
@@ -573,8 +606,8 @@ std::optional<std::string> VcdWaveform::valueAtTime(const VcdResolvedSignal& res
         return bits;
     }
     const VcdSignal& sig = signals_[static_cast<std::size_t>(resolved.signalIndex)];
-    const int startBit = (sig.msb >= sig.lsb) ? (sig.msb - resolved.msb)
-                                              : (resolved.msb - sig.msb);
+    const int64_t startBit = (sig.msb >= sig.lsb) ? (int64_t{sig.msb} - resolved.msb)
+                                                  : (int64_t{resolved.msb} - sig.msb);
     if (startBit < 0 || resolved.width <= 0 ||
         static_cast<std::size_t>(startBit + resolved.width) > bits->size()) {
         return std::nullopt;

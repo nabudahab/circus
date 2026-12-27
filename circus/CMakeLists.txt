@@ -112,6 +112,7 @@ if(Qt6_FOUND)
 
     add_executable(circus src/main.cpp)
     target_link_libraries(circus PRIVATE circus_ui)
+    target_compile_definitions(circus PRIVATE CIRCUS_VERSION="${PROJECT_VERSION}")
 
     # UI tests: canvas size, wheel zoom, drag panning and the toolbar. They
     # drive the real widgets with synthetic mouse and wheel events on Qt's

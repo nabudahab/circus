@@ -23,7 +23,7 @@ A minimal 4-block SystemVerilog starter example for Circus that demonstrates:
    - Watch the active state circle (`OFF → DUTY_25 → DUTY_50 → DUTY_75`) highlight live as you scrub the timeline.
    - Switch to the **Outputs Matrix** or **3-Block HDL** sub-tabs, or toggle **SystemVerilog** to inspect the generated `mode_fsm.sv`.
    - Try editing a state or transition right on the canvas (drag from a state's outer rim to add a transition, click a condition pill to edit it).
-6. **Fix the bug:** Double-click **`u_dec` (`duty_decoder`)** to jump straight to `rtl/duty_decoder.sv`. Keep `period = 4'd7` in `MODE_DUTY_50` and `MODE_DUTY_75`, and change `threshold` to `4'd4` and `4'd6`. Hit **`Ctrl+R`** again and watch `period` stay locked at `7` while `pwm_out` widens cleanly to 50% and 75% duty!
+6. Select **`u_dec` (`duty_decoder`)** and click **HDL** to open `rtl/duty_decoder.sv`. Set `period = 4'd7` in `MODE_DUTY_50` and `MODE_DUTY_75`, and change `threshold` to `4'd4` and `4'd6`, respectively. Press **`Ctrl+R`** again to verify that `period` stays at `7` while `pwm_out` widens to 50% and 75% duty.
 
 ## Files
 

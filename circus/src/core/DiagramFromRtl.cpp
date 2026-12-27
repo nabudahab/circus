@@ -167,23 +167,21 @@ Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName
     // ---- 1. Clock and reset ---------------------------------------------------
     // Only the first of each is hidden; a second clock domain's clock stays
     // visible as a pin because it carries real structure.
-    bool foundClock = false;
-    bool foundReset = false;
+    diagram.clockName.clear();
+    diagram.resetName.clear();
     for (const RtlPort& port : top->ports) {
-        if (port.isInterface || port.dir != PortDir::Input) continue;
-        if (!foundClock && looksLikeClock(port.name)) {
+        if (port.isInterface || port.dir != PortDir::Input || port.width != 1) continue;
+        if (diagram.clockName.empty() && looksLikeClock(port.name)) {
             diagram.clockName = port.name;
-            foundClock = true;
-        } else if (!foundReset && looksLikeReset(port.name)) {
+        } else if (diagram.resetName.empty() && looksLikeReset(port.name)) {
             diagram.resetName = port.name;
             diagram.resetActiveLow = resetIsActiveLow(port.name);
-            foundReset = true;
         }
     }
 
     auto isClockOrReset = [&diagram](const std::string& sig) {
-        return sig == diagram.clockName || sig == diagram.resetName ||
-               looksLikeClock(sig) || looksLikeReset(sig);
+        return (!diagram.clockName.empty() && sig == diagram.clockName) ||
+               (!diagram.resetName.empty() && sig == diagram.resetName);
     };
 
     // std::map keeps nets sorted by name, so wire order is deterministic.
@@ -361,10 +359,6 @@ Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName
     }
 
     // ---- 6. Direct signal wires (exact same net/member name) ------------------
-    // Track which (sinkBlock, sinkPort) pairs already have a direct driver so
-    // step 7 only traces backward through `assign` glue for unresolved sinks.
-    std::set<std::string> resolvedSinks;
-
     auto emitSignalWire = [&](const Endpoint& driver, const Endpoint& sink,
                               const std::string& signalName, int width,
                               const std::string& enumType) {
@@ -385,7 +379,6 @@ Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName
         wire.enumType = enumType;
         wire.displayFormat = ValueFormat::Auto;
         diagram.wires.push_back(std::move(wire));
-        resolvedSinks.insert(sink.blockId + ":" + sink.port);
     };
 
     for (const auto& [netName, net] : nets) {
@@ -499,27 +492,6 @@ Diagram diagramFromRtl(const RtlDesign& design, const std::string& topModuleName
     // Give every block clean, non-overlapping coordinates right away.
     autoLayoutDiagram(diagram);
     return diagram;
-}
-
-// Chooses a default hardware silhouette from the module/instance names.
-// Purely visual: users can override any block's shape in the Inspector.
-BlockShape inferDefaultShape(const std::string& moduleName, const std::string& instanceName) {
-    const std::string m = lowered(moduleName);
-    const std::string i = lowered(instanceName);
-    if (m == "always_ff") return BlockShape::FlipFlop;
-    if (m.find("alu") != std::string::npos || i == "alu") return BlockShape::Alu;
-    if (m.find("mux") != std::string::npos || i.find("mux") != std::string::npos) {
-        return BlockShape::Mux;
-    }
-    if (m.find("register_file") != std::string::npos || m.find("regfile") != std::string::npos ||
-        i.find("registerfile") != std::string::npos || i.find("regfile") != std::string::npos) {
-        return BlockShape::RegFile;
-    }
-    if (m.find("control") != std::string::npos || m.find("decode") != std::string::npos ||
-        i.find("control") != std::string::npos) {
-        return BlockShape::Control;
-    }
-    return BlockShape::Rectangle;
 }
 
 } // namespace circus

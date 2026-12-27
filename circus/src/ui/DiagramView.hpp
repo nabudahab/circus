@@ -75,6 +75,8 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
     // Multiplies the zoom by `factor` (clamped to [kMinZoom, kMaxZoom]) and
@@ -87,9 +89,9 @@ private:
     // units). `shown` itself is always included, so the view never jumps.
     void updatePannableArea(const QRectF& shown);
     // Starts a pan drag that holds the scene point under `viewportPos`.
-    void beginPan(const QPoint& viewportPos, bool startedOnEmptyCanvas);
+    void beginPan(const QPoint& viewportPos, Qt::MouseButton button, bool startedOnEmptyCanvas);
 
-    bool    panning_ = false;           // A pan drag is in progress
+    Qt::MouseButton panButton_ = Qt::NoButton; // Button that started the current pan
     bool    panMoved_ = false;          // The drag moved past the click threshold
     bool    panStartedOnEmpty_ = false; // Left button went down on empty canvas
     bool    spaceHeld_ = false;         // Space bar is down (Space + drag pans)

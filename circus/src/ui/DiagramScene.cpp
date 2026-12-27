@@ -62,7 +62,7 @@ QString describeSource(const circus::VcdSignal& signal,
     QString range;
     if (resolved.width > 1 || resolved.msb != resolved.lsb) {
         range = QStringLiteral(" [%1:%2]").arg(resolved.msb).arg(resolved.lsb);
-    } else if (resolved.isSlice || resolved.msb != 0) {
+    } else {
         range = QStringLiteral(" [%1]").arg(resolved.msb);
     }
     return QStringLiteral("%1%2 @ t=%3").arg(QString::fromStdString(signal.fullName), range).arg(time);
@@ -110,7 +110,8 @@ LiveReading readSignal(const circus::VcdWaveform& waveform, uint64_t time,
                          (scopePath.empty() ? name : scopePath + "." + name);
             }
         }
-        reading.source = QStringLiteral("not in waveform (looked for: %1)")
+        reading.source = QStringLiteral("Not in waveform at t=%1 (looked for: %2)")
+                             .arg(time)
                              .arg(QString::fromStdString(tried.empty() ? "unnamed" : tried));
         return reading;
     }
@@ -142,6 +143,13 @@ std::string endpointSignalName(const BlockItem* block, const std::string& port)
         return port.empty() ? std::string() : b.instanceName + "." + port;
     }
     return b.instanceName;
+}
+
+void centerNewBlock(circus::DiagramBlock& block, const QPointF& center)
+{
+    const QPointF position = BlockItem::snappedPosition(center - QPointF(block.w / 2.0, block.h / 2.0));
+    block.x = position.x();
+    block.y = position.y();
 }
 
 } // namespace
@@ -202,7 +210,8 @@ void DiagramScene::loadDiagram(const circus::Diagram& diagram)
     }
     int skipped = 0;
     for (circus::DiagramWire wire : diagram.wires) {
-        if (wire.id.empty() || findWireItem(QString::fromStdString(wire.id)) != nullptr) {
+        const QString id = QString::fromStdString(wire.id);
+        if (wire.id.empty() || findBlockItem(id) != nullptr || findWireItem(id) != nullptr) {
             wire.id = uniqueId("w_");
         }
         if (addWireItem(wire) == nullptr) {
@@ -362,20 +371,27 @@ WireItem* DiagramScene::addWireItem(const circus::DiagramWire& wire)
     auto* item = new WireItem(wire, source, target);
     addItem(item);
     wires_.append(item);
-    // Attaching re-lays out the port dots and re-routes the wires.
+    // The grouping pass lays out ports and routes wires after attachment.
     source->attachWire(item);
-    target->attachWire(item);
-    item->updatePath();
+    if (target != source) {
+        target->attachWire(item);
+    }
     return item;
 }
 
 void DiagramScene::removeWireItem(WireItem* wire)
 {
-    if (wire->sourceBlock() != nullptr) {
-        wire->sourceBlock()->detachWire(wire);
+    BlockItem* source = wire->sourceBlock();
+    BlockItem* target = wire->targetBlock();
+    // A surviving bundle representative may still refer to this wire.
+    for (WireItem* attached : source->wires()) {
+        if (attached != wire && attached->groupMembers().contains(wire)) {
+            attached->clearGroup();
+        }
     }
-    if (wire->targetBlock() != nullptr) {
-        wire->targetBlock()->detachWire(wire);
+    source->detachWire(wire);
+    if (target != source) {
+        target->detachWire(wire);
     }
     wires_.removeAll(wire);
     // Deleting a QGraphicsItem also removes it from its scene.
@@ -428,8 +444,7 @@ BlockItem* DiagramScene::addNewBlock(circus::BlockKind kind, const QPointF& scen
             block.h = 46.0;
             break;
     }
-    block.x = scenePos.x() - block.w / 2.0;
-    block.y = scenePos.y() - block.h / 2.0;
+    centerNewBlock(block, scenePos);
 
     BlockItem* item = addBlockItem(block);
     clearSelection();
@@ -454,8 +469,7 @@ BlockItem* DiagramScene::addNewRegisterBlock(const QPointF& scenePos)
     block.shape = circus::BlockShape::FlipFlop;
     block.w = 160.0;
     block.h = 90.0;
-    block.x = scenePos.x() - block.w / 2.0;
-    block.y = scenePos.y() - block.h / 2.0;
+    centerNewBlock(block, scenePos);
 
     BlockItem* item = addBlockItem(block);
     clearSelection();
@@ -480,8 +494,7 @@ BlockItem* DiagramScene::addNewCombBlock(const QPointF& scenePos)
     block.shape = circus::BlockShape::Rectangle;
     block.w = 160.0;
     block.h = 90.0;
-    block.x = scenePos.x() - block.w / 2.0;
-    block.y = scenePos.y() - block.h / 2.0;
+    centerNewBlock(block, scenePos);
 
     BlockItem* item = addBlockItem(block);
     clearSelection();
@@ -507,8 +520,7 @@ BlockItem* DiagramScene::addNewFsmBlock(const QPointF& scenePos)
     block.description = "Finite State Machine";
     block.w = 190.0;
     block.h = 96.0;
-    block.x = scenePos.x() - block.w / 2.0;
-    block.y = scenePos.y() - block.h / 2.0;
+    centerNewBlock(block, scenePos);
     block.fsm = circus::makeDefaultFsmSpec();
 
     BlockItem* item = addBlockItem(block);
@@ -595,10 +607,14 @@ void DiagramScene::updateBlock(const circus::DiagramBlock& block)
         return;
     }
     pushUndoSnapshot();
+    const bool shapeChanged = item->block().shape != block.shape;
     item->setBlock(block);
     // Wire labels and tooltips mention block names: refresh them too.
     for (WireItem* wire : item->wires()) {
         wire->setWire(wire->wire());
+    }
+    if (shapeChanged) {
+        rebuildWireGrouping();
     }
     refreshLiveValues();
     markModified();
@@ -658,6 +674,7 @@ void DiagramScene::deleteSelection()
     }
 
     pushUndoSnapshot();
+    const qsizetype wireCount = wires_.size();
     // Delete wires first; removeBlockItem() handles wires of deleted blocks.
     for (WireItem* wire : wiresToDelete) {
         removeWireItem(wire);
@@ -668,8 +685,22 @@ void DiagramScene::deleteSelection()
     rebuildWireGrouping();
     Q_EMIT statusMessage(tr("Deleted %1 block(s) and %2 wire(s).")
                            .arg(blocksToDelete.size())
-                           .arg(wiresToDelete.size()));
+                           .arg(wireCount - wires_.size()));
     markModified();
+}
+
+void DiagramScene::deleteWire(QString id)
+{
+    WireItem* wire = findWireItem(id);
+    if (readOnly_ || wire == nullptr) {
+        return;
+    }
+    const QString name = QString::fromStdString(wire->wire().signalName);
+    pushUndoSnapshot();
+    removeWireItem(wire);
+    rebuildWireGrouping();
+    markModified();
+    Q_EMIT statusMessage(tr("Deleted wire %1.").arg(name.isEmpty() ? id : name));
 }
 
 // ============================================================================
@@ -735,9 +766,12 @@ void DiagramScene::restoreSnapshot(const circus::Diagram& snapshot)
 
     rebuildWireGrouping();
     refreshSceneRect();
-    refreshLiveValues();
+    if (waveform_ != nullptr) {
+        refreshLiveValues();
+    } else {
+        Q_EMIT liveValuesChanged();
+    }
     Q_EMIT settingsChanged();
-    Q_EMIT liveValuesChanged();
 }
 
 bool DiagramScene::undo()
@@ -844,9 +878,13 @@ QString DiagramScene::pairKeyFor(const WireItem* wire)
     }
     // Canonical undirected pair key: guarantees strictly ONE collapsed wire
     // between any two submodules even when signals flow in both directions.
-    const QString a = wire->sourceBlock()->id();
-    const QString b = wire->targetBlock()->id();
-    return a <= b ? (a + QStringLiteral("<->") + b) : (b + QStringLiteral("<->") + a);
+    QString first = wire->sourceBlock()->id();
+    QString second = wire->targetBlock()->id();
+    if (first > second) {
+        first.swap(second);
+    }
+    // Length prefix keeps arbitrary file-supplied IDs unambiguous.
+    return QString::number(first.size()) + QLatin1Char(':') + first + second;
 }
 
 QList<WireItem*> DiagramScene::groupWiresFor(const WireItem* wire) const
@@ -881,12 +919,11 @@ void DiagramScene::setGroupExpanded(const QString& pairKey, bool expanded)
     }
     rebuildWireGrouping();
     // Re-trigger selection spotlight & Inspector refresh for whichever wire is visible.
-    for (WireItem* w : wires_) {
-        if (pairKeyFor(w) == pairKey && w->isVisible()) {
-            clearSelection();
-            w->setSelected(true);
-            break;
-        }
+    const auto visible = std::find_if(wires_.cbegin(), wires_.cend(), [&pairKey](WireItem* wire) {
+        return wire->isVisible() && !wire->wire().pinned && pairKeyFor(wire) == pairKey;
+    });
+    if (visible != wires_.cend()) {
+        selectElement((*visible)->id());
     }
     Q_EMIT statusMessage(expanded ? tr("Expanded grouped connection on canvas.")
                                   : tr("Collapsed connection into a single wire."));
@@ -906,19 +943,20 @@ bool DiagramScene::toggleGroupExpandedForWire(WireItem* wire)
 void DiagramScene::setWirePinned(const QString& wireId, bool pinned)
 {
     WireItem* item = findWireItem(wireId);
-    if (item == nullptr) {
+    if (readOnly_ || item == nullptr) {
         return;
     }
     circus::DiagramWire w = item->wire();
     if (w.pinned == pinned) {
         return;
     }
+    const bool wasSelected = item->isSelected();
+    pushUndoSnapshot();
     w.pinned = pinned;
     item->setWire(w);
     rebuildWireGrouping();
-    if (pinned && item->isVisible()) {
-        clearSelection();
-        item->setSelected(true);
+    if (pinned || wasSelected) {
+        selectElement(wireId);
     }
     markModified();
     Q_EMIT statusMessage(pinned ? tr("Pinned %1 externally on canvas.").arg(QString::fromStdString(w.signalName))
@@ -1056,7 +1094,7 @@ void DiagramScene::rebuildWireGrouping()
         entry.wire->setBusRail(true, 0.0, entry.isTop, sharedTrunk);
     }
     for (BlockItem* block : blocks_) {
-        block->refreshPorts();
+        block->refreshPorts(false);
     }
 
     // Re-measure vertical bounds on the compact block heights so the shared
@@ -1105,9 +1143,7 @@ void DiagramScene::rebuildWireGrouping()
             w->updatePath();
         }
     }
-    for (BlockItem* block : blocks_) {
-        block->update();
-    }
+    applyWireSpotlight();
 }
 
 BlockItem* DiagramScene::blockAt(const QPointF& scenePos) const
@@ -1229,7 +1265,8 @@ void DiagramScene::refreshLiveValues()
             names.push_back(endpointSignalName(item->targetBlock(), wire.targetPort));
         }
 
-        const circus::InterfaceDef* iface = settings_.findInterface(wire.interfaceName);
+        const auto* iface = wire.kind == circus::WireKind::Interface
+            ? settings_.findInterface(wire.interfaceName) : nullptr;
         LiveReading reading;
         if (wire.kind == circus::WireKind::Interface && iface != nullptr && !iface->signals.empty()) {
             // Interface bundle: read each member ("valid=1 ready=0 data=0x2A").
@@ -1247,17 +1284,21 @@ void DiagramScene::refreshLiveValues()
                 const LiveReading part = readSignal(waveform, time, memberNames, waveformScopePath_,
                                                     wire.displayFormat, findEnum(member.enumType));
                 parts << QString::fromStdString(member.name) + QLatin1Char('=') + part.text;
-                if (part.state != LiveState::Missing) {
-                    anyFound = true;
-                    sources << part.source;
-                }
+                sources << QStringLiteral("%1: %2").arg(
+                    QString::fromStdString(member.name), part.source);
+                anyFound = anyFound || part.state != LiveState::Missing;
                 anyUnknown = anyUnknown || part.state == LiveState::HasXZ;
             }
             reading.text = parts.join(QLatin1Char(' '));
             reading.state = !anyFound ? LiveState::Missing
                                       : (anyUnknown ? LiveState::HasXZ : LiveState::Known);
-            reading.source = anyFound ? sources.join(QStringLiteral("; "))
-                                      : QStringLiteral("no interface member found in waveform");
+            reading.source = sources.join(QLatin1Char('\n'));
+        } else if (wire.kind == circus::WireKind::Interface) {
+            const QString interfaceName = QString::fromStdString(wire.interfaceName);
+            reading.source = iface == nullptr
+                ? tr("No definition for interface %1 at t=%2.")
+                      .arg(interfaceName.isEmpty() ? tr("(unnamed)") : interfaceName).arg(time)
+                : tr("Interface %1 has no members to read at t=%2.").arg(interfaceName).arg(time);
         } else {
             reading = readSignal(waveform, time, names, waveformScopePath_, wire.displayFormat,
                                  findEnum(wire.enumType));
@@ -1293,6 +1334,11 @@ void DiagramScene::clearLiveValues()
     for (WireItem* wire : wires_) {
         wire->clearLiveValue();
     }
+    for (WireItem* wire : wires_) {
+        if (wire->isGrouped()) {
+            wire->refreshGroupSummary();
+        }
+    }
     for (BlockItem* block : blocks_) {
         block->clearLiveValue();
     }
@@ -1301,34 +1347,39 @@ void DiagramScene::clearLiveValues()
 
 void DiagramScene::setFindings(const std::vector<circus::Finding>& findings)
 {
-    clearFindings();
-
-    // Group messages per element; std::map keeps a stable, sorted order.
     std::map<std::string, QStringList> messagesById;
     for (const circus::Finding& finding : findings) {
         if (!finding.elementId.empty()) {
             messagesById[finding.elementId] << QString::fromStdString(finding.message);
         }
     }
-    for (const auto& [id, messages] : messagesById) {
-        const QString qid = QString::fromStdString(id);
-        const QString text = messages.join(QLatin1Char('\n'));
-        if (BlockItem* block = findBlockItem(qid)) {
-            block->setFlagged(true, text);
-        } else if (WireItem* wire = findWireItem(qid)) {
-            wire->setFlagged(true, text);
+    auto applyFinding = [&messagesById](auto* item, const std::string& id) {
+        const auto message = messagesById.find(id);
+        if (message != messagesById.end()) {
+            item->setFlagged(true, message->second.join(QLatin1Char('\n')));
+        } else {
+            item->setFlagged(false);
         }
+    };
+    for (BlockItem* block : blocks_) {
+        applyFinding(block, block->block().id);
+    }
+    for (WireItem* wire : wires_) {
+        applyFinding(wire, wire->wire().id);
+    }
+    for (WireItem* wire : wires_) {
+        if (wire->isGrouped()) {
+            wire->refreshGroupSummary();
+        }
+    }
+    for (BlockItem* block : blocks_) {
+        block->update(); // Finding highlights can reveal hidden bus rails.
     }
 }
 
 void DiagramScene::clearFindings()
 {
-    for (BlockItem* block : blocks_) {
-        block->setFlagged(false);
-    }
-    for (WireItem* wire : wires_) {
-        wire->setFlagged(false);
-    }
+    setFindings({});
 }
 
 // ============================================================================
@@ -1381,15 +1432,10 @@ void DiagramScene::applyWireSpotlight()
         }
         return;
     }
-    const BlockItem* selBlock = qgraphicsitem_cast<BlockItem*>(sel.first());
-    const WireItem* selWire = qgraphicsitem_cast<WireItem*>(sel.first());
+    const QSet<QGraphicsItem*> selected(sel.cbegin(), sel.cend());
     for (WireItem* w : wires_) {
-        bool focus = false;
-        if (selBlock != nullptr) {
-            focus = (w->sourceBlock() == selBlock || w->targetBlock() == selBlock);
-        } else if (selWire != nullptr) {
-            focus = (w == selWire);
-        }
+        const bool focus = selected.contains(w) || selected.contains(w->sourceBlock()) ||
+                           selected.contains(w->targetBlock());
         w->setSpotlighted(focus);
         w->setOpacity(focus ? 1.0 : 0.12);
         w->setZValue(focus ? 5.0 : -1.0);
@@ -1447,7 +1493,8 @@ void DiagramScene::drawBackground(QPainter* painter, const QRectF& rect)
 void DiagramScene::mousePressEvent(QGraphicsSceneMouseEvent* event)
 {
     if (!wireMode_) {
-        if (event->button() == Qt::LeftButton) {
+        if (event->button() == Qt::LeftButton && !readOnly_ &&
+            blockAt(event->scenePos()) != nullptr) {
             dragStartSnapshot_ = diagram();
             dragInProgress_ = true;
             dragMoved_ = false;
@@ -1518,11 +1565,7 @@ void DiagramScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event)
         dragInProgress_ = false;
         if (dragMoved_) {
             dragMoved_ = false;
-            for (WireItem* w : wires_) {
-                if (w->isVisible()) {
-                    w->updatePath();
-                }
-            }
+            rebuildWireGrouping();
             if (!loading_ && !restoringHistory_) {
                 undoStack_.push_back(std::move(dragStartSnapshot_));
                 if (undoStack_.size() > kMaxUndoDepth) {
@@ -1532,6 +1575,7 @@ void DiagramScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event)
                 Q_EMIT undoRedoChanged();
             }
         }
+        dragStartSnapshot_ = {};
     }
 }
 

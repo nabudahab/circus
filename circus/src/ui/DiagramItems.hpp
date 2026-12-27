@@ -68,6 +68,7 @@ public:
 
     // Grid spacing (scene units) that dragged blocks snap to.
     static constexpr double kSnap = 10.0;
+    static QPointF snappedPosition(const QPointF& position);
 
     explicit BlockItem(const circus::DiagramBlock& block, QGraphicsItem* parent = nullptr);
 
@@ -87,15 +88,15 @@ public:
     // Primary action shared by double-click and pressing Enter on a selected block.
     void activate();
 
-    // Wires attached to this block. The scene calls these when it connects
-    // or removes a wire so port dots and wire endpoints stay correct.
+    // Wires attached to this block. DiagramScene refreshes ports and routes
+    // after adding or removing connections.
     void attachWire(WireItem* wire);
     void detachWire(WireItem* wire);
     const QList<WireItem*>& wires() const { return wires_; }
 
     // Recomputes size and port positions after a wire or port name changed,
     // then re-routes every attached wire.
-    void refreshPorts();
+    void refreshPorts(bool reroute = true);
 
     // Scene position where `wire` meets this block: the right edge when the
     // wire leaves this block (`wireLeavesHere`), the left edge when it
@@ -238,6 +239,7 @@ public:
     bool isBidirectional() const { return bidirectional_; }
     const QList<WireItem*>& groupMembers() const { return groupMembers_; }
     void refreshGroupSummary();
+    void refreshLabelGeometry();
 
     // Collapsed mode: hides verbose signal/value text pills on unpinned
     // submodule-to-submodule wires until the user clicks, hovers, expands, or
@@ -271,8 +273,14 @@ protected:
     void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override;
 
 private:
-    // Recomputes labelRect_ around the path midpoint for the current text.
-    void updateLabelGeometry();
+    struct LabelParts {
+        QString name;
+        QString value;
+    };
+
+    LabelParts labelParts() const;
+    QString signalLabel() const;
+    bool showsFinding() const { return flagged_ || groupFlagged_; }
     void updateToolTip();
 
     circus::DiagramWire wire_;
@@ -297,8 +305,11 @@ private:
     bool                sharedTrunk_ = false;
     bool                showBusAtRest_ = false;
     double              railY_ = 0.0;
+    double              railDropX_ = 0.0;
     bool                spotlighted_ = false;
     QString             groupLiveSummary_; // Compact live summary for collapsed pill
+    LiveState           groupLiveState_ = LiveState::Missing;
+    bool                groupFlagged_ = false;
 };
 
 } // namespace circus::ui

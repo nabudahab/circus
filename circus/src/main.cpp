@@ -23,6 +23,7 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QSaveFile>
 #include <QSettings>
 #include <QTimer>
 
@@ -35,7 +36,7 @@ int main(int argc, char* argv[])
     // where the chosen IDE is remembered, and match circus.desktop on Linux.
     QApplication::setApplicationName(QStringLiteral("Circus"));
     QApplication::setOrganizationName(QStringLiteral("Circus"));
-    QApplication::setApplicationVersion(QStringLiteral("0.5.0"));
+    QApplication::setApplicationVersion(QStringLiteral(CIRCUS_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("circus"));
     QApplication::setWindowIcon(circus::ui::appIcon());
 
@@ -76,32 +77,54 @@ int main(int argc, char* argv[])
                                  QStringLiteral("[path]"));
     parser.process(app);
 
-    circus::ui::MainWindow window;
-    window.show();
-
     const QStringList positional = parser.positionalArguments();
-    if (!positional.isEmpty()) {
-        window.openPath(positional.first());
+    if (positional.size() > 1) {
+        qCritical("Expected one diagram or project folder.");
+        return 1;
     }
-    if (parser.isSet(vcdOpt)) {
-        window.loadVcd(parser.value(vcdOpt));
-    }
+    int cycle = 0;
     if (parser.isSet(cycleOpt)) {
         bool ok = false;
-        const int idx = parser.value(cycleOpt).toInt(&ok);
-        if (ok) {
-            window.goToCycle(idx);
+        cycle = parser.value(cycleOpt).toInt(&ok);
+        if (!ok || cycle < 0 || !parser.isSet(vcdOpt)) {
+            qCritical("--cycle requires a nonnegative index and --vcd.");
+            return 1;
         }
     }
-    if (parser.isSet(selectOpt)) {
-        window.selectElement(parser.value(selectOpt));
+
+    circus::ui::MainWindow window;
+    window.show();
+    const bool screenshot = parser.isSet(shotOpt);
+    QString error;
+    QString* errorOut = screenshot ? &error : nullptr;
+    if (!positional.isEmpty() && !window.openPath(positional.first(), errorOut) && screenshot) {
+        qCritical("%s", qPrintable(error));
+        return 1;
     }
-    if (parser.isSet(shotOpt)) {
+    if (parser.isSet(vcdOpt) && !window.loadVcd(parser.value(vcdOpt), errorOut) && screenshot) {
+        qCritical("%s", qPrintable(error));
+        return 1;
+    }
+    if (parser.isSet(cycleOpt)) {
+        window.goToCycle(cycle);
+    }
+    if (parser.isSet(selectOpt) && !window.selectElement(parser.value(selectOpt)) && screenshot) {
+        qCritical("Unknown diagram element: %s", qPrintable(parser.value(selectOpt)));
+        return 1;
+    }
+    if (screenshot) {
         const QString outPng = parser.value(shotOpt);
-        // Wait one event-loop tick so layouts, fit-in-view, and paints settle first.
+        // Allow layout and painting to settle, then publish only a complete PNG.
         QTimer::singleShot(150, &window, [&window, &app, outPng]() {
-            window.grab().save(outPng);
-            app.quit();
+            QSaveFile output(outPng);
+            if (!outPng.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive) ||
+                !output.open(QIODevice::WriteOnly) || !window.grab().save(&output, "PNG") ||
+                !output.commit()) {
+                qCritical("Could not save screenshot to %s", qPrintable(outPng));
+                app.exit(1);
+                return;
+            }
+            app.exit(0);
         });
     }
 

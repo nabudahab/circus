@@ -39,4 +39,13 @@ struct GenerateResult {
 GenerateResult generateRtlFromDiagram(const Diagram& diagram,
                                       const GenerateOptions& options);
 
+namespace detail {
+
+// Shares the same write and no-overwrite behavior with standalone FSM export.
+enum class SvFileWrite { Written, Exists, Error };
+SvFileWrite writeSvFile(const std::string& path, const std::string& content,
+                       bool overwriteExisting, std::string& error);
+
+} // namespace detail
+
 } // namespace circus

@@ -39,7 +39,7 @@ QPainterPath buildBlockShapePath(circus::BlockShape shape,
                                  double cornerRadius = 8.0);
 
 // Parses a `.svg` file into a normalized unit-space QPainterPath (cached by
-// path and modification time). Returns an empty path on error and writes a
+// absolute path while watched). Returns an empty path on error and writes a
 // short reason to `errorOut` if provided.
 QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut = nullptr);
 

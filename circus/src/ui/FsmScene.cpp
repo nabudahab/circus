@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -130,10 +131,10 @@ bool sameMetaSettings(const circus::FsmSpec& a, const circus::FsmSpec& b) {
 
 FsmStateItem::FsmStateItem(const circus::FsmState& state, QGraphicsItem* parent)
     : QGraphicsObject(parent), state_(state) {
+    setPos(state_.x, state_.y);
     setFlags(ItemIsMovable | ItemIsSelectable | ItemSendsGeometryChanges);
     setAcceptHoverEvents(true);
     setZValue(2.0);
-    setPos(state_.x, state_.y);
 }
 
 void FsmStateItem::setState(const circus::FsmState& state) {
@@ -166,14 +167,12 @@ void FsmStateItem::setShowOutputs(bool show) {
 
 void FsmStateItem::setSimActive(bool active) {
     if (simActive_ == active) return;
-    prepareGeometryChange();
     simActive_ = active;
     update();
 }
 
 void FsmStateItem::setDropTarget(bool target) {
     if (dropTarget_ == target) return;
-    prepareGeometryChange();
     dropTarget_ = target;
     update();
 }
@@ -756,14 +755,15 @@ FsmStateItem* FsmScene::addStateItem(const circus::FsmState& st) {
 FsmTransitionItem* FsmScene::addTransitionItem(const circus::FsmTransition& tr) {
     FsmStateItem* from = findStateItem(QString::fromStdString(tr.fromStateId));
     FsmStateItem* to   = findStateItem(QString::fromStdString(tr.toStateId));
-    if (from == nullptr || to == nullptr) {
-        return nullptr;
-    }
+    // Keep invalid edges in the specification so validation can report
+    // their missing endpoints and unrelated edits can round-trip the data.
     auto* item = new FsmTransitionItem(tr, from, to);
     addItem(item);
     transitions_.append(item);
-    from->addTransition(item);
-    if (to != from) {
+    if (from != nullptr) {
+        from->addTransition(item);
+    }
+    if (to != nullptr && to != from) {
         to->addTransition(item);
     }
     return item;
@@ -786,7 +786,6 @@ FsmStateItem* FsmScene::addNewState(const QPointF& scenePos) {
     applyResetMarkers();
     clearSelection();
     item->setSelected(true);
-    refreshSceneRect();
     markModified();
     return item;
 }
@@ -796,7 +795,7 @@ FsmTransitionItem* FsmScene::addTransition(FsmStateItem* from, FsmStateItem* to)
 
     pushUndoSnapshot();
     int maxPrio = -1;
-    for (const FsmTransitionItem* existing : transitions_) {
+    for (const FsmTransitionItem* existing : from->transitions()) {
         if (existing->fromState() == from) {
             maxPrio = std::max(maxPrio, existing->transition().priority);
         }
@@ -807,7 +806,7 @@ FsmTransitionItem* FsmScene::addTransition(FsmStateItem* from, FsmStateItem* to)
     tr.fromStateId = from->state().id;
     tr.toStateId   = to->state().id;
     tr.condition   = "";
-    tr.priority    = maxPrio + 1;
+    tr.priority    = maxPrio < std::numeric_limits<int>::max() ? maxPrio + 1 : maxPrio;
 
     FsmTransitionItem* item = addTransitionItem(tr);
     refreshTransitionCurves();
@@ -815,7 +814,6 @@ FsmTransitionItem* FsmScene::addTransition(FsmStateItem* from, FsmStateItem* to)
     if (item != nullptr) {
         item->setSelected(true);
     }
-    refreshSceneRect();
     markModified();
     return item;
 }
@@ -826,7 +824,6 @@ void FsmScene::updateState(const circus::FsmState& state) {
     if (sameStateProps(item->state(), state)) return;
     pushUndoSnapshot();
     item->setState(state);
-    refreshTransitionCurves();
     markModified();
 }
 
@@ -851,11 +848,11 @@ void FsmScene::setResetStateId(const QString& stateId) {
 
 void FsmScene::setShowOutputsOnStates(bool show) {
     if (meta_.showOutputsOnStates == show) return;
+    pushUndoSnapshot();
     meta_.showOutputsOnStates = show;
     for (FsmStateItem* st : states_) {
         st->setShowOutputs(show);
     }
-    refreshTransitionCurves();
     markModified();
 }
 
@@ -935,7 +932,6 @@ void FsmScene::deleteSelection() {
 
     applyResetMarkers();
     refreshTransitionCurves();
-    refreshSceneRect();
     markModified();
 }
 
@@ -989,14 +985,26 @@ void FsmScene::setSimulationState(const QString& activeStateName,
         st->setSimActive(match);
     }
 
-    for (FsmTransitionItem* tr : transitions_) {
-        bool match = false;
-        if (!activeStateName.isEmpty() && !previousStateName.isEmpty() &&
-            tr->fromState() != nullptr && tr->toState() != nullptr) {
-            match = (QString::fromStdString(tr->fromState()->state().name) == previousStateName &&
-                     QString::fromStdString(tr->toState()->state().name) == activeStateName);
+    // Two state samples only identify an edge when the state changed and
+    // a single transition connects the samples.
+    FsmTransitionItem* inferred = nullptr;
+    if (!activeStateName.isEmpty() && !previousStateName.isEmpty() &&
+        activeStateName != previousStateName) {
+        for (FsmTransitionItem* tr : transitions_) {
+            if (tr->fromState() == nullptr || tr->toState() == nullptr ||
+                QString::fromStdString(tr->fromState()->state().name) != previousStateName ||
+                QString::fromStdString(tr->toState()->state().name) != activeStateName) {
+                continue;
+            }
+            if (inferred != nullptr) {
+                inferred = nullptr;
+                break;
+            }
+            inferred = tr;
         }
-        tr->setSimActive(match);
+    }
+    for (FsmTransitionItem* tr : transitions_) {
+        tr->setSimActive(tr == inferred);
     }
 }
 
@@ -1038,7 +1046,6 @@ void FsmScene::refreshTransitionCurves() {
                 bias = (i - (n - 1) / 2.0) * 44.0;
             }
             list[i]->setCurveBias(bias);
-            list[i]->rebuildGeometry();
         }
     }
 }
@@ -1348,7 +1355,6 @@ void FsmScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
             }
             redoStack_.clear();
             Q_EMIT undoRedoChanged();
-            refreshSceneRect();
             markModified();
         } else if (tr != nullptr && transitions_.contains(tr)) {
             const bool shiftHeld = (event->modifiers() & Qt::ShiftModifier) != 0;
@@ -1378,7 +1384,6 @@ void FsmScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
             }
             redoStack_.clear();
             Q_EMIT undoRedoChanged();
-            refreshSceneRect();
             markModified();
         }
     }
@@ -1471,7 +1476,12 @@ void FsmScene::keyPressEvent(QKeyEvent* event) {
 std::string FsmScene::uniqueId(const std::string& prefix) const {
     std::set<std::string> used;
     for (const FsmStateItem* st : states_) used.insert(st->state().id);
-    for (const FsmTransitionItem* tr : transitions_) used.insert(tr->transition().id);
+    used.insert(meta_.resetStateId);
+    for (const FsmTransitionItem* tr : transitions_) {
+        used.insert(tr->transition().id);
+        used.insert(tr->transition().fromStateId);
+        used.insert(tr->transition().toStateId);
+    }
     for (int i = 1;; ++i) {
         std::string cand = prefix + std::to_string(i);
         if (used.count(cand) == 0) return cand;
@@ -1527,6 +1537,7 @@ void FsmScene::restoreSnapshot(const circus::FsmSpec& snapshot) {
 
 void FsmScene::markModified() {
     if (loading_) return;
+    refreshSceneRect();
     Q_EMIT specModified();
 }
 

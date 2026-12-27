@@ -6,15 +6,19 @@
 #include "core/FsmGenerator.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <set>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace circus {
 
@@ -105,6 +109,11 @@ std::string pinSignalName(const DiagramBlock& block) {
         return sanitizeIdent(block.instanceName, "pin");
     }
     return sanitizeIdent(block.id, "pin");
+}
+
+std::string moduleInstanceName(const DiagramBlock& block) {
+    return !block.instanceName.empty() ? sanitizeIdent(block.instanceName, "u_inst")
+                                       : sanitizeIdent("u_" + block.id, "u_inst");
 }
 
 std::string wireSourcePortName(const DiagramWire& w) {
@@ -528,6 +537,11 @@ std::string buildTopModuleSv(
         const std::string typeStr = resolveSignalType(diagram, blk.enumType, blk.width, usesPkgEnum);
         topPortLines.push_back(dirStr + " " + typeStr + " " + name);
     }
+    for (const auto& blk : diagram.blocks) {
+        if (blk.kind == BlockKind::Module && !blk.moduleName.empty()) {
+            reservedNames.insert(moduleInstanceName(blk));
+        }
+    }
 
     // Count how many wires leave each (sourceModuleId, sourcePort) so single-fanout
     // Module -> OutputPin wires can connect directly to the output pin, while
@@ -551,7 +565,6 @@ std::string buildTopModuleSv(
 
     std::vector<InternalSignal>    internalSignals;
     std::vector<InternalInterface> internalInterfaces;
-    std::set<std::string>          declaredInternals;
     std::vector<std::string>       assignStmts;
 
     // Maps (moduleBlockId, portName) -> signal/interface name bound in top module.
@@ -561,7 +574,7 @@ std::string buildTopModuleSv(
         std::string base = sanitizeIdent(desired, "net");
         std::string candidate = base;
         int suffix = 1;
-        while (reservedNames.count(candidate) > 0) {
+        while (!reservedNames.insert(candidate).second) {
             candidate = base + "_" + std::to_string(suffix++);
         }
         return candidate;
@@ -605,19 +618,17 @@ std::string buildTopModuleSv(
                 netName = allocateUniqueInternalName(preferred);
                 instPortBinding[srcKey] = netName;
 
-                if (declaredInternals.insert(netName).second) {
-                    if (w.kind == WireKind::Interface) {
-                        internalInterfaces.push_back({netName, w.interfaceName});
-                    } else {
-                        int effWidth = std::max(1, w.width);
-                        std::string effEnum = w.enumType;
-                        if (dst->kind == BlockKind::OutputPin) {
-                            if (effWidth == 1 && dst->width > 1) effWidth = dst->width;
-                            if (effEnum.empty() && !dst->enumType.empty()) effEnum = dst->enumType;
-                        }
-                        std::string typeStr = resolveSignalType(diagram, effEnum, effWidth, usesPkgEnum);
-                        internalSignals.push_back({netName, std::move(typeStr)});
+                if (w.kind == WireKind::Interface) {
+                    internalInterfaces.push_back({netName, w.interfaceName});
+                } else {
+                    int effWidth = std::max(1, w.width);
+                    std::string effEnum = w.enumType;
+                    if (dst->kind == BlockKind::OutputPin) {
+                        if (effWidth == 1 && dst->width > 1) effWidth = dst->width;
+                        if (effEnum.empty() && !dst->enumType.empty()) effEnum = dst->enumType;
                     }
+                    std::string typeStr = resolveSignalType(diagram, effEnum, effWidth, usesPkgEnum);
+                    internalSignals.push_back({netName, std::move(typeStr)});
                 }
             }
 
@@ -700,12 +711,8 @@ std::string buildTopModuleSv(
         if (blk.kind != BlockKind::Module || blk.moduleName.empty()) {
             continue;
         }
-        const std::string instName = !blk.instanceName.empty()
-            ? sanitizeIdent(blk.instanceName, "u_inst")
-            : sanitizeIdent("u_" + blk.id, "u_inst");
-
         auto modIt = submodulePorts.find(blk.moduleName);
-        sv << "  " << blk.moduleName << " " << instName << " (\n";
+        sv << "  " << blk.moduleName << " " << moduleInstanceName(blk) << " (\n";
         if (modIt != submodulePorts.end()) {
             const auto& ports = modIt->second;
             for (size_t i = 0; i < ports.size(); ++i) {
@@ -721,6 +728,9 @@ std::string buildTopModuleSv(
                         arg = bindIt->second;
                     } else if (!p.isInterface && p.dir == PortDir::Input) {
                         arg = zeroLiteralForType(diagram, p.enumType);
+                        if (diagram.findEnum(p.enumType) != nullptr) {
+                            arg = diagram.topModule + "_pkg::" + arg;
+                        }
                     }
                 }
 
@@ -835,6 +845,7 @@ std::string buildTestbenchSv(const Diagram& diagram) {
         sv << "    " << diagram.resetName << " = " << assertedVal << ";\n";
         if (!diagram.clockName.empty()) {
             sv << "    repeat (2) @(posedge " << diagram.clockName << ");\n";
+            sv << "    @(negedge " << diagram.clockName << ");\n";
         } else {
             sv << "    #20;\n";
         }
@@ -890,41 +901,32 @@ std::string buildTestbenchSv(const Diagram& diagram) {
     return sv.str();
 }
 
-// Writes one generated file while honoring `options.overwriteExisting`.
-bool writeGeneratedFile(const std::filesystem::path& fullPath,
-                        const std::string& content,
-                        const GenerateOptions& options,
-                        GenerateResult& result) {
-    namespace fs = std::filesystem;
-
-    std::error_code ec;
-    if (!options.overwriteExisting && fs::exists(fullPath, ec)) {
-        result.skippedFiles.push_back(fullPath.string());
-        return true;
-    }
-
-    std::ofstream out(fullPath, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-        result.error = "Failed to open '" + fullPath.string() + "' for writing";
-        return false;
-    }
-
-    out << content;
-    out.flush();
-    if (!out.good()) {
-        result.error = "Failed while writing '" + fullPath.string() + "'";
-        return false;
-    }
-
-    result.writtenFiles.push_back(fullPath.string());
-    return true;
-}
-
 } // namespace
 
-// -----------------------------------------------------------------------------
-// Public RTL generation entry point
-// -----------------------------------------------------------------------------
+detail::SvFileWrite detail::writeSvFile(const std::string& path, const std::string& content,
+                                       bool overwriteExisting, std::string& error) {
+    // O_EXCL protects names created concurrently and dangling symlinks as well.
+    const int flags = O_WRONLY | O_CREAT | (overwriteExisting ? O_TRUNC : O_EXCL);
+    const int fd = ::open(path.c_str(), flags, 0666);
+    if (fd < 0) {
+        if (!overwriteExisting && errno == EEXIST) return SvFileWrite::Exists;
+        error = "Failed to open '" + path + "' for writing";
+        return SvFileWrite::Error;
+    }
+
+    std::FILE* out = ::fdopen(fd, "wb");
+    if (out == nullptr) {
+        ::close(fd);
+        error = "Failed to open '" + path + "' for writing";
+        return SvFileWrite::Error;
+    }
+    const bool wroteAll = std::fwrite(content.data(), 1, content.size(), out) == content.size();
+    if (std::fclose(out) != 0 || !wroteAll) {
+        error = "Failed while writing '" + path + "'";
+        return SvFileWrite::Error;
+    }
+    return SvFileWrite::Written;
+}
 
 namespace {
 
@@ -970,20 +972,23 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
         return result;
     }
 
-    fs::path outDir(options.outputDir);
-    std::error_code ec;
-    fs::create_directories(outDir, ec);
-    if (ec) {
-        result.error = "Failed to create output directory '" + options.outputDir +
-                       "': " + ec.message();
-        return result;
-    }
+    const fs::path outDir(options.outputDir);
+    std::set<fs::path> paths;
+    std::vector<std::pair<fs::path, std::string>> files;
+    auto addFile = [&](const std::string& stem, const std::string& suffix, std::string content) {
+        fs::path path;
+        if (!buildSafeOutputPath(outDir, stem, suffix, path, result.error)) return false;
+        if (!paths.insert(path).second) {
+            result.error = "Multiple generated outputs use '" + path.string() + "'";
+            return false;
+        }
+        files.emplace_back(std::move(path), std::move(content));
+        return true;
+    };
 
     // 1. Optional enum package (`<topModule>_pkg.sv`)
     if (!diagram.enums.empty()) {
-        fs::path pkgPath;
-        if (!buildSafeOutputPath(outDir, diagram.topModule, "_pkg.sv", pkgPath, result.error) ||
-            !writeGeneratedFile(pkgPath, buildEnumPackageSv(diagram), options, result)) {
+        if (!addFile(diagram.topModule, "_pkg.sv", buildEnumPackageSv(diagram))) {
             return result;
         }
     }
@@ -993,9 +998,7 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
         if (iface.name.empty()) {
             continue;
         }
-        fs::path ifacePath;
-        if (!buildSafeOutputPath(outDir, iface.name, ".sv", ifacePath, result.error) ||
-            !writeGeneratedFile(ifacePath, buildInterfaceSv(diagram, iface), options, result)) {
+        if (!addFile(iface.name, ".sv", buildInterfaceSv(diagram, iface))) {
             return result;
         }
     }
@@ -1004,9 +1007,9 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
     //    carries an FsmSpec, otherwise a clean module skeleton.
     const auto submodulePorts = inferAllSubmodulePorts(diagram);
     for (const auto& [modName, ports] : submodulePorts) {
-        // Avoid colliding with the top module filename if a block reused topModule.
         if (modName == diagram.topModule) {
-            continue;
+            result.error = "Top module '" + modName + "' cannot instantiate itself";
+            return result;
         }
         const DiagramBlock* fsmBlock = nullptr;
         for (const auto& blk : diagram.blocks) {
@@ -1032,26 +1035,36 @@ GenerateResult generateRtlFromDiagram(const Diagram& diagram,
         } else {
             content = buildSubmoduleSv(diagram, modName, ports);
         }
-        fs::path modPath;
-        if (!buildSafeOutputPath(outDir, modName, ".sv", modPath, result.error) ||
-            !writeGeneratedFile(modPath, content, options, result)) {
+        if (!addFile(modName, ".sv", std::move(content))) {
             return result;
         }
     }
 
     // 4. Top-level structural module (`<topModule>.sv`)
-    fs::path topPath;
-    if (!buildSafeOutputPath(outDir, diagram.topModule, ".sv", topPath, result.error) ||
-        !writeGeneratedFile(topPath, buildTopModuleSv(diagram, submodulePorts), options, result)) {
+    if (!addFile(diagram.topModule, ".sv", buildTopModuleSv(diagram, submodulePorts))) {
         return result;
     }
 
     // 5. Optional Verilator-ready testbench (`tb_<topModule>.sv`)
     if (options.generateTestbench) {
-        fs::path tbPath;
-        if (!buildSafeOutputPath(outDir, "tb_" + diagram.topModule, ".sv", tbPath, result.error) ||
-            !writeGeneratedFile(tbPath, buildTestbenchSv(diagram), options, result)) {
+        if (!addFile("tb_" + diagram.topModule, ".sv", buildTestbenchSv(diagram))) {
             return result;
+        }
+    }
+
+    std::error_code ec;
+    fs::create_directories(outDir, ec);
+    if (ec) {
+        result.error = "Failed to create output directory '" + options.outputDir +
+                       "': " + ec.message();
+        return result;
+    }
+    for (const auto& [path, content] : files) {
+        const std::string file = path.string();
+        switch (detail::writeSvFile(file, content, options.overwriteExisting, result.error)) {
+            case detail::SvFileWrite::Written: result.writtenFiles.push_back(file); break;
+            case detail::SvFileWrite::Exists:  result.skippedFiles.push_back(file); break;
+            case detail::SvFileWrite::Error:   return result;
         }
     }
 

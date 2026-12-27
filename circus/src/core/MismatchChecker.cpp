@@ -70,11 +70,13 @@ Endpoint endpointFor(const DiagramBlock& block, const std::string& port) {
 // Converts every wire of `diagram` to a Link. A wire whose block id does not
 // exist cannot be compared; it is reported through `problems` instead.
 std::vector<Link> linksOf(const Diagram& diagram, std::vector<Finding>* problems) {
+    std::map<std::string, const DiagramBlock*> blocksById;
+    for (const auto& block : diagram.blocks) blocksById.emplace(block.id, &block);
     std::vector<Link> links;
     for (const DiagramWire& wire : diagram.wires) {
-        const DiagramBlock* source = diagram.findBlock(wire.sourceBlockId);
-        const DiagramBlock* target = diagram.findBlock(wire.targetBlockId);
-        if (source == nullptr || target == nullptr) {
+        const auto source = blocksById.find(wire.sourceBlockId);
+        const auto target = blocksById.find(wire.targetBlockId);
+        if (source == blocksById.end() || target == blocksById.end()) {
             if (problems != nullptr) {
                 Finding finding;
                 finding.severity = FindingSeverity::Error;
@@ -87,8 +89,8 @@ std::vector<Link> linksOf(const Diagram& diagram, std::vector<Finding>* problems
             continue;
         }
         Link link;
-        link.from = endpointFor(*source, wire.sourcePort);
-        link.to = endpointFor(*target, wire.targetPort);
+        link.from = endpointFor(*source->second, wire.sourcePort);
+        link.to = endpointFor(*target->second, wire.targetPort);
         link.wire = &wire;
         links.push_back(std::move(link));
     }
@@ -265,11 +267,10 @@ std::vector<Finding> checkDiagramAgainstRtl(const Diagram& diagram, const RtlDes
     const std::vector<Link> diagramLinks = linksOf(diagram, &findings);
     const std::vector<Link> rtlLinks = linksOf(rtlDiagram, nullptr);
 
-    // Index both sides by key. If two wires share a key the first is compared;
-    // the repeat adds no information.
-    std::map<std::string, const Link*> diagramByKey;
+    // Compare every drawn wire, while using endpoint keys to detect missing links.
+    std::set<std::string> diagramKeys;
     std::map<std::string, const Link*> rtlByKey;
-    for (const Link& link : diagramLinks) diagramByKey.emplace(link.key(), &link);
+    for (const Link& link : diagramLinks) diagramKeys.insert(link.key());
     for (const Link& link : rtlLinks) rtlByKey.emplace(link.key(), &link);
 
     // A link can only be judged when both of its ends exist on the other side.
@@ -302,23 +303,23 @@ std::vector<Finding> checkDiagramAgainstRtl(const Diagram& diagram, const RtlDes
         return top->location;
     };
 
-    for (const auto& [key, diagramLink] : diagramByKey) {
-        if (!endpointInRtl(diagramLink->from) || !endpointInRtl(diagramLink->to)) continue;
-        const std::string wireId = diagramLink->wire->id;
+    for (const Link& diagramLink : diagramLinks) {
+        if (!endpointInRtl(diagramLink.from) || !endpointInRtl(diagramLink.to)) continue;
+        const std::string& wireId = diagramLink.wire->id;
 
-        const auto match = rtlByKey.find(key);
+        const auto match = rtlByKey.find(diagramLink.key());
         if (match == rtlByKey.end()) {
-            std::string message = "diagram wire " + describeLink(*diagramLink) +
+            std::string message = "diagram wire " + describeLink(diagramLink) +
                                   " has no matching connection in the RTL";
-            if (rtlByKey.count(diagramLink->reversedKey()) > 0) {
+            if (rtlByKey.count(diagramLink.reversedKey()) > 0) {
                 message += " (the RTL connects them in the opposite direction)";
             }
             addFinding(findings, FindingSeverity::Error, "missing-connection", wireId, message,
-                       rtlLocationOf(*diagramLink));
+                       rtlLocationOf(diagramLink));
             continue;
         }
 
-        const DiagramWire& drawn = *diagramLink->wire;
+        const DiagramWire& drawn = *diagramLink.wire;
         const DiagramWire& actual = *match->second->wire;
         if (drawn.kind != actual.kind ||
             (drawn.kind == WireKind::Interface && drawn.interfaceName != actual.interfaceName)) {
@@ -329,23 +330,23 @@ std::vector<Finding> checkDiagramAgainstRtl(const Diagram& diagram, const RtlDes
                                                ? "interface '" + actual.interfaceName + "'"
                                                : "a plain signal";
             addFinding(findings, FindingSeverity::Error, "interface-mismatch", wireId,
-                       "wire " + diagramLink->from.text() + " -> " + diagramLink->to.text() +
+                       "wire " + diagramLink.from.text() + " -> " + diagramLink.to.text() +
                            " is drawn as " + drawnText + " but the RTL connects " + actualText,
-                       rtlLocationOf(*diagramLink));
+                       rtlLocationOf(diagramLink));
         } else if (drawn.kind == WireKind::Signal && drawn.width != actual.width) {
             addFinding(findings, FindingSeverity::Error, "width-mismatch", wireId,
-                       "wire " + describeLink(*diagramLink) + " is " + std::to_string(drawn.width) +
+                       "wire " + describeLink(diagramLink) + " is " + std::to_string(drawn.width) +
                            " bits in the diagram but " + std::to_string(actual.width) +
                            " bits in the RTL",
-                       rtlLocationOf(*diagramLink));
+                       rtlLocationOf(diagramLink));
         }
     }
 
     for (const auto& [key, rtlLink] : rtlByKey) {
         if (!endpointInDiagram(rtlLink->from) || !endpointInDiagram(rtlLink->to)) continue;
-        if (diagramByKey.count(key) > 0) continue;
+        if (diagramKeys.count(key) > 0) continue;
         std::string message = "RTL connects " + describeLink(*rtlLink) + " but the diagram has no such wire";
-        if (diagramByKey.count(rtlLink->reversedKey()) > 0) {
+        if (diagramKeys.count(rtlLink->reversedKey()) > 0) {
             message += " (the diagram draws the opposite direction)";
         }
         addFinding(findings, FindingSeverity::Warning, "extra-connection", "", message,

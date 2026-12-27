@@ -22,6 +22,7 @@
 #include <QWidget>
 
 #include <functional>
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
@@ -76,6 +77,7 @@ public:
     // operate on the active FSM tab instead of the hidden Block Diagram tab.
     bool canUndo() const;
     bool canRedo() const;
+    void commitInlineEdit();
     void undo();
     void redo();
     void deleteSelection();
@@ -87,15 +89,16 @@ public:
 
     // Updates active-state highlight and 3-block HDL live values for VCD replay.
     void updateLiveValues(const circus::VcdWaveform& waveform,
+                          const std::string& parentScope,
                           uint64_t time,
-                          uint64_t prevTime,
-                          bool hasPrevTime);
+                          std::optional<uint64_t> prevTime);
     void clearLiveValues();
 
     // Accessors for testing and MainWindow integration.
     FsmScene* fsmScene() const { return fsmScene_; }
     DiagramScene* threeBlockScene();
     QString generatedSystemVerilog() const;
+    int validationErrorCount() const { return validationErrorCount_; }
     bool isSidePanelVisible() const;
     void setSidePanelVisible(bool visible, int tabIndex = -1);
 
@@ -161,6 +164,7 @@ private:
     void onOutputsMatrixCellChanged(int row, int col);
     void refreshThreeBlockDiagram();
     void refreshSystemVerilogPreview();
+    FsmTransitionItem* firstBrokenTransition() const;
     void updateUndoRedoButtons();
 
     QPointF nextStatePos() const;
@@ -176,6 +180,7 @@ private:
     bool                 threeBlockDirty_ = true;
     bool                 closingInlinePopup_ = false;
     int                  lastSidePanelWidth_ = 400;
+    int                  validationErrorCount_ = 0;
 
     // Toolbar actions
     QAction* addStateAction_ = nullptr;
@@ -246,6 +251,7 @@ private:
 
     // Live SV preview widgets
     QLabel*         validationBanner_ = nullptr;
+    QPushButton*    removeBrokenEdge_ = nullptr;
     QPlainTextEdit* svPreviewEdit_ = nullptr;
     QPushButton*    copySvBtn_ = nullptr;
     QPushButton*    writeSvBtn_ = nullptr;

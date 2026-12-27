@@ -139,6 +139,17 @@ void testJsonAndDiagramIO(const fs::path& tmpRoot) {
     check(loaded.enums.size() == 1 && loaded.enums[0].lookup(1) == "SUB", "roundtrip enum lookup");
     check(loaded.interfaces.size() == 1 && loaded.interfaces[0].signals.size() == 3, "roundtrip interface");
 
+    check(JsonValue::parse("9223372036854775808").asInt(42) == 42 &&
+              JsonValue::parse("-1e100").asInt(42) == 42,
+          "JSON numbers outside the signed integer range must use the fallback");
+    for (const char* invalid : {R"({"unrelated":true})", R"({"topModule":"broken","blocks":{}})",
+                                R"({"blocks":[],"wires":[null]})", R"({"formatVersion":2,"blocks":[]})"}) {
+        writeTextFile(file, invalid);
+        check(!loadDiagramFromFile(file.string(), loaded, &err) && !err.empty() &&
+                  loaded.topModule == "alu_top" && loaded.blocks.size() == 2,
+              "invalid diagram input must not replace an open design");
+    }
+
     pass("JSON + DiagramIO round-trip & auto-layout");
 }
 
@@ -617,6 +628,12 @@ void testTestbenchFinder(const fs::path& tmpRoot) {
     check(aluMatch.isValid(), "should find alu_tb.sv");
     check(aluMatch.testbenchName == "alu_tb", "expected testbenchName alu_tb");
     check(aluMatch.location.line == 2, "expected module alu_tb on line 2");
+    const fs::path savedCwd = fs::current_path();
+    fs::current_path(proj);
+    const auto relativeDirs = deriveSearchDirsFromSource("rtl/units/alu.sv");
+    fs::current_path(savedCwd);
+    check(findTestbenchForModule("alu", {}, relativeDirs).isValid(),
+          "relative rtl/units paths must include the project's sibling tb directory");
 
     const auto rfMatch = findTestbenchForModule("regfile", {}, {proj.string()});
     check(rfMatch.isValid(), "should find Verilator C++ tb_regfile.cpp");
@@ -915,6 +932,31 @@ void testHardeningAndVcdEdgeCases(const fs::path& tmpRoot) {
     const auto cycles = vcd.extractClockCycles("clk", true);
     check(cycles.size() == 1 && cycles[0] == 20,
           "out-of-order VCD should still detect rising edge at t=20");
+    check(vcd.extractClockCycles("clk", false) == std::vector<uint64_t>{30} &&
+              vcd.valueAtTime("clk", 30) == "0",
+          "identical values at t=10 and t=30 surround a different value at t=20");
+
+    const std::string header = "$var wire 1 ! clk $end\n$enddefinitions $end\n";
+    writeTextFile(vcdPath, header + "$dumpvars 0! $end\n");
+    check(vcd.loadFromFile(vcdPath.string(), &err) && vcd.timestamps() == std::vector<uint64_t>{0} &&
+              vcd.valueAtTime("clk", 0) == "0", "dumpvars without an explicit #0 needs a playback frame");
+    writeTextFile(vcdPath, header + "#0 0! #20 0! #10 1! #20 1! #30 0!\n");
+    check(vcd.loadFromFile(vcdPath.string(), &err) &&
+              vcd.extractClockCycles() == std::vector<uint64_t>{10} &&
+              vcd.extractClockCycles("clk", false) == std::vector<uint64_t>{30},
+          "only settled clock values count after sorting repeated timestamps");
+    for (const char* tail : {"b1010", "b", "#", "0", "1", "x", "Z"}) {
+        writeTextFile(vcdPath, header + "#0 0! #10 1! " + tail);
+        check(vcd.loadFromFile(vcdPath.string(), &err) && vcd.extractClockCycles() == std::vector<uint64_t>{10},
+              "a truncated final token must leave completed waveform samples available");
+    }
+    for (const std::string& invalid : {header + "b2 !", header + "b1", header + "#", header + "1",
+                                       header + "#0 0! # #10 1!", header + "#0 0! x 1!",
+                                       std::string("$var wire 2147483648 ! data $end\n$enddefinitions $end")}) {
+        writeTextFile(vcdPath, invalid);
+        check(!vcd.loadFromFile(vcdPath.string(), &err) && !err.empty(),
+              "malformed VCD vectors and overflowing widths must fail clearly");
+    }
 
     VcdWaveform dirVcd;
     check(!dirVcd.loadFromFile(tmpRoot.string(), &err),
@@ -983,6 +1025,12 @@ void testNestedModuleSupport(const fs::path& tmpRoot) {
     check(resolveChildDiagramPath(reloaded.blocks[0], parentFile.string()) ==
               fs::weakly_canonical(explicitFile).string(),
           "explicit childDiagram must take priority over sibling files");
+    const fs::path savedCwd = fs::current_path();
+    fs::current_path(nestedDir);
+    const std::string childPath = resolveChildDiagramPath(reloaded.blocks[0], parentFile.filename().string());
+    fs::current_path(savedCwd);
+    check(childPath == fs::weakly_canonical(explicitFile).string(),
+          "a bare parent filename should resolve child diagrams from the working directory");
 
     DiagramBlock siblingModBlock = reloaded.blocks[0];
     siblingModBlock.childDiagram.clear();
@@ -1507,20 +1555,31 @@ endmodule
     check(sawInlineMissingConn,
           "explicit bogus wire drawn to an inline process block must still trigger missing-connection");
 
-    // 3. Self-contained examples/prism-singlecycle elaborates and checks with 0 errors.
-    const fs::path prismDir = fs::path(CIRCUS_REPO_ROOT) / "examples" / "prism-singlecycle";
-    for (const char* nameCstr : {"core_tile.circus.json", "datapath.circus.json"}) {
-        const std::string name(nameCstr);
+    // The bundled diagrams must open the right HDL lines and elaborate from their own folders.
+    for (const std::string name : {"prism-singlecycle/core_tile.circus.json",
+                                   "prism-singlecycle/datapath.circus.json",
+                                   "pwm-controller/pwm_top.circus.json"}) {
+        const fs::path path = fs::path(CIRCUS_REPO_ROOT) / "examples" / name;
+        const fs::path dir = path.parent_path();
         Diagram d;
-        check(loadDiagramFromFile((prismDir / name).string(), d, &err),
-              "load " + name + " failed: " + err);
+        check(loadDiagramFromFile(path.string(), d, &err), "load " + name + " failed: " + err);
+        for (const auto& block : d.blocks) {
+            std::ifstream source(dir / block.source.file);
+            std::string line;
+            for (int i = 0; i < block.source.line && source; ++i) std::getline(source, line);
+            const std::string expected = block.kind == BlockKind::Module ? block.moduleName : block.instanceName;
+            const bool assignment = block.moduleName == "always_comb" &&
+                                    line.find("assign " + block.instanceName) != std::string::npos;
+            check(block.source.isValid() && source && (line.find(expected) != std::string::npos || assignment),
+                  name + " has an incorrect HDL source link for " + block.id);
+        }
         ElaborateOptions opts;
         opts.topModule = d.elaborationTop.empty() ? d.topModule : d.elaborationTop;
-        for (const auto& f : d.rtlFiles) opts.sourceFiles.push_back((prismDir / f).string());
-        for (const auto& f : d.simFiles) opts.sourceFiles.push_back((prismDir / f).string());
-        for (const auto& inc : d.includeDirs) opts.includeDirs.push_back((prismDir / inc).string());
+        for (const auto& f : d.rtlFiles) opts.sourceFiles.push_back((dir / f).string());
+        for (const auto& f : d.simFiles) opts.sourceFiles.push_back((dir / f).string());
+        for (const auto& inc : d.includeDirs) opts.includeDirs.push_back((dir / inc).string());
         const ElaborateResult elab = elaborateRtlWithSlang(opts);
-        check(elab.ok, "slang failed on prism-singlecycle (" + name + "): " + elab.diagnostics);
+        check(elab.ok, "slang failed on " + name + ": " + elab.diagnostics);
         const auto findings = checkDiagramAgainstRtl(d, elab.design);
         int errors = 0;
         for (const auto& f : findings) {
@@ -1532,7 +1591,208 @@ endmodule
         check(errors == 0, name + " must have 0 mismatch errors");
     }
 
-    pass("Project setup JSON round-trip, inline process MismatchChecker, and self-contained prism-singlecycle");
+    pass("Project setup, inline processes, Prism and PWM example checks and HDL links");
+}
+
+void testRtlImportSignedTypesAndNamedSignals(const fs::path& tmpRoot) {
+    const fs::path path = tmpRoot / "import_signed_types.sv";
+    writeTextFile(path, R"(
+package states;
+    typedef enum {NEGATIVE = -2, POSITIVE = 1} mode_t;
+endpackage
+module sample_clock(input logic tick, output logic y);
+    assign y = tick;
+endmodule
+module signed_types(input logic clk, input logic clock, input logic [-1:-4] rst_n,
+                    input states::mode_t mode, output logic y, output logic constant_o);
+    sample_clock u_sample (.tick(clock), .y(y));
+    always_comb begin : set_constant
+        constant_o = 1'b0;
+    end
+endmodule
+module no_clock(input logic data, output logic clk, a, b, output logic [1:0] x);
+    assign clk = 1'b0;
+    always_comb x[0] = 1'b0;
+    always_comb x[1] = data;
+    always_comb begin
+        a = 1'b0;
+        b = data;
+        if (data) a = data;
+    end
+endmodule
+module feedback(input logic clk, d, output logic [1:0] q);
+    always_ff @(posedge clk) q[0] <= ~q[0];
+    always_ff @(posedge clk) q[1] <= d;
+endmodule
+)");
+    ElaborateOptions options;
+    options.topModule = "signed_types";
+    options.sourceFiles = {path.string()};
+    const ElaborateResult rtl = elaborateRtlWithSlang(options);
+    check(rtl.ok, "elaborate signed types: " + rtl.diagnostics);
+    const Diagram diagram = diagramFromRtl(rtl.design);
+    const EnumDef* mode = diagram.findEnum("states::mode_t");
+    check(mode != nullptr && mode->width == 32 && mode->lookup(0xfffffffeULL) == "NEGATIVE",
+          "signed int enum retains its type width and negative member bits");
+    const DiagramBlock* multiBitReset = diagram.findBlock("pin_rst_n");
+    check(diagram.clockName == "clk" && diagram.resetName.empty() && multiBitReset != nullptr &&
+              multiBitReset->width == 4,
+          "a multibit port with a negative index range remains a data pin");
+    check(diagram.findBlock("proc_set_constant") != nullptr,
+          "an always_comb constant driver is drawn as an inline process");
+    const auto clockLink = std::find_if(diagram.wires.begin(), diagram.wires.end(),
+        [](const DiagramWire& wire) {
+            return wire.sourceBlockId == "pin_clock" && wire.targetBlockId == "b_u_sample" &&
+                   wire.targetPort == "tick";
+        });
+    check(clockLink != diagram.wires.end(), "the secondary clock's connection remains visible");
+    check(checkDiagramAgainstRtl(diagram, rtl.design).empty(), "imported signed types match RTL");
+    Diagram edited = diagram;
+    DiagramWire incorrect = *clockLink;
+    incorrect.id = "wrong_parallel_width";
+    incorrect.width = 2;
+    edited.wires.push_back(incorrect);
+    const auto findings = checkDiagramAgainstRtl(edited, rtl.design);
+    check(findings.size() == 1 && findings.front().code == "width-mismatch" &&
+              findings.front().elementId == incorrect.id,
+          "a second wire on the same endpoints still has its width checked");
+
+    options.topModule = "no_clock";
+    const ElaborateResult noClock = elaborateRtlWithSlang(options);
+    check(noClock.ok, "elaborate output named clk: " + noClock.diagnostics);
+    const Diagram noClockDiagram = diagramFromRtl(noClock.design);
+    check(noClockDiagram.clockName.empty() && noClockDiagram.findBlock("pin_clk") != nullptr,
+          "an output named clk is visible when there is no clock input");
+    check(noClockDiagram.findBlock("proc_comb_b") && !noClockDiagram.findBlock("proc_comb_a"),
+          "constant defaults must not change the names of imported processes");
+    check(std::any_of(noClockDiagram.wires.begin(), noClockDiagram.wires.end(),
+                      [](const DiagramWire& w) {
+                          return w.sourceBlockId == "pin_data" && w.targetBlockId == "proc_comb_x";
+                      }), "a constant bit driver must not steal the original data process name");
+    options.topModule = "feedback";
+    const auto feedback = elaborateRtlWithSlang(options);
+    check(feedback.ok, "elaborate self-feedback registers: " + feedback.diagnostics);
+    const Diagram regs = diagramFromRtl(feedback.design);
+    check(std::any_of(regs.wires.begin(), regs.wires.end(), [](const DiagramWire& w) {
+              return w.sourceBlockId == "pin_d" && w.targetBlockId == "proc_reg_q_2";
+          }), "a self-feedback register must keep its place before the next bit's data register");
+    pass("Slang import preserves signed types, constant drivers, and visible clock-like pins");
+}
+
+void testRtlGenerationDistinctNetsAndSafeFiles(const fs::path& tmpRoot) {
+    Diagram diagram;
+    diagram.topModule = "generated_nets";
+    for (const char* name : {"u_src_a", "u_src_b", "u_dst_a", "u_dst_b"}) {
+        DiagramBlock block;
+        block.id = name;
+        block.moduleName = block.id.starts_with("u_src") ? "source_leaf" : "sink_leaf";
+        block.instanceName = name;
+        diagram.blocks.push_back(block);
+    }
+    for (const char* lane : {"a", "b"}) {
+        DiagramWire wire;
+        wire.id = std::string("lane_") + lane;
+        wire.sourceBlockId = std::string("u_src_") + lane;
+        wire.targetBlockId = std::string("u_dst_") + lane;
+        wire.sourcePort = "data_o";
+        wire.targetPort = "data_i";
+        wire.signalName = "u_src_a";
+        wire.width = 4;
+        diagram.wires.push_back(wire);
+    }
+    diagram.enums.push_back({"mode_t", "", 1, {{0, "MODE_IDLE"}, {1, "MODE_RUN"}}, {}});
+    DiagramBlock fsm;
+    fsm.id = "u_fsm";
+    fsm.instanceName = fsm.id;
+    fsm.moduleName = "mode_fsm";
+    fsm.fsm = makeDefaultFsmSpec();
+    fsm.fsm->inputs.push_back({"mode", PortDir::Input, 1, "mode_t", ""});
+    diagram.blocks.push_back(fsm);
+
+    const fs::path outDir = tmpRoot / "generated_distinct_nets";
+    const GenerateResult generated = generateRtlFromDiagram(diagram, {outDir.string(), true, false});
+    check(generated.ok, "generate independent same-named nets: " + generated.error);
+    const ElaborateResult rtl = elaborateRtlWithSlang({"tb_generated_nets", generated.writtenFiles, {}});
+    check(rtl.ok, "generated net names and unconnected enum input elaborate: " + rtl.diagnostics);
+    check(checkDiagramAgainstRtl(diagram, rtl.design).empty(),
+          "identically named diagram wires have separate RTL drivers and sinks");
+
+    Diagram duplicate = diagram;
+    InterfaceDef collidingInterface;
+    collidingInterface.name = "source_leaf";
+    duplicate.interfaces.push_back(collidingInterface);
+    const fs::path conflictDir = tmpRoot / "generated_output_conflict";
+    const GenerateResult collision = generateRtlFromDiagram(duplicate, {conflictDir.string(), false, true});
+    check(!collision.ok && collision.writtenFiles.empty() && !fs::exists(conflictDir),
+          "file-name conflicts are rejected before creating any outputs");
+
+    const fs::path symlinkDir = tmpRoot / "generated_symlink";
+    fs::create_directories(symlinkDir);
+    const fs::path symlink = symlinkDir / "protected_top.sv";
+    const fs::path missingTarget = symlinkDir / "missing.sv";
+    fs::create_symlink(missingTarget, symlink);
+    Diagram protectedDiagram;
+    protectedDiagram.topModule = "protected_top";
+    const GenerateResult preserved =
+        generateRtlFromDiagram(protectedDiagram, {symlinkDir.string(), false, false});
+    check(preserved.ok && preserved.writtenFiles.empty() && preserved.skippedFiles.size() == 1 &&
+              fs::is_symlink(symlink) && !fs::exists(missingTarget),
+          "RTL generation preserves a dangling symlink and leaves its target absent");
+    std::string error;
+    check(!writeFsmModuleSvFile(diagram, fsm, symlink.string(), false, &error) &&
+              error.find("already exists") != std::string::npos && !fs::exists(missingTarget),
+          "standalone FSM export also protects a dangling symlink");
+    pass("RTL generation allocates distinct nets and preserves existing output paths");
+}
+
+void testFsmTransitionGuardsAndIdentity(const fs::path& tmpRoot) {
+    DiagramBlock block;
+    block.moduleName = "guarded_fsm";
+    block.fsm = makeDefaultFsmSpec();
+    FsmSpec& fsm = *block.fsm;
+    fsm.inputs.push_back({"allow", PortDir::Input, 1, "", ""});
+    fsm.transitions.front().mealyOutputs.push_back({"busy", "1'b1", "allow"});
+
+    Diagram diagram;
+    std::string sv = generateFsmModuleSv(diagram, block);
+    check(sv.find("if (allow) begin\n            busy = 1'b1;") != std::string::npos,
+          "transition-level assignments keep their additional guard inside the winning branch");
+    const Diagram canonical = buildFsmThreeBlockDiagram(diagram, block);
+    check(std::any_of(canonical.wires.begin(), canonical.wires.end(), [](const DiagramWire& wire) {
+        return wire.sourceBlockId == "in_allow" && wire.targetBlockId == "b_output_logic";
+    }), "the 3-block view shows the input used in the assignment guard");
+
+    fsm.transitions.insert(fsm.transitions.begin(),
+                           {"dangling", "st_idle", "unknown", "", -1, 0, 0,
+                            {{"busy", "1'bx", ""}}});
+    sv = generateFsmModuleSv(diagram, block);
+    check(sv.find("1'bx") == std::string::npos, "dangling transitions cannot change Mealy outputs");
+    const fs::path path = tmpRoot / "guarded_fsm.sv";
+    writeTextFile(path, sv);
+    const auto elaborated = elaborateRtlWithSlang({block.moduleName, {path.string()}, {}});
+    check(elaborated.ok, "guarded FSM source elaborates: " + elaborated.diagnostics);
+
+    fsm.transitions.front() = {"always_idle", "st_idle", "st_idle", "", -1, 0, 0, {}};
+    const auto validation = validateFsm(fsm);
+    check(validation.ok && std::any_of(validation.diagnostics.begin(), validation.diagnostics.end(),
+        [](const FsmDiagnostic& diagnostic) {
+            return diagnostic.code == "unreachable-state" && diagnostic.elementId == "st_active";
+        }), "reachability uses the same unconditional priority as code generation");
+    fsm.states.back().id = fsm.states.front().id;
+    fsm.transitions.back().id = fsm.transitions.front().id;
+    const auto duplicate = validateFsm(fsm);
+    for (const char* code : {"invalid-state-id", "invalid-transition-id"}) {
+        check(!duplicate.ok && std::any_of(duplicate.diagnostics.begin(), duplicate.diagnostics.end(),
+            [code](const FsmDiagnostic& diagnostic) { return diagnostic.code == code; }),
+            std::string("duplicate FSM identity reports ") + code);
+    }
+
+    FsmSpec wide;
+    wide.encoding = FsmEncoding::OneHot;
+    wide.states.resize(65);
+    check(fsmStateEnumDef(wide).values.size() == 64 && !fsmStateEnumDef(wide).lookup(0),
+          "one-hot states outside the enum lookup range do not claim the all-zero encoding");
+    pass("FSM generation preserves transition guards and validates graph identity and priority");
 }
 
 } // namespace
@@ -1543,6 +1803,9 @@ int main() {
     fs::remove_all(tmpRoot, ec);
     fs::create_directories(tmpRoot, ec);
 
+    testRtlImportSignedTypesAndNamedSignals(tmpRoot);
+    testRtlGenerationDistinctNetsAndSafeFiles(tmpRoot);
+    testFsmTransitionGuardsAndIdentity(tmpRoot);
     testJsonAndDiagramIO(tmpRoot);
     testValueFormatter();
     testGenerateRtlAndSimulate(tmpRoot);

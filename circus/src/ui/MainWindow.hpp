@@ -61,10 +61,12 @@ class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
 class QThread;
+class QToolBar;
 class QToolButton;
 
 namespace circus::ui {
 
+class BlockItem;
 class DiagramScene;
 class DiagramView;
 class FsmEditorWidget;
@@ -80,15 +82,15 @@ public:
 
     // Opens a `.circus.json` diagram, or a project folder (loads the first
     // `*.circus.json` in it and collects its RTL files). Used for the
-    // command-line argument. Returns false and shows a message on failure.
-    bool openPath(const QString& path);
+    // command-line argument. Pass an error string for noninteractive loading.
+    bool openPath(const QString& path, QString* errorOut = nullptr);
 
     // Loads a `.vcd` waveform file directly (also usable from `--vcd`).
-    bool loadVcd(const QString& path);
+    bool loadVcd(const QString& path, QString* errorOut = nullptr);
     // Jumps the cycle scrubber to `cycleIndex` (clamped to valid range).
     void goToCycle(int cycleIndex);
     // Selects a block or wire by its ID (e.g. `w_alu_op` or `b_alu`).
-    void selectElement(const QString& id);
+    bool selectElement(const QString& id);
     // Opens (or focuses) the FSM State Diagram editor tab for `blockId`.
     FsmEditorWidget* openFsmEditor(const QString& blockId);
 
@@ -124,6 +126,7 @@ private:
     void createActions();
     void createMenus();
     void createToolbars();
+    void updateMainToolbarWidth();
     void createDocks();
     void createStatusBar();
     void connectSignals();
@@ -133,7 +136,7 @@ private:
     void openDiagram();
     bool saveDiagram();
     bool saveDiagramAs();
-    bool loadDiagramFile(const QString& path);
+    bool loadDiagramFile(const QString& path, QString* errorOut = nullptr);
     bool writeDiagramFile(const QString& path);
     // Returns false if the user cancelled (unsaved changes kept on screen).
     bool maybeSave();
@@ -194,6 +197,7 @@ private:
     void updateBreadcrumbBar();
     void refreshSubdiagramBadges();
     void linkSubdiagram(const QString& blockId);
+    void setSubdiagramLink(BlockItem* item, const QString& path);
     void clearSubdiagram(const QString& blockId);
     std::string subdiagramLookupBasePath() const;
     QStringList gatherRtlFilesForBlock(const circus::DiagramBlock& block) const;
@@ -207,6 +211,7 @@ private:
     void addFsmAtViewCenter();
     void closeAllFsmTabs();
     void syncOpenFsmTabsWithScene();
+    QString fsmTabTitle(const FsmEditorWidget& editor, const circus::DiagramBlock& block) const;
     FsmEditorWidget* activeFsmEditor() const;
     void onFsmSpecEdited(const QString& blockId, const circus::FsmSpec& newSpec);
     void onFsmSyncPortsRequested(const QString& blockId);
@@ -224,6 +229,7 @@ private:
     // ---- Simulation ----
     void runVerilator();
     void loadVcdDialog();
+    void clearWaveform();
     // Recounts cycles on the selected clock and refreshes the scrubber.
     void recomputeCycles();
     void onCycleChanged(int cycleIndex, quint64 timestamp);
@@ -282,6 +288,7 @@ private:
     QListWidget*    problemsList_ = nullptr;
     QPlainTextEdit* logView_ = nullptr;
     QComboBox*      ideCombo_ = nullptr;
+    QToolBar*       mainToolbar_ = nullptr;
     QToolButton*    openHdlButton_ = nullptr;
     QToolButton*    openTestbenchButton_ = nullptr;
     QLabel*         zoomLabel_ = nullptr;
@@ -343,8 +350,7 @@ private:
     bool                         waveformLoaded_ = false;
     bool                         blockInspectorWasVisible_ = true;
     bool                         onFsmTab_ = false;
-    std::vector<uint64_t>        cycleTimes_;   // Cached for prev-cycle FSM transition highlights
-    QString                      vcdPath_;
+    uint64_t                     diagramRevision_ = 0;
     QThread*                     worker_ = nullptr; // Running background task
     std::atomic<bool>            cancelRequested_{false};
 };

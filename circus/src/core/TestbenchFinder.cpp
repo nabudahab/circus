@@ -223,8 +223,8 @@ std::vector<std::string> deriveSearchDirsFromSource(const std::string& sourceFil
         return dirs;
     }
     std::error_code ec;
-    fs::path dir = fs::path(sourceFilePath).parent_path();
-    if (dir.empty() || !fs::exists(dir, ec)) {
+    const fs::path dir = fs::absolute(sourceFilePath, ec).parent_path();
+    if (ec || !fs::is_directory(dir, ec)) {
         return dirs;
     }
     dirs.push_back(normalizePath(dir));
@@ -277,7 +277,7 @@ TestbenchMatch findTestbenchForModule(const std::string& moduleName,
             continue;
         }
         std::error_code ec;
-        if (!fs::exists(file, ec)) {
+        if (!fs::is_regular_file(file, ec)) {
             continue;
         }
         const std::string norm = normalizePath(file);
@@ -286,13 +286,6 @@ TestbenchMatch findTestbenchForModule(const std::string& moduleName,
         }
     }
     std::sort(tier0.begin(), tier0.end());
-
-    std::vector<std::string> tier1;
-    for (const std::string& file : collectFilesInDirs(extraSearchDirs)) {
-        if (seen.insert(file).second) {
-            tier1.push_back(file);
-        }
-    }
 
     // Helper: search a list of files for a `module <tb>` declaration.
     auto searchDeclarations = [&](const std::vector<std::string>& files) -> TestbenchMatch {
@@ -320,6 +313,13 @@ TestbenchMatch findTestbenchForModule(const std::string& moduleName,
     // 1. Prefer `module <tb>` declarations in known RTL sources, then in extra dirs.
     if (TestbenchMatch match = searchDeclarations(tier0); match.isValid()) {
         return match;
+    }
+    // Walk the project only when the known sources have no declaration.
+    std::vector<std::string> tier1;
+    for (const std::string& file : collectFilesInDirs(extraSearchDirs)) {
+        if (seen.insert(file).second) {
+            tier1.push_back(file);
+        }
     }
     if (TestbenchMatch match = searchDeclarations(tier1); match.isValid()) {
         return match;

@@ -19,8 +19,8 @@
 
 namespace circus {
 
-// Converts a binary string of '0'/'1' (up to 64 bits) to uint64_t.
-// Returns std::nullopt if the string contains 'x'/'z' or exceeds 64 bits.
+// Converts known binary digits to uint64_t. Leading zeros do not count
+// toward the 64-bit limit. Empty, unknown and overflowing values return nullopt.
 std::optional<uint64_t> bitsToUint64(const std::string& bits);
 
 // Parses a SystemVerilog integer literal (e.g. "4'b0101", "8'hFF", "32'd12",

@@ -274,13 +274,14 @@ BlockItem::BlockItem(const circus::DiagramBlock& block, QGraphicsItem* parent)
     // ItemIsSelectable:         clicking selects it (the Inspector follows).
     // ItemSendsGeometryChanges: Qt calls itemChange() on every move, which we
     //                           use for grid snapping and wire re-routing.
+    // Restore saved coordinates exactly. Snap subsequent moves to the grid.
+    setPos(block_.x, block_.y);
     setFlags(ItemIsMovable | ItemIsSelectable | ItemSendsGeometryChanges);
     // Hover events drive the subtle outline highlight under the mouse.
     setAcceptHoverEvents(true);
     // Blocks sit above wires so wires tuck neatly under the cards.
     setZValue(1.0);
 
-    setPos(block_.x, block_.y);
     refreshPorts();
     updateToolTip();
 }
@@ -316,13 +317,11 @@ void BlockItem::attachWire(WireItem* wire)
     if (!wires_.contains(wire)) {
         wires_.append(wire);
     }
-    refreshPorts();
 }
 
 void BlockItem::detachWire(WireItem* wire)
 {
     wires_.removeAll(wire);
-    refreshPorts();
 }
 
 QRectF BlockItem::bodyRect() const
@@ -438,7 +437,7 @@ QStringList BlockItem::outputPortNames() const
     return names;
 }
 
-void BlockItem::refreshPorts()
+void BlockItem::refreshPorts(bool reroute)
 {
     // Recompute and cache sorted input/output port lists once here instead of
     // re-scanning and re-sorting `wires_` on every anchorFor() / paint() call.
@@ -467,8 +466,12 @@ void BlockItem::refreshPorts()
     }
     update();
 
-    for (WireItem* wire : wires_) {
-        wire->updatePath();
+    if (reroute) {
+        for (WireItem* wire : wires_) {
+            if (wire->isVisible()) {
+                wire->updatePath();
+            }
+        }
     }
 }
 
@@ -550,6 +553,9 @@ int BlockItem::activeOutputFanOut(const WireItem* wire) const
 
 void BlockItem::setFlagged(bool flagged, const QString& message)
 {
+    if (flagged == flagged_ && message == flagMessage_) {
+        return;
+    }
     flagged_ = flagged;
     flagMessage_ = flagged ? message : QString();
     updateToolTip();
@@ -640,13 +646,23 @@ QRectF BlockItem::boundingRect() const
 
 QPainterPath BlockItem::shape() const
 {
-    if (isPin()) {
-        QPainterPath path;
-        path.addRoundedRect(bodyRect(), kCornerRadius, kCornerRadius);
-        return path;
+    const QRectF body = bodyRect();
+    if (!isPin()) {
+        return buildBlockShapePath(block_.shape, body, QString::fromStdString(block_.customSvgPath),
+                                   kCornerRadius);
     }
-    return buildBlockShapePath(block_.shape, bodyRect(),
-                               QString::fromStdString(block_.customSvgPath), kCornerRadius);
+    // The pin is a flag pointing right, the direction signals flow.
+    QPainterPath flag;
+    flag.moveTo(body.left() + 6, body.top());
+    flag.lineTo(body.right() - kPinTip, body.top());
+    flag.lineTo(body.right(), body.center().y());
+    flag.lineTo(body.right() - kPinTip, body.bottom());
+    flag.lineTo(body.left() + 6, body.bottom());
+    flag.quadTo(body.left(), body.bottom(), body.left(), body.bottom() - 6);
+    flag.lineTo(body.left(), body.top() + 6);
+    flag.quadTo(body.left(), body.top(), body.left() + 6, body.top());
+    flag.closeSubpath();
+    return flag;
 }
 
 void BlockItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option,
@@ -666,8 +682,7 @@ void BlockItem::paintModule(QPainter* painter)
 {
     const QRectF body = bodyRect();
     const bool selected = isSelected();
-    const QPainterPath card = buildBlockShapePath(
-        block_.shape, body, QString::fromStdString(block_.customSvgPath), kCornerRadius);
+    const QPainterPath card = shape();
 
     // 1. Outer glow for selection or a mismatch finding.
     if (flagged_ || selected) {
@@ -748,8 +763,10 @@ void BlockItem::paintModule(QPainter* painter)
     titleFont.setBold(true);
     painter->setFont(titleFont);
     painter->setPen(colors::textPrimary());
-    const double badgeReserve = (hasSubdiagram_ ? 22.0 : 0.0) + (block_.source.isValid() ? 30.0 : 0.0) + 14.0;
-    const QRectF titleRect(body.left() + 10, body.top(), std::max(24.0, body.width() - badgeReserve), kHeaderHeight);
+    const double badgeWidth = block_.fsm.has_value()
+        ? 34.0 : (hasSubdiagram_ ? 18.0 : 0.0) + (block_.source.isValid() ? 26.0 : 0.0);
+    const QRectF titleRect(body.left() + 10, body.top(), body.width() - badgeWidth - 24.0,
+                           kHeaderHeight);
     const QString title = QFontMetricsF(titleFont).elidedText(
         QString::fromStdString(block_.moduleName.empty() ? "(module)" : block_.moduleName),
         Qt::ElideRight, titleRect.width());
@@ -860,11 +877,11 @@ void BlockItem::paintModule(QPainter* painter)
         const double bw = bm.horizontalAdvance(text) + 10.0;
         const double bh = bm.height() + 4.0;
         const QRectF pill(body.right() - bw - 6.0, body.bottom() - bh - 5.0, bw, bh);
-        painter->setPen(QPen(QColor(0x4a, 0x67, 0x7c), 1.0));
-        painter->setBrush(QColor(0x16, 0x20, 0x2a, 220));
+        painter->setPen(QPen(colors::pillBorder(), 1.0));
+        painter->setBrush(colors::pillFill());
         painter->drawRoundedRect(pill, bh / 2.0, bh / 2.0);
         painter->setFont(badgeFont);
-        painter->setPen(QColor(0x7c, 0xa8, 0xc2));
+        painter->setPen(colors::textMuted());
         painter->drawText(pill, Qt::AlignCenter, text);
     }
 }
@@ -875,17 +892,7 @@ void BlockItem::paintPin(QPainter* painter)
     const bool input = block_.kind == circus::BlockKind::InputPin;
     const bool selected = isSelected();
 
-    // The pin is a flag pointing right, the direction signals flow.
-    QPainterPath flag;
-    flag.moveTo(body.left() + 6, body.top());
-    flag.lineTo(body.right() - kPinTip, body.top());
-    flag.lineTo(body.right(), body.center().y());
-    flag.lineTo(body.right() - kPinTip, body.bottom());
-    flag.lineTo(body.left() + 6, body.bottom());
-    flag.quadTo(body.left(), body.bottom(), body.left(), body.bottom() - 6);
-    flag.lineTo(body.left(), body.top() + 6);
-    flag.quadTo(body.left(), body.top(), body.left() + 6, body.top());
-    flag.closeSubpath();
+    const QPainterPath flag = shape();
 
     const int effectiveWidth = (liveWidth_ > 0) ? liveWidth_ : block_.width;
     const BitLevel bitLvl =
@@ -976,14 +983,18 @@ void BlockItem::paintPin(QPainter* painter)
     }
 }
 
+QPointF BlockItem::snappedPosition(const QPointF& position)
+{
+    return QPointF(std::round(position.x() / kSnap) * kSnap,
+                   std::round(position.y() / kSnap) * kSnap);
+}
+
 QVariant BlockItem::itemChange(GraphicsItemChange change, const QVariant& value)
 {
     if (change == ItemPositionChange) {
         // The position is about to change: round it to the snap grid. The
         // value we return is the position Qt actually applies.
-        const QPointF requested = value.toPointF();
-        return QPointF(std::round(requested.x() / kSnap) * kSnap,
-                       std::round(requested.y() / kSnap) * kSnap);
+        return snappedPosition(value.toPointF());
     }
     if (change == ItemPositionHasChanged) {
         // The block moved: record it, refresh connected peers' Y-sorted port
@@ -1119,7 +1130,7 @@ WireItem::WireItem(const circus::DiagramWire& wire, BlockItem* source, BlockItem
 void WireItem::setWire(const circus::DiagramWire& wire)
 {
     wire_ = wire;
-    updateLabelGeometry();
+    refreshLabelGeometry();
     updateToolTip();
     update();
 }
@@ -1158,6 +1169,7 @@ void WireItem::updatePath()
             fanOutPt_ = QPointF(exitX, start.y());
         }
         points = {start, QPointF(exitX, start.y()), QPointF(exitX, railY_)};
+        railDropX_ = end.x();
         if (vSegHits(end.x(), railY_, end.y(), obs)) {
             const QRectF tRect = target_->sceneBoundingRect();
             const double approachY =
@@ -1166,6 +1178,7 @@ void WireItem::updatePath()
             const double dropX = findClearVerticalX(
                 railY_, approachY, end.x(), obs, laneOffset,
                 tRect.left() - 260.0, tRect.right() + 260.0);
+            railDropX_ = dropX;
             points << QPointF(dropX, railY_) << QPointF(dropX, approachY)
                    << QPointF(end.x(), approachY) << end;
         } else {
@@ -1228,14 +1241,16 @@ void WireItem::updatePath()
 
     // setPath() notifies the scene about the geometry change by itself.
     setPath(roundedPolyline(points, 10.0));
-    updateLabelGeometry();
+    refreshLabelGeometry();
 }
 
 QString WireItem::editLabel() const
 {
-    if (isGrouped()) {
-        return QStringLiteral("%1 signals ▸").arg(groupMembers_.size());
-    }
+    return isGrouped() ? QStringLiteral("%1 signals ▸").arg(groupMembers_.size()) : signalLabel();
+}
+
+QString WireItem::signalLabel() const
+{
     if (wire_.kind == circus::WireKind::Interface) {
         const std::string& type = wire_.interfaceName.empty() ? wire_.signalName : wire_.interfaceName;
         // Name each end by its port, or by the pin/instance when unnamed.
@@ -1269,6 +1284,7 @@ void WireItem::setGroupMembers(const QList<WireItem*>& members, bool bidirection
     groupMembers_ = members;
     bidirectional_ = bidirectional;
     refreshGroupSummary();
+    refreshLabelGeometry();
 }
 
 void WireItem::clearGroup()
@@ -1279,7 +1295,9 @@ void WireItem::clearGroup()
     groupMembers_.clear();
     bidirectional_ = false;
     groupLiveSummary_.clear();
-    updateLabelGeometry();
+    groupLiveState_ = LiveState::Missing;
+    groupFlagged_ = false;
+    refreshLabelGeometry();
     updateToolTip();
     update();
 }
@@ -1290,7 +1308,7 @@ void WireItem::setCollapsed(bool collapsed)
         return;
     }
     collapsed_ = collapsed;
-    updateLabelGeometry();
+    refreshLabelGeometry();
     update();
 }
 
@@ -1304,7 +1322,7 @@ void WireItem::setBusRail(bool isBus, double railY, bool topRail, bool sharedTru
     topBusRail_ = topRail;
     sharedTrunk_ = sharedTrunk;
     setZValue(busRail_ ? -0.5 : 0.0);
-    updateLabelGeometry();
+    refreshLabelGeometry();
     update();
 }
 
@@ -1314,14 +1332,14 @@ void WireItem::setShowBusAtRest(bool show)
         return;
     }
     showBusAtRest_ = show;
-    updateLabelGeometry();
+    refreshLabelGeometry();
     update();
 }
 
 bool WireItem::isHiddenTunnel() const
 {
     return busRail_ && !showBusAtRest_ && !wire_.pinned && !isSelected() && !hovered_ && !spotlighted_ &&
-           !flagged_;
+           !showsFinding();
 }
 
 void WireItem::setSpotlighted(bool spotlighted)
@@ -1330,22 +1348,31 @@ void WireItem::setSpotlighted(bool spotlighted)
         return;
     }
     spotlighted_ = spotlighted;
-    updateLabelGeometry();
+    refreshLabelGeometry();
     update();
 }
 
 void WireItem::refreshGroupSummary()
 {
     if (!isGrouped()) {
-        groupLiveSummary_.clear();
         return;
     }
     QStringList previews;
     bool anyLive = false;
+    bool groupFlagged = false;
+    LiveState state = LiveState::Missing;
     for (const WireItem* member : groupMembers_) {
-        if (!member->hasLiveValue()) continue;
+        groupFlagged = groupFlagged || member->isFlagged();
+        if (!member->hasLiveValue()) {
+            continue;
+        }
         anyLive = true;
-        if (member->liveValue().isEmpty() || member->liveValue() == QStringLiteral("—")) continue;
+        if (member->liveState_ == LiveState::Missing) {
+            continue;
+        }
+        if (state == LiveState::Missing || member->liveState_ == LiveState::HasXZ) {
+            state = member->liveState_;
+        }
         const QString shortName = QString::fromStdString(
             !member->wire().targetPort.empty() ? member->wire().targetPort : member->wire().signalName);
         const QString entry = QStringLiteral("%1=%2").arg(shortName, member->liveValue());
@@ -1355,24 +1382,41 @@ void WireItem::refreshGroupSummary()
             previews.append(entry);
         }
     }
-    if (anyLive && !previews.isEmpty()) {
+    QString summary;
+    if (!previews.isEmpty()) {
         QStringList shown = previews.mid(0, 2);
         if (previews.size() > 2) {
             shown << QStringLiteral("…");
         }
-        groupLiveSummary_ = shown.join(QStringLiteral(", "));
-    } else {
-        groupLiveSummary_.clear();
+        summary = shown.join(QStringLiteral(", "));
+    } else if (anyLive) {
+        summary = QStringLiteral("—");
     }
-    updateLabelGeometry();
+    const bool geometryChanged = summary != groupLiveSummary_ || groupFlagged != groupFlagged_;
+    const bool colorChanged = state != groupLiveState_;
+    groupLiveSummary_ = summary;
+    groupLiveState_ = state;
+    groupFlagged_ = groupFlagged;
+    if (geometryChanged) {
+        refreshLabelGeometry();
+    }
+    if (geometryChanged || colorChanged) {
+        update();
+    }
     updateToolTip();
-    update();
 }
 
 void WireItem::setFlagged(bool flagged, const QString& message)
 {
+    if (flagged == flagged_ && message == flagMessage_) {
+        return;
+    }
+    const bool visibilityChanged = flagged_ != flagged;
     flagged_ = flagged;
     flagMessage_ = flagged ? message : QString();
+    if (visibilityChanged) {
+        refreshLabelGeometry();
+    }
     updateToolTip();
     update();
 }
@@ -1380,14 +1424,22 @@ void WireItem::setFlagged(bool flagged, const QString& message)
 void WireItem::setLiveValue(const QString& value, LiveState state, const QString& source,
                             int liveWidth)
 {
+    const bool textChanged = !liveActive_ || value != liveValue_;
+    const bool appearanceChanged = textChanged || state != liveState_ || liveWidth != liveWidth_;
     liveActive_ = true;
     liveValue_ = value;
     liveState_ = state;
     liveSource_ = source;
     liveWidth_ = liveWidth;
-    updateLabelGeometry();
-    updateToolTip();
-    update();
+    if (!isGrouped()) {
+        if (textChanged && isVisible()) {
+            refreshLabelGeometry();
+        }
+        updateToolTip();
+    }
+    if (appearanceChanged) {
+        update();
+    }
 }
 
 void WireItem::clearLiveValue()
@@ -1397,73 +1449,44 @@ void WireItem::clearLiveValue()
     liveSource_.clear();
     liveState_ = LiveState::Missing;
     liveWidth_ = 0;
-    updateLabelGeometry();
+    refreshLabelGeometry();
     updateToolTip();
     update();
 }
 
 namespace {
 
-// The two halves of a wire label: a muted name and a bright value.
-struct LabelParts {
-    QString name;
-    QString value;
-};
-
 constexpr double kLabelMaxWidth = 280.0;
 constexpr double kLabelPadX = 7.0;
 
 } // namespace
 
-// Splits the wire's label into the name part and the (optional) value part.
-static LabelParts labelPartsFor(const WireItem& item)
+WireItem::LabelParts WireItem::labelParts() const
 {
-    if (item.isGrouped()) {
-        const QString head = QStringLiteral("%1 signals ▸").arg(item.groupMembers().size());
-        if (!item.hasLiveValue()) {
-            return {head, QString()};
-        }
-        QStringList previews;
-        for (const WireItem* member : item.groupMembers()) {
-            if (!member->hasLiveValue() || member->liveValue().isEmpty() ||
-                member->liveValue() == QStringLiteral("—")) {
-                continue;
-            }
-            const QString shortName = QString::fromStdString(
-                !member->wire().targetPort.empty() ? member->wire().targetPort
-                                                   : member->wire().signalName);
-            const QString entry = QStringLiteral("%1=%2").arg(shortName, member->liveValue());
-            if (!member->wire().enumType.empty()) {
-                previews.prepend(entry);
-            } else {
-                previews.append(entry);
-            }
-        }
-        if (previews.isEmpty()) {
-            return {head, QString()};
-        }
-        QStringList shown = previews.mid(0, 2);
-        if (previews.size() > 2) {
-            shown << QStringLiteral("…");
-        }
-        return {head + QStringLiteral("  "), shown.join(QStringLiteral(", "))};
+    if (isGrouped()) {
+        const QString name = editLabel();
+        return {groupLiveSummary_.isEmpty() ? name : name + QStringLiteral("  "), groupLiveSummary_};
     }
-    if (!item.hasLiveValue()) {
-        return {item.editLabel(), QString()};
+    if (!hasLiveValue()) {
+        return {editLabel(), QString()};
     }
-    const circus::DiagramWire& w = item.wire();
+    const circus::DiagramWire& w = wire();
     const std::string& name = w.signalName.empty() ? w.interfaceName : w.signalName;
     const QString prefix = w.pinned ? QStringLiteral("[pin] ") : QString();
-    return {prefix + QString::fromStdString(name) + QStringLiteral(": "), item.liveValue()};
+    return {prefix + QString::fromStdString(name) + QStringLiteral(": "), liveValue()};
 }
 
-void WireItem::updateLabelGeometry()
+void WireItem::refreshLabelGeometry()
 {
-    // The label rectangle is part of boundingRect(), so warn the scene first.
-    prepareGeometryChange();
+    auto setLabelRect = [this](const QRectF& rect) {
+        if (labelRect_ != rect) {
+            prepareGeometryChange();
+            labelRect_ = rect;
+        }
+    };
 
     if (path().isEmpty() || isHiddenTunnel()) {
-        labelRect_ = QRectF();
+        setLabelRect({});
         return;
     }
 
@@ -1501,10 +1524,10 @@ void WireItem::updateLabelGeometry()
     //   - Background bus/feedback rail or single-signal wire: no pill at all.
     //   - Primary multi-signal bundle: tiny compact count badge (e.g. "5").
     const bool quietCollapsed =
-        collapsed_ && !wire_.pinned && !isSelected() && !hovered_ && !spotlighted_ && !flagged_;
+        collapsed_ && !wire_.pinned && !isSelected() && !hovered_ && !spotlighted_ && !showsFinding();
     if (quietCollapsed) {
         if (!isGrouped() || busRail_) {
-            labelRect_ = QRectF();
+            setLabelRect({});
             return;
         }
         const QFontMetricsF metrics(monospaceFont(7.5));
@@ -1513,18 +1536,18 @@ void WireItem::updateLabelGeometry()
                                   : QString::number(groupMembers_.size());
         const double width = std::max(18.0, metrics.horizontalAdvance(badge) + 10.0);
         const double height = metrics.height() + 4.0;
-        labelRect_ = placePillClear(width, height);
+        setLabelRect(placePillClear(width, height));
         return;
     }
 
     const QFontMetricsF metrics(monospaceFont(8.0));
-    const LabelParts parts = labelPartsFor(*this);
+    const LabelParts parts = labelParts();
     const double textWidth = std::min(
         kLabelMaxWidth, metrics.horizontalAdvance(parts.name) + metrics.horizontalAdvance(parts.value));
     const double width = textWidth + 2 * kLabelPadX;
     const double height = metrics.height() + 6.0;
 
-    labelRect_ = placePillClear(width, height);
+    setLabelRect(placePillClear(width, height));
 }
 
 void WireItem::updateToolTip()
@@ -1535,15 +1558,18 @@ void WireItem::updateToolTip()
                                                    : QStringLiteral("?");
         const QString dstName = target_ != nullptr ? QString::fromStdString(target_->block().instanceName)
                                                    : QStringLiteral("?");
-        lines << QStringLiteral("Grouped connection: %1  ->  %2  (%3 signals)")
-                     .arg(srcName, dstName)
+        lines << QStringLiteral("Grouped connection: %1 %2 %3 (%4 signals)")
+                     .arg(srcName, bidirectional_ ? QStringLiteral("↔") : QStringLiteral("→"), dstName)
                      .arg(groupMembers_.size());
         for (const WireItem* member : groupMembers_) {
-            QString row = QStringLiteral("  • %1").arg(member->editLabel());
+            QString row = QStringLiteral("  • %1").arg(member->signalLabel());
             if (member->hasLiveValue()) {
-                row += QStringLiteral("  =  %1").arg(member->liveValue());
+                row += QStringLiteral("  =  %1 (%2)").arg(member->liveValue(), member->liveSource());
             }
             lines << row;
+            if (member->isFlagged() && !member->flagMessage_.isEmpty()) {
+                lines << QStringLiteral("    Mismatch: %1").arg(member->flagMessage_);
+            }
         }
         lines << QStringLiteral("Click to inspect & pin signals; double-click to expand on canvas.");
         setToolTip(lines.join(QLatin1Char('\n')));
@@ -1575,7 +1601,8 @@ void WireItem::updateToolTip()
 QRectF WireItem::boundingRect() const
 {
     // The stroke, the glow, the arrowhead and the label pill.
-    return path().boundingRect().adjusted(-10, -10, 10, 10).united(labelRect_.adjusted(-2, -2, 2, 2));
+    const QRectF route = path().boundingRect().adjusted(-14, -14, 14, 14);
+    return labelRect_.isEmpty() ? route : route.united(labelRect_.adjusted(-2, -2, 2, 2));
 }
 
 QPainterPath WireItem::shape() const
@@ -1605,8 +1632,9 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
 
     const bool isInterface = wire_.kind == circus::WireKind::Interface;
     const bool selected = isSelected();
+    const bool flagged = showsFinding();
     const bool highlighted = selected || hovered_ || spotlighted_ || wire_.pinned;
-    const bool quietBus = busRail_ && !highlighted && !flagged_;
+    const bool quietBus = busRail_ && !highlighted && !flagged;
     const QPainterPath route = path();
     const int effectiveWidth = (liveWidth_ > 0) ? liveWidth_ : wire_.width;
     const BitLevel bitLvl =
@@ -1622,7 +1650,7 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     //   - 1-bit signal == 0: dimmed unlit slate (unless selected/hovered).
     //   - 1-bit signal == X/Z: amber warning tone.
     QColor stroke = isInterface ? colors::interfaceWire() : colors::signalWire();
-    if (flagged_) {
+    if (flagged) {
         stroke = colors::error();
     } else if (bitLvl == BitLevel::High) {
         stroke = colors::bitHigh();
@@ -1646,8 +1674,8 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     painter->setBrush(Qt::NoBrush);
 
     // 1. Soft halo when selected, flagged, or a 1-bit signal is lit up high (1).
-    if (selected || flagged_) {
-        painter->setPen(makePen(flagged_ ? colors::errorSoft() : colors::accentSoft(),
+    if (selected || flagged) {
+        painter->setPen(makePen(flagged ? colors::errorSoft() : colors::accentSoft(),
                                 isInterface ? 11.0 : 8.0));
         painter->drawPath(route);
     } else if (bitLvl == BitLevel::High) {
@@ -1687,9 +1715,8 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         painter->setBrush(stroke);
         if (busRail_ && sharedTrunk_) {
             const double stemX = hasFanOutPt_ ? fanOutPt_.x() : route.pointAtPercent(0.0).x();
-            const QPointF endPt = route.currentPosition();
             painter->drawEllipse(QPointF(stemX, railY_), dotR, dotR);
-            painter->drawEllipse(QPointF(endPt.x(), railY_), dotR, dotR);
+            painter->drawEllipse(QPointF(railDropX_, railY_), dotR, dotR);
         }
         if (hasFanOutPt_ && source_->activeOutputFanOut(this) > 1) {
             painter->drawEllipse(fanOutPt_, dotR, dotR);
@@ -1730,7 +1757,7 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     //    full "name: VALUE" pill when pinned/extracted, selected, or hovered.
     if (!labelRect_.isEmpty()) {
         const bool quietCollapsed =
-            collapsed_ && !wire_.pinned && !selected && !hovered_ && !spotlighted_ && !flagged_;
+            collapsed_ && !wire_.pinned && !selected && !hovered_ && !spotlighted_ && !flagged;
         if (quietCollapsed && isGrouped()) {
             const QFont font = monospaceFont(7.5);
             const QString badge = bidirectional_
@@ -1745,10 +1772,10 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         } else {
             const QFont font = monospaceFont(8.0);
             const QFontMetricsF metrics(font);
-            const LabelParts parts = labelPartsFor(*this);
+            const LabelParts parts = labelParts();
 
             const QColor pillBorder =
-                flagged_ ? colors::error()
+                flagged ? colors::error()
                          : (selected ? colors::accent()
                                      : (bitLvl == BitLevel::High ? colors::bitHigh() : colors::pillBorder()));
             painter->setPen(QPen(pillBorder, bitLvl == BitLevel::High ? 1.3 : 1.0));
@@ -1779,7 +1806,7 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
                 const QColor valColor = bitLvl == BitLevel::High
                                             ? colors::bitHigh()
                                             : (bitLvl == BitLevel::Low ? colors::bitLowText()
-                                                                       : colorForLiveState(liveState_));
+                                                                       : colorForLiveState(isGrouped() ? groupLiveState_ : liveState_));
                 painter->setPen(valColor);
                 painter->drawText(valueArea, Qt::AlignVCenter | Qt::AlignLeft,
                                   metrics.elidedText(parts.value, Qt::ElideRight, valueArea.width()));
@@ -1790,8 +1817,8 @@ void WireItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
 
 QVariant WireItem::itemChange(GraphicsItemChange change, const QVariant& value)
 {
-    if (change == ItemSelectedHasChanged && collapsed_) {
-        updateLabelGeometry();
+    if (change == ItemSelectedHasChanged && (collapsed_ || busRail_)) {
+        refreshLabelGeometry();
     }
     return QGraphicsPathItem::itemChange(change, value);
 }
@@ -1799,8 +1826,8 @@ QVariant WireItem::itemChange(GraphicsItemChange change, const QVariant& value)
 void WireItem::hoverEnterEvent(QGraphicsSceneHoverEvent* event)
 {
     hovered_ = true;
-    if (collapsed_) {
-        updateLabelGeometry();
+    if (collapsed_ || busRail_) {
+        refreshLabelGeometry();
     }
     update();
     QGraphicsPathItem::hoverEnterEvent(event);
@@ -1809,8 +1836,8 @@ void WireItem::hoverEnterEvent(QGraphicsSceneHoverEvent* event)
 void WireItem::hoverLeaveEvent(QGraphicsSceneHoverEvent* event)
 {
     hovered_ = false;
-    if (collapsed_) {
-        updateLabelGeometry();
+    if (collapsed_ || busRail_) {
+        refreshLabelGeometry();
     }
     update();
     QGraphicsPathItem::hoverLeaveEvent(event);

@@ -22,8 +22,9 @@ Both `.circus.json` files declare `rtlFiles`, `simFiles`, `includeDirs`,
 - **Run Verilator (`Ctrl+R`)** compiles `tb/tb_core_tile.sv` (which executes
   `tb/mult.asm`, computing `2 * 4 = 8` via shift-and-add on the stack), writes
   `core_tile.vcd`, and loads live cycle-by-cycle values onto the canvas.
-- **Open HDL** / double-clicking any block jumps to its file and line under
-  `rtl/`.
+- Select a block and click **HDL** to jump to its file and line under
+  `rtl/`. Double-click a module to open its subdiagram or see the available
+  options for creating one.
 - **Open Testbench** opens `tb/tb_core_tile.sv`.
 
 ## Layout

@@ -180,7 +180,7 @@
       "shape": "flipflop",
       "source": {
         "file": "rtl/datapath.sv",
-        "line": 552
+        "line": 550
       },
       "w": 210,
       "width": 1,

@@ -100,7 +100,7 @@ struct PathCursor {
 };
 
 // Appends an SVG `d` attribute string onto `path`.
-void appendSvgPathData(const QString& d, QPainterPath& path)
+bool appendSvgPathData(const QString& d, QPainterPath& path, QString& error)
 {
     const QByteArray utf8 = d.toUtf8();
     PathCursor cur{std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())), 0};
@@ -108,6 +108,7 @@ void appendSvgPathData(const QString& d, QPainterPath& path)
     QPointF current(0.0, 0.0);
     QPointF subpathStart(0.0, 0.0);
 
+    bool haveMove = false;
     while (cur.hasMore()) {
         if (!cur.nextIsNumber()) {
             cmd = cur.text[cur.pos++];
@@ -115,39 +116,44 @@ void appendSvgPathData(const QString& d, QPainterPath& path)
         const bool rel = std::islower(static_cast<unsigned char>(cmd)) != 0;
         const char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(cmd)));
 
+        if (!haveMove && upper != 'M') {
+            return false;
+        }
         if (upper == 'Z') {
             path.closeSubpath();
             current = subpathStart;
+            cmd = 0; // Close-path has no implicit repetitions or arguments.
             continue;
         }
         if (upper == 'M') {
             double x = 0, y = 0;
-            if (!cur.readNumber(x) || !cur.readNumber(y)) break;
+            if (!cur.readNumber(x) || !cur.readNumber(y)) return false;
             current = rel ? (current + QPointF(x, y)) : QPointF(x, y);
             subpathStart = current;
+            haveMove = true;
             path.moveTo(current);
             // Subsequent coordinate pairs after M/m are treated as implicit L/l.
             cmd = rel ? 'l' : 'L';
         } else if (upper == 'L') {
             double x = 0, y = 0;
-            if (!cur.readNumber(x) || !cur.readNumber(y)) break;
+            if (!cur.readNumber(x) || !cur.readNumber(y)) return false;
             current = rel ? (current + QPointF(x, y)) : QPointF(x, y);
             path.lineTo(current);
         } else if (upper == 'H') {
             double x = 0;
-            if (!cur.readNumber(x)) break;
+            if (!cur.readNumber(x)) return false;
             current.setX(rel ? (current.x() + x) : x);
             path.lineTo(current);
         } else if (upper == 'V') {
             double y = 0;
-            if (!cur.readNumber(y)) break;
+            if (!cur.readNumber(y)) return false;
             current.setY(rel ? (current.y() + y) : y);
             path.lineTo(current);
         } else if (upper == 'C') {
             double x1 = 0, y1 = 0, x2 = 0, y2 = 0, x = 0, y = 0;
             if (!cur.readNumber(x1) || !cur.readNumber(y1) || !cur.readNumber(x2) ||
                 !cur.readNumber(y2) || !cur.readNumber(x) || !cur.readNumber(y)) {
-                break;
+                return false;
             }
             const QPointF c1 = rel ? (current + QPointF(x1, y1)) : QPointF(x1, y1);
             const QPointF c2 = rel ? (current + QPointF(x2, y2)) : QPointF(x2, y2);
@@ -158,18 +164,21 @@ void appendSvgPathData(const QString& d, QPainterPath& path)
             double x1 = 0, y1 = 0, x = 0, y = 0;
             if (!cur.readNumber(x1) || !cur.readNumber(y1) || !cur.readNumber(x) ||
                 !cur.readNumber(y)) {
-                break;
+                return false;
             }
             const QPointF c1 = rel ? (current + QPointF(x1, y1)) : QPointF(x1, y1);
             const QPointF p  = rel ? (current + QPointF(x, y))   : QPointF(x, y);
             path.quadTo(c1, p);
             current = p;
         } else {
-            // Skip unknown command arguments gracefully without hanging.
-            double dummy = 0;
-            if (!cur.readNumber(dummy)) break;
+            if (cmd != 0) {
+                error = QStringLiteral("Unsupported SVG path command: %1")
+                            .arg(QLatin1Char(cmd));
+            }
+            return false;
         }
     }
+    return true;
 }
 
 // Parses SVG `points="x1,y1 x2,y2 ..."` into a QPolygonF.
@@ -188,9 +197,14 @@ QPolygonF parseSvgPoints(const QString& text)
 // Cache loaded SVGs by path so paint() never performs filesystem stat() syscalls.
 // A QFileSystemWatcher evicts an entry automatically if the user edits the SVG
 // file on disk.
-QHash<QString, QPainterPath>& svgCache()
+struct SvgCacheEntry {
+    QPainterPath path;
+    QString error;
+};
+
+QHash<QString, SvgCacheEntry>& svgCache()
 {
-    static QHash<QString, QPainterPath> cache;
+    static QHash<QString, SvgCacheEntry> cache;
     return cache;
 }
 
@@ -210,18 +224,21 @@ QFileSystemWatcher* svgWatcher()
 
 QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut)
 {
+    if (errorOut) errorOut->clear();
     if (filePath.isEmpty()) {
         if (errorOut) *errorOut = QStringLiteral("No SVG file selected.");
         return {};
     }
 
+    const QFileInfo info(filePath);
+    const QString absolutePath = info.absoluteFilePath();
     auto& cache = svgCache();
-    const auto it = cache.constFind(filePath);
+    const auto it = cache.constFind(absolutePath);
     if (it != cache.constEnd()) {
-        return it.value();
+        if (errorOut) *errorOut = it->error;
+        return it->path;
     }
 
-    const QFileInfo info(filePath);
     if (!info.exists() || !info.isFile()) {
         if (errorOut) *errorOut = QStringLiteral("SVG file not found: %1").arg(filePath);
         return {};
@@ -233,9 +250,23 @@ QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut)
         return {};
     }
 
+    // Cache parse failures too. Painting the fallback shape must not reopen
+    // a malformed SVG on each hit test while we wait for it to change.
+    auto finish = [&](QPainterPath path, const QString& error) {
+        if (errorOut) *errorOut = error;
+        if (QFileSystemWatcher* watcher = svgWatcher();
+            watcher && (watcher->files().contains(absolutePath) || watcher->addPath(absolutePath))) {
+            cache.insert(absolutePath, {path, error});
+        }
+        return path;
+    };
+
     // Parse vector geometry elements from the SVG XML stream.
     QPainterPath raw;
     QXmlStreamReader xml(&file);
+    if (xml.readNextStartElement() && xml.name() != QLatin1String("svg")) {
+        return finish({}, QStringLiteral("The file has no SVG root element."));
+    }
     while (!xml.atEnd()) {
         xml.readNext();
         if (!xml.isStartElement()) continue;
@@ -243,10 +274,16 @@ QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut)
         const auto attrs = xml.attributes();
 
         if (tag == QLatin1String("path")) {
-            appendSvgPathData(attrs.value(QStringLiteral("d")).toString(), raw);
+            QString pathError = QStringLiteral("Invalid SVG path data.");
+            if (!appendSvgPathData(attrs.value(QStringLiteral("d")).toString(), raw, pathError)) {
+                return finish({}, pathError);
+            }
         } else if (tag == QLatin1String("polygon")) {
             const QPolygonF poly = parseSvgPoints(attrs.value(QStringLiteral("points")).toString());
-            if (!poly.isEmpty()) raw.addPolygon(poly), raw.closeSubpath();
+            if (!poly.isEmpty()) {
+                raw.addPolygon(poly);
+                raw.closeSubpath();
+            }
         } else if (tag == QLatin1String("polyline")) {
             const QPolygonF poly = parseSvgPoints(attrs.value(QStringLiteral("points")).toString());
             if (!poly.isEmpty()) raw.addPolygon(poly);
@@ -275,12 +312,9 @@ QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut)
     }
 
     if (xml.hasError() || raw.isEmpty()) {
-        if (errorOut) {
-            *errorOut = xml.hasError()
-                            ? QStringLiteral("Invalid SVG XML: %1").arg(xml.errorString())
-                            : QStringLiteral("SVG contains no supported shapes (<path>/<polygon>/<rect>).");
-        }
-        return {};
+        return finish({}, xml.hasError()
+                              ? QStringLiteral("Invalid SVG XML: %1").arg(xml.errorString())
+                              : QStringLiteral("SVG contains no supported vector shapes."));
     }
 
     // Normalize into [0, 1] x [0, 1] so fitting into any block size is trivial.
@@ -290,13 +324,7 @@ QPainterPath loadSvgVectorPath(const QString& filePath, QString* errorOut)
     QTransform norm;
     norm.scale(1.0 / w, 1.0 / h);
     norm.translate(-bounds.left(), -bounds.top());
-    QPainterPath normalized = norm.map(raw);
-
-    cache.insert(filePath, normalized);
-    if (QFileSystemWatcher* watcher = svgWatcher()) {
-        watcher->addPath(filePath);
-    }
-    return normalized;
+    return finish(norm.map(raw), {});
 }
 
 QPainterPath buildBlockShapePath(circus::BlockShape shape,

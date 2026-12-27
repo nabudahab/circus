@@ -101,6 +101,7 @@ public:
     // Deletes the selected blocks and wires (and wires attached to deleted
     // blocks).
     void deleteSelection();
+    void deleteWire(QString id);
 
     // ---- Undo / Redo --------------------------------------------------------------
     bool canUndo() const { return !undoStack_.empty(); }

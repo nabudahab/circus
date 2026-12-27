@@ -41,7 +41,7 @@ QPalette makeDarkPalette()
     p.setColor(QPalette::Base, QColor(15, 19, 25));              // #0f1319
     p.setColor(QPalette::AlternateBase, QColor(26, 31, 40));     // #1a1f28
     p.setColor(QPalette::Text, QColor(222, 228, 237));           // #dee4ed
-    p.setColor(QPalette::PlaceholderText, QColor(98, 110, 128)); // #626e80
+    p.setColor(QPalette::PlaceholderText, QColor(124, 138, 157));// #7c8a9d
     p.setColor(QPalette::Button, QColor(34, 41, 53));            // #222935
     p.setColor(QPalette::ButtonText, QColor(214, 222, 233));     // #d6dee9
     p.setColor(QPalette::BrightText, QColor(248, 92, 92));       // #f85c5c
@@ -73,11 +73,11 @@ QPalette makeLightPalette()
     p.setColor(QPalette::Base, QColor(255, 255, 255));           // #ffffff
     p.setColor(QPalette::AlternateBase, QColor(248, 250, 252));  // #f8fafc
     p.setColor(QPalette::Text, QColor(15, 23, 42));              // #0f172a
-    p.setColor(QPalette::PlaceholderText, QColor(148, 163, 184));// #94a3b8
+    p.setColor(QPalette::PlaceholderText, QColor(100, 116, 139));// #64748b
     p.setColor(QPalette::Button, QColor(226, 232, 240));         // #e2e8f0
     p.setColor(QPalette::ButtonText, QColor(15, 23, 42));        // #0f172a
     p.setColor(QPalette::BrightText, QColor(220, 38, 38));       // #dc2626
-    p.setColor(QPalette::Highlight, QColor(2, 132, 199));        // #0284c7
+    p.setColor(QPalette::Highlight, QColor(3, 105, 161));        // #0369a1
     p.setColor(QPalette::HighlightedText, QColor(255, 255, 255));// #ffffff
     p.setColor(QPalette::Link, QColor(2, 132, 199));             // #0284c7
     p.setColor(QPalette::LinkVisited, QColor(109, 40, 217));     // #6d28d9
@@ -116,7 +116,7 @@ QMenuBar::item { padding: 4px 10px; border-radius: 4px; background: transparent;
 QMenuBar::item:selected { background: #e2e8f0; }
 QMenu { background: #ffffff; border: 1px solid #cbd5e1; padding: 4px; color: #0f172a; }
 QMenu::item { padding: 5px 24px 5px 22px; border-radius: 4px; }
-QMenu::item:selected { background: #0284c7; color: #ffffff; }
+QMenu::item:selected { background: #0369a1; color: #ffffff; }
 QMenu::item:disabled { color: #94a3b8; }
 QMenu::separator { height: 1px; background: #e2e8f0; margin: 4px 8px; }
 
@@ -146,22 +146,22 @@ QPushButton { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px
 QPushButton:hover { background: #f1f5f9; border-color: #94a3b8; }
 QPushButton:pressed { background: #e2e8f0; }
 QPushButton:disabled { color: #94a3b8; border-color: #e2e8f0; }
-QPushButton[accent="true"] { background: #0284c7; border-color: #0369a1; color: #ffffff;
+QPushButton[accent="true"] { background: #0369a1; border-color: #075985; color: #ffffff;
                              font-weight: 600; }
-QPushButton[accent="true"]:hover { background: #0369a1; }
+QPushButton[accent="true"]:hover { background: #075985; }
 QPushButton[accent="true"]:disabled { background: #bae6fd; border-color: #7dd3fc; color: #f8fafc; }
 
 /* ---- Text inputs, spin boxes and combo boxes -------------------------------- */
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
     background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px;
-    padding: 3px 6px; color: #0f172a; selection-background-color: #0284c7;
+    padding: 3px 6px; color: #0f172a; selection-background-color: #0369a1;
     selection-color: #ffffff; }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus {
     border-color: #0284c7; }
 QLineEdit:read-only { color: #64748b; background: #f8fafc; }
 QComboBox::drop-down { border: none; width: 18px; }
 QComboBox QAbstractItemView { background: #ffffff; border: 1px solid #cbd5e1; color: #0f172a;
-                              selection-background-color: #0284c7; selection-color: #ffffff; }
+                              selection-background-color: #0369a1; selection-color: #ffffff; }
 
 /* ---- Dock widgets: title bar of the Inspector, Problems and Output docks ---- */
 QDockWidget { titlebar-close-icon: none; color: #475569; }

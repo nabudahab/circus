@@ -99,6 +99,7 @@ private:
     void showModule(const BlockItem* item);
     void showPin(const BlockItem* item);
     void showWire(const WireItem* item);
+    void showWireEnds(const WireItem* item);
 
     // ---- Writing edits back to the scene ----
     void applyDiagramEdits();
