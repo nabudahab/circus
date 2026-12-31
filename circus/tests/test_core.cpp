@@ -543,7 +543,7 @@ void stopFakeEditor(pid_t pid) {
 // The mistake this guards against: `code --goto file:line` succeeds, VS Code's
 // one running instance opens the file on a VNC display, nothing appears on the
 // user's screen, and Circus reports "Opened".
-void testEditorOnOtherDisplay(const fs::path& tmpRoot) {
+void testEditorOnOtherDisplay([[maybe_unused]] const fs::path& tmpRoot) {
     check(displayWithoutScreen(":50.0") == ":50", "screen number should be dropped");
     check(displayWithoutScreen(":1") == ":1", "display without a screen is unchanged");
     check(displayWithoutScreen("host.example:10.1") == "host.example:10",

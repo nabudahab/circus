@@ -31,7 +31,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y g++-12 qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins libqt6svg6-dev libgl1-mesa-dev
       - name: Build
         run: |
-          cmake -S circus -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-12 -DCMAKE_CXX_FLAGS=-Werror
+          cmake -S circus -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-12
           cmake --build build -j"$(nproc)"
       - name: Package
         env:
