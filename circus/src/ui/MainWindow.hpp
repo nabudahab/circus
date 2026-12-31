@@ -35,6 +35,7 @@
 // =============================================================================
 
 #include "core/IdeLauncher.hpp"
+#include "core/SlangFrontend.hpp"
 #include "core/TestbenchFinder.hpp"
 #include "core/Types.hpp"
 #include "core/VcdWaveform.hpp"
@@ -257,6 +258,8 @@ private:
     // ---- Problems and log ----
     void showFindings(const std::vector<circus::Finding>& findings);
     // Replaces the Problems list with one informational line.
+    // Says that slang is missing and returns true if that is why `result` failed.
+    bool reportMissingSlang(const circus::ElaborateResult& result);
     void showProblemsNote(const QString& text, bool isError);
     void onProblemClicked(QListWidgetItem* item);
     void onProblemDoubleClicked(QListWidgetItem* item);

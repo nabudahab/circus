@@ -3,7 +3,7 @@ name: Packages
 # Builds and tests the Circus downloads: an AppImage for x86-64 and ARM Linux, and one Mac app for Apple silicon and Intel.
 on:
   push:
-    branches: [mac-and-arm-builds]
+    paths: ["circus/**", "examples/**", "assets/**", ".github/workflows/packages.yml"]
   workflow_dispatch:
 
 permissions:

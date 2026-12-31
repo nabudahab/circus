@@ -1815,6 +1815,9 @@ void MainWindow::importFromRtl(const QStringList& files)
             }
         },
         [this, job, files]() {
+            if (reportMissingSlang(job->result)) {
+                return;
+            }
             if (!job->result.ok) {
                 logBlock(tr("Import failed: slang reported errors"), toQ(job->result.diagnostics));
                 showProblemsNote(tr("Import could not run: slang failed. See the Output Log."), true);
@@ -1904,6 +1907,9 @@ void MainWindow::checkMismatches()
             if (!job->result.ok) {
                 // Elaboration failed: report the check as not run, never as passed.
                 scene_->clearFindings();
+                if (reportMissingSlang(job->result)) {
+                    return;
+                }
                 logBlock(tr("Check not run: slang reported errors"), toQ(job->result.diagnostics));
                 showProblemsNote(tr("Check not run: slang could not elaborate the RTL. See the Output Log."),
                                  true);
@@ -2506,6 +2512,18 @@ void MainWindow::showFindings(const std::vector<circus::Finding>& findings)
                                       .arg(static_cast<int>(findings.size()) - errors));
     problemsDock_->show();
     problemsDock_->raise();
+}
+
+bool MainWindow::reportMissingSlang(const circus::ElaborateResult& result)
+{
+    if (!result.slangMissing) {
+        return false;
+    }
+    log(toQ(result.diagnostics));
+    showProblemsNote(tr("slang is not installed, or not on PATH. Circus needs it to import and check SystemVerilog. "
+                        "Get it from github.com/MikePopoloski/slang"),
+                     true);
+    return true;
 }
 
 void MainWindow::showProblemsNote(const QString& text, bool isError)
@@ -3187,6 +3205,9 @@ void MainWindow::generateSubdiagramFromRtl(const QString& blockId)
             }
         },
         [this, job, blockId, files, revision]() {
+            if (reportMissingSlang(job->result)) {
+                return;
+            }
             if (!job->result.ok || job->result.design.findModule(job->targetModule) == nullptr) {
                 const QString diag = job->result.diagnostics.empty()
                                          ? tr("Module \"%1\" was not found in the elaborated RTL.")

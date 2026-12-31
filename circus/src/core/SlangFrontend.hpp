@@ -26,6 +26,7 @@ struct ElaborateOptions {
 
 struct ElaborateResult {
     bool        ok = false;
+    bool        slangMissing = false; // slang itself could not be started
     RtlDesign   design;
     std::string diagnostics; // Stderr / error message from slang when ok == false
 };

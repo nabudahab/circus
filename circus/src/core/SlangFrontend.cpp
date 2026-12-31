@@ -1079,6 +1079,7 @@ ElaborateResult elaborateRtlWithSlang(const ElaborateOptions& options) {
     const std::string log = readFile(logFile.path());
 
     if (!outcome.launched || outcome.exitCode == 127) {
+        result.slangMissing = true;
         result.diagnostics = "could not run '" + options.slangBinary +
                              "'. Is slang installed and on PATH?" +
                              (log.empty() ? "" : "\n" + log);

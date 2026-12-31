@@ -37,6 +37,7 @@
 #include "ui/SvgShapeLoader.hpp"
 #include "ui/Theme.hpp"
 
+#include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
@@ -48,6 +49,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
@@ -1684,6 +1686,40 @@ void testAppIcon()
     pass("Application icon renders at standard desktop sizes");
 }
 
+// The mistake this guards against: without slang, the Problems list said that
+// slang could not elaborate the RTL, as if the user's code were at fault.
+void testMissingSlang()
+{
+    circus::ui::MainWindow window;
+    check(window.openPath(QStringLiteral(CIRCUS_REPO_ROOT "/examples/pwm-controller")),
+          "failed to open examples/pwm-controller");
+    QAction* checkAction = nullptr;
+    for (QAction* action : window.findChildren<QAction*>()) {
+        if (action->text() == QStringLiteral("&Check Mismatches")) {
+            checkAction = action;
+        }
+    }
+    auto* problems = window.findChild<QDockWidget*>(QStringLiteral("problemsDock"))->findChild<QListWidget*>();
+    check(checkAction != nullptr && problems != nullptr, "the check action and Problems list must exist");
+
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", "/circus-no-such-folder");
+    checkAction->trigger();
+    const auto reported = [problems]() {
+        return problems->count() == 1 && problems->item(0)->text().contains(QStringLiteral("slang is not installed"));
+    };
+    QElapsedTimer timer;
+    timer.start();
+    while (!reported() && timer.elapsed() < 15000) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(10);
+    }
+    qputenv("PATH", path);
+    check(reported(), "the Problems list must say that slang is not installed");
+
+    pass("A missing slang is reported as missing");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -1736,6 +1772,7 @@ int main(int argc, char* argv[])
     testFsmSaveAndValidation();
     testWireObstacleAvoidance();
     testAppIcon();
+    testMissingSlang();
 
     std::cout << "\nAll " << gTestsPassed << " UI tests passed.\n";
     return 0;

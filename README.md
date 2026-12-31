@@ -42,27 +42,50 @@ SystemVerilog RTL as interactive functional block diagrams.
 
 ## Download
 
-On x86-64 Linux (Ubuntu 22.04 or newer), download the AppImage from the
-[latest release](https://github.com/nabudahab/circus/releases/latest). It
-includes Qt, so there is nothing to build:
+Get the file for your system from the [latest release](https://github.com/nabudahab/circus/releases/latest). It
+includes Qt, so there is nothing to build.
+
+| System | File |
+| --- | --- |
+| Linux, x86-64 (Ubuntu 22.04 or newer) | `Circus-0.5.1-x86_64.AppImage` |
+| Linux, ARM (Ubuntu 22.04 or newer) | `Circus-0.5.1-aarch64.AppImage` |
+| Mac, Apple silicon or Intel (tested on macOS 15) | `Circus-0.5.1-mac.dmg` |
+
+**Linux:** make the file executable and run it. If it says it cannot mount, add
+`--appimage-extract-and-run`.
 
 ```sh
-chmod +x Circus-0.5.0-x86_64.AppImage
-./Circus-0.5.0-x86_64.AppImage
+chmod +x Circus-0.5.1-*.AppImage
+./Circus-0.5.1-*.AppImage
 ```
 
-If it says it cannot mount, add `--appimage-extract-and-run`. Simulating also
-needs Verilator 5 or newer, `g++` and `make`. Importing and checking RTL need
-slang. [Install on Ubuntu 24.04](#install-on-ubuntu-2404) covers all of them.
+**Mac:** open the `.dmg` and drag Circus to Applications. The app is not signed
+with an Apple developer account, so macOS blocks it the first time. Try to open
+it once, then go to System Settings → Privacy & Security and choose Open Anyway.
+Where this guide says `Ctrl` or `Alt`, press Command or Option.
+
+Two features need other programs, and Circus tells you when one is missing:
+
+- **Simulating** needs [Verilator](https://verilator.org) 5 or newer, a C++
+  compiler and `make`. On a Mac: `xcode-select --install`, then
+  `brew install verilator`.
+- **Importing and checking RTL** need
+  [slang](https://github.com/MikePopoloski/slang). Its
+  [releases](https://github.com/MikePopoloski/slang/releases) have downloads for
+  x86-64 Linux and Apple silicon. On ARM Linux and Intel Macs,
+  [build it](#build-slang).
+
+[Install on Ubuntu 24.04](#install-on-ubuntu-2404) covers both.
 
 ## Prerequisites & Supported Platforms
 
-Circus targets **Linux** (tested on Ubuntu/Debian and WSL2; native Windows is
-not currently supported because the `slang` subprocess runner uses POSIX APIs).
+Circus runs on **Linux** (tested on Ubuntu/Debian and WSL2) and **macOS**. Native
+Windows is not supported, because the `slang` subprocess runner uses POSIX APIs.
+To build it from source you need:
 
 - C++20 compiler (`g++` 12+ or `clang++`) and CMake 3.20+
 - Qt 6 Widgets (`sudo apt install -y qt6-base-dev qt6-base-dev-tools` on Ubuntu/Debian)
-- [slang](https://github.com/MikePopoloski/slang/releases) on `PATH` (SystemVerilog elaboration — prebuilt Linux binaries are available on the releases page)
+- [slang](https://github.com/MikePopoloski/slang/releases) on `PATH` (SystemVerilog elaboration — prebuilt for x86-64 Linux and Apple silicon)
 - [Verilator](https://verilator.org) 5+ on `PATH` (simulation & VCD generation)
 
 ### Install on Ubuntu 24.04
@@ -73,11 +96,24 @@ sudo apt install -y git curl g++ cmake make qt6-base-dev qt6-base-dev-tools veri
 curl -L https://github.com/MikePopoloski/slang/releases/download/v12.2/slang-linux-x86_64.tar.gz | sudo tar -xz -C /usr/local/bin slang
 ```
 
-The slang download is for x86-64 machines. Check that both tools are found:
+The slang download is for x86-64 machines. On ARM, [build it](#build-slang)
+instead. Check that both tools are found:
 
 ```sh
 slang --version      # slang version 12.2.0+...
 verilator --version  # Verilator 5.020 ...
+```
+
+### Build slang
+
+For ARM Linux and Intel Macs, which have no slang download. It needs CMake 3.28
+or newer.
+
+```sh
+git clone --depth 1 --branch v12.2 https://github.com/MikePopoloski/slang
+cmake -S slang -B slang/build -DCMAKE_BUILD_TYPE=Release -DSLANG_INCLUDE_TESTS=OFF
+cmake --build slang/build -j4 --target slang_driver
+sudo cp slang/build/bin/slang /usr/local/bin/
 ```
 
 ## Build, Test, and Run
@@ -112,7 +148,7 @@ walks through finding the bug.
 | --- | --- |
 | `cmake` prints `Qt6 was not found`, and there is no `circus/build/circus` | The Qt 6 packages are not installed. Install them, then run both `cmake` commands again. |
 | `Ctrl+R` ends with `Simulation failed`, and the Output Log says `cannot execute program: verilator` (scroll the log left to see it) | Verilator is not on `PATH`. |
-| Check Mismatches or Import says `could not run 'slang'. Is slang installed and on PATH?` | slang is not on `PATH`. Simulation still works without it. |
+| Check Mismatches or Import says `slang is not installed, or not on PATH` | slang is not on `PATH`. Simulation still works without it. |
 | `circus_core_tests` fails | It runs both slang and Verilator; check both. |
 | `circus_ui_tests` fails at `generateSubdiagramFromRtl` | It runs slang; check that it is on `PATH`. |
 

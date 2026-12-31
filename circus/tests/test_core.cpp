@@ -310,8 +310,14 @@ void testImportPipeAndMismatchChecker() {
         (pipeRtl / "pipe.sv").string(),
     };
 
+    ElaborateOptions withoutSlang = opts;
+    withoutSlang.slangBinary = "circus-no-such-slang";
+    const ElaborateResult missing = elaborateRtlWithSlang(withoutSlang);
+    check(!missing.ok && missing.slangMissing, "a slang that cannot be started must be reported as missing");
+
     auto elab = elaborateRtlWithSlang(opts);
     check(elab.ok, "slang failed on examples/pipe: " + elab.diagnostics);
+    check(!elab.slangMissing, "a slang that ran is not missing");
 
     Diagram imported = diagramFromRtl(elab.design, "pipe");
     check(imported.topModule == "pipe", "imported topModule == pipe");
