@@ -135,12 +135,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.package }}
-      - name: Open an example in the download
+      - name: Open an example in the download, without Qt on the machine
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
+            rm -rf "$RUNNER_TEMP/Qt"
             hdiutil attach -quiet -mountpoint "$RUNNER_TEMP/disk" Circus-*.dmg
             circus="$RUNNER_TEMP/disk/Circus.app/Contents/MacOS/Circus"
+            otool -L "$circus"
           else
+            sudo apt-get remove -y -qq 'libqt6*' > /dev/null
             chmod +x Circus-*.AppImage
             circus=$(ls "$PWD"/Circus-*.AppImage)
           fi
