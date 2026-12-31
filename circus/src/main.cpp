@@ -29,6 +29,12 @@
 
 int main(int argc, char* argv[])
 {
+#ifdef __APPLE__
+    // Apps opened from Finder get a PATH without Homebrew's folders, where
+    // Verilator, slang and the editors' commands usually are.
+    qputenv("PATH", qgetenv("PATH") + ":/opt/homebrew/bin:/usr/local/bin");
+#endif
+
     // QApplication owns the event loop and must exist before any widget.
     QApplication app(argc, argv);
 

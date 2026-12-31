@@ -133,6 +133,20 @@ if(Qt6_FOUND)
         MACOSX_BUNDLE ON
     )
 
+    if(APPLE)
+        set(CIRCUS_ICON ${CMAKE_CURRENT_SOURCE_DIR}/../assets/circus.icns)
+        target_sources(circus PRIVATE ${CIRCUS_ICON})
+        set_source_files_properties(${CIRCUS_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+        set_target_properties(circus PROPERTIES
+            OUTPUT_NAME Circus
+            MACOSX_BUNDLE_BUNDLE_NAME Circus
+            MACOSX_BUNDLE_GUI_IDENTIFIER com.nabudahab.circus
+            MACOSX_BUNDLE_ICON_FILE circus.icns
+            MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+            MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+        )
+    endif()
+
     if(UNIX AND NOT APPLE)
         include(GNUInstallDirs)
         install(TARGETS circus RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

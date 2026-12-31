@@ -20,9 +20,16 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
+#include <string>
 #include <string_view>
+
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
 
 namespace circus::ui {
 
@@ -33,6 +40,45 @@ namespace {
 // -----------------------------------------------------------------------------
 // Supports the standard SVG commands used by vector editors (Inkscape, Figma,
 // Illustrator, draw.io): M/m, L/l, H/h, V/v, C/c, Q/q, and Z/z.
+
+// Reads a decimal number at the start of [first, last), as std::from_chars does.
+#ifdef __APPLE__
+// Apple's C++ library has no std::from_chars for double. This finds the end of
+// the number first, because strtod would also accept "inf", "nan" and hex.
+std::from_chars_result readDouble(const char* first, const char* last, double& value)
+{
+    const auto skipDigits = [last](const char* p) {
+        while (p != last && std::isdigit(static_cast<unsigned char>(*p))) ++p;
+        return p;
+    };
+    const char* const digits = (first != last && *first == '-') ? first + 1 : first;
+    const char* end = skipDigits(digits);
+    std::ptrdiff_t digitCount = end - digits;
+    if (end != last && *end == '.') {
+        const char* const fractionEnd = skipDigits(end + 1);
+        digitCount += fractionEnd - (end + 1);
+        end = fractionEnd;
+    }
+    if (digitCount == 0) return {first, std::errc::invalid_argument};
+    if (end != last && (*end == 'e' || *end == 'E')) {
+        const char* exponent = end + 1;
+        if (exponent != last && (*exponent == '+' || *exponent == '-')) ++exponent;
+        const char* const exponentEnd = skipDigits(exponent);
+        if (exponentEnd != exponent) end = exponentEnd;
+    }
+    // A null locale is the "C" locale, where the decimal separator is a dot.
+    errno = 0;
+    const double parsed = ::strtod_l(std::string(first, end).c_str(), nullptr, nullptr);
+    if (errno == ERANGE) return {end, std::errc::result_out_of_range};
+    value = parsed;
+    return {end, std::errc()};
+}
+#else
+std::from_chars_result readDouble(const char* first, const char* last, double& value)
+{
+    return std::from_chars(first, last, value);
+}
+#endif
 
 // Zero-copy, locale-independent SVG number & command cursor over UTF-8 bytes.
 struct PathCursor {
@@ -77,7 +123,7 @@ struct PathCursor {
         const char* first = text.data() + start;
         const char* last = text.data() + text.size();
         double val = 0.0;
-        const auto res = std::from_chars(first, last, val);
+        const auto res = readDouble(first, last, val);
         if (res.ptr == first) return false;
         if (res.ec == std::errc::result_out_of_range) {
             // std::from_chars leaves `val` unmodified on both overflow and

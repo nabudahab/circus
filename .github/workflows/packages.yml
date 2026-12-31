@@ -1,0 +1,152 @@
+name: Packages
+
+# Builds and tests the Circus downloads: an AppImage for x86-64 and ARM Linux, and one Mac app for Apple silicon and Intel.
+on:
+  push:
+    branches: [mac-and-arm-builds]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SLANG_VERSION: v12.2
+  APPIMAGE_EXTRACT_AND_RUN: 1
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  # Built on Ubuntu 22.04, so that it also starts on newer systems
+  linux:
+    name: linux-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-22.04 }
+          - { arch: aarch64, os: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt
+        run: sudo apt-get update && sudo apt-get install -y g++-12 qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins libqt6svg6-dev libgl1-mesa-dev
+      - name: Build
+        run: |
+          cmake -S circus -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-12 -DCMAKE_CXX_FLAGS=-Werror
+          cmake --build build -j"$(nproc)"
+      - name: Package
+        env:
+          ARCH: ${{ matrix.arch }}
+          QMAKE: /usr/bin/qmake6
+          EXTRA_PLATFORM_PLUGINS: libqoffscreen.so
+        run: |
+          DESTDIR="$PWD/AppDir" cmake --install build --prefix /usr
+          for tool in linuxdeploy linuxdeploy-plugin-qt; do
+            curl -fLO "https://github.com/linuxdeploy/$tool/releases/download/continuous/$tool-$ARCH.AppImage"
+            chmod +x "$tool-$ARCH.AppImage"
+          done
+          version=$(sed -n 's/^project(circus VERSION \([0-9.]*\).*/\1/p' circus/CMakeLists.txt)
+          OUTPUT="Circus-$version-$ARCH.AppImage" "./linuxdeploy-$ARCH.AppImage" --appdir AppDir --plugin qt --output appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: Circus-*.AppImage
+          if-no-files-found: error
+
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt
+        run: pipx run aqtinstall install-qt mac desktop 6.8.3 clang_64 --outputdir "$RUNNER_TEMP/Qt"
+      - name: Build
+        run: |
+          cmake -S circus -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.8.3/macos" \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+      - name: Package
+        run: |
+          app=build/Circus.app
+          "$RUNNER_TEMP/Qt/6.8.3/macos/bin/macdeployqt" "$app"
+          cp "$RUNNER_TEMP/Qt/6.8.3/macos/plugins/platforms/libqoffscreen.dylib" "$app/Contents/PlugIns/platforms/"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/Circus"
+          version=$(sed -n 's/^project(circus VERSION \([0-9.]*\).*/\1/p' circus/CMakeLists.txt)
+          mkdir disk && cp -R "$app" disk/ && ln -s /Applications disk/Applications
+          hdiutil create -volname Circus -srcfolder disk -format UDZO "Circus-$version-mac.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: Circus-*.dmg
+          if-no-files-found: error
+
+  # Runs the tests on each system with slang and Verilator, then opens an example in the finished download
+  test:
+    name: test-${{ matrix.name }}
+    needs: [linux, mac]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04, package: linux-x86_64, slang: slang-linux-x86_64.tar.gz }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, package: linux-aarch64 }
+          - { name: mac-apple-silicon, os: macos-15, package: mac, slang: slang-macos-arm64.tar.gz }
+          - { name: mac-intel, os: macos-15-intel, package: mac }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt and Verilator (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins libgl1-mesa-dev verilator
+      - name: Install Qt and Verilator (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          brew install verilator
+          pipx run aqtinstall install-qt mac desktop 6.8.3 clang_64 --outputdir "$RUNNER_TEMP/Qt"
+          echo "CMAKE_PREFIX_PATH=$RUNNER_TEMP/Qt/6.8.3/macos" >> "$GITHUB_ENV"
+      - name: Get slang
+        if: matrix.slang
+        run: |
+          mkdir -p "$HOME/slang-bin"
+          curl -fL "https://github.com/MikePopoloski/slang/releases/download/$SLANG_VERSION/${{ matrix.slang }}" | tar -xz -C "$HOME/slang-bin"
+      - uses: actions/cache@v4
+        id: slang
+        if: ${{ !matrix.slang }}
+        with:
+          path: ~/slang-bin
+          key: slang-${{ env.SLANG_VERSION }}-${{ matrix.name }}
+      - name: Build slang, which has no download for this system
+        if: ${{ !matrix.slang && steps.slang.outputs.cache-hit != 'true' }}
+        run: |
+          git clone -q --depth 1 --branch "$SLANG_VERSION" https://github.com/MikePopoloski/slang "$RUNNER_TEMP/slang"
+          cmake -S "$RUNNER_TEMP/slang" -B "$RUNNER_TEMP/slang/build" -DCMAKE_BUILD_TYPE=Release -DSLANG_INCLUDE_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/slang/build" -j4 --target slang_driver
+          mkdir -p "$HOME/slang-bin" && cp "$RUNNER_TEMP/slang/build/bin/slang" "$HOME/slang-bin/"
+      - name: Test
+        run: |
+          export PATH="$(dirname "$(find "$HOME/slang-bin" -type f -name slang | head -1)"):$PATH"
+          slang --version
+          verilator --version
+          cmake -S circus -B circus/build
+          cmake --build circus/build -j4
+          ctest --test-dir circus/build --output-on-failure
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+      - name: Open an example in the download
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            hdiutil attach -quiet -mountpoint "$RUNNER_TEMP/disk" Circus-*.dmg
+            circus="$RUNNER_TEMP/disk/Circus.app/Contents/MacOS/Circus"
+          else
+            chmod +x Circus-*.AppImage
+            circus=$(ls "$PWD"/Circus-*.AppImage)
+          fi
+          "$circus" --version
+          "$circus" examples/pwm-controller/pwm_top.circus.json --screenshot "${{ matrix.name }}.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-${{ matrix.name }}
+          path: ${{ matrix.name }}.png
